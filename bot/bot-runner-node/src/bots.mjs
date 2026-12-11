@@ -57,6 +57,7 @@ export class BotRegistry {
     const existing = this.#bots.get(name);
     if (existing) {
       this.#bots.delete(name);
+      stopBotView(existing);
       quietly(() => existing.quit());
     }
 
