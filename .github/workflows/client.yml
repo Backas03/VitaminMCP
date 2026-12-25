@@ -92,10 +92,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
-        mc: ['1.21.8', '26.1.2']
+        mc: ['1.21.1', '1.21.8', '26.1.2']
         check: [capture, control]
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
+        exclude:
+          - { os: windows-2025, mc: '1.21.1' }
+          - { os: macos-15, mc: '1.21.1' }
+          - { os: macos-15-intel, mc: '1.21.1' }
         include:
+          - mc: '1.21.1'
+            server_java: '21'
+            paper_sha256: 39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9
+            paper_file: paper-1.21.1-133.jar
           - mc: '1.21.8'
             server_java: '21'
             paper_sha256: 8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e
@@ -120,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth openbox libgl1-mesa-dri libglx-mesa0 libgl1
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool libgl1-mesa-dri libglx-mesa0 libgl1
           dpkg-query -W libgl1-mesa-dri libglx-mesa0 xvfb
 
       - name: Widen the display so a 1280 pixel window fits

@@ -26,6 +26,7 @@ final class RealDesktop implements Desktop {
 
     private static final Color COVER = new Color(255, 128, 0);
     private static final int TOLERANCE = 80;
+    private static final String TITLE = "VitaminMCP cover";
     private static final String SYSTEM = System.getProperty("os.name").toLowerCase(Locale.ROOT);
     private static final int MINIMIZE = 6;
     private static final int RESTORE = 9;
@@ -49,7 +50,7 @@ final class RealDesktop implements Desktop {
     @Override
     public void cover() {
         onEventThread(() -> {
-            cover = new JFrame("VitaminMCP cover");
+            cover = new JFrame(TITLE);
             cover.setUndecorated(true);
             cover.setAlwaysOnTop(true);
             cover.setBounds(screen);
@@ -63,6 +64,11 @@ final class RealDesktop implements Desktop {
             run(List.of("open", "-a", "Finder"), "could not bring another application to the front");
             return;
         }
+        if (SYSTEM.startsWith("linux")) {
+            run(List.of("xdotool", "search", "--sync", "--onlyvisible", "--name", TITLE, "windowactivate"),
+                    "could not switch to another window");
+            return;
+        }
         robot.mouseMove((int) screen.getCenterX(), (int) screen.getCenterY());
         robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
         robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
@@ -71,10 +77,10 @@ final class RealDesktop implements Desktop {
 
     @Override
     public boolean covered() {
-        for (int column = 1; column <= 5; column++) {
-            for (int row = 1; row <= 5; row++) {
+        for (int column = 1; column < 8; column += 2) {
+            for (int row = 1; row < 8; row += 2) {
                 Color seen = robot.getPixelColor(
-                        screen.x + screen.width * column / 6, screen.y + screen.height * row / 6);
+                        screen.x + screen.width * column / 8, screen.y + screen.height * row / 8);
                 if (Math.abs(seen.getRed() - COVER.getRed()) > TOLERANCE
                         || Math.abs(seen.getGreen() - COVER.getGreen()) > TOLERANCE
                         || Math.abs(seen.getBlue() - COVER.getBlue()) > TOLERANCE) {
