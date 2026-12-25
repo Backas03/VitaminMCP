@@ -6,8 +6,6 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -51,7 +49,7 @@ public record ClientHandshake(
 
     public void write() throws IOException {
         Path file = fileFor(instanceId);
-        Files.createDirectories(file.getParent());
+        OwnerOnly.createDirectory(file.getParent());
 
         Properties properties = new Properties();
         properties.setProperty("instance-id", instanceId);
@@ -61,7 +59,7 @@ public record ClientHandshake(
         properties.setProperty("mod-version", modVersion);
         properties.setProperty("minecraft-version", minecraftVersion);
 
-        Path unfinished = Files.createTempFile(file.getParent(), instanceId, ".tmp", ownerOnly(file.getParent()));
+        Path unfinished = OwnerOnly.createTempFile(file.getParent(), instanceId, ".tmp");
         try {
             try (OutputStream out = Files.newOutputStream(unfinished)) {
                 properties.store(out, "VitaminMCP client. Contains the auth token; do not share.");
@@ -109,13 +107,6 @@ public record ClientHandshake(
         } catch (IOException | IllegalArgumentException e) {
             return Optional.empty();
         }
-    }
-
-    private static FileAttribute<?>[] ownerOnly(Path directory) {
-        return directory.getFileSystem().supportedFileAttributeViews().contains("posix")
-                ? new FileAttribute<?>[] {
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))}
-                : new FileAttribute<?>[0];
     }
 
     @Override
