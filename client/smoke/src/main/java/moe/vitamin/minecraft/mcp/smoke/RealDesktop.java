@@ -12,6 +12,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -105,6 +106,21 @@ final class RealDesktop implements Desktop {
             ImageIO.write(robot.createScreenCapture(screen), "png", file.toFile());
         } catch (IOException e) {
             throw new SmokeException("cannot write " + file + ": " + e);
+        }
+    }
+
+    @Override
+    public void dumpGameThreads() {
+        if (SYSTEM.startsWith("windows")) {
+            return;
+        }
+        List<String> command = new ArrayList<>(List.of("kill", "-QUIT"));
+        ownProcesses.get()
+                .filter(process -> process.info().command().orElse("").endsWith("java"))
+                .forEach(process -> command.add(Long.toString(process.pid())));
+        if (command.size() > 2) {
+            run(command, "could not ask the game for its threads");
+            robot.delay(1000);
         }
     }
 

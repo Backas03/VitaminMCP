@@ -10,6 +10,8 @@ interface Desktop extends AutoCloseable {
 
     void photograph(Path file);
 
+    void dumpGameThreads();
+
     boolean canMinimize();
 
     void minimize();

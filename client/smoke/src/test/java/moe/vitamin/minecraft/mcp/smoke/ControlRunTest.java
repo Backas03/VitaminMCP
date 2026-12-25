@@ -24,6 +24,7 @@ class ControlRunTest {
     private boolean takesFocus = true;
     private boolean uncoversLater;
     private boolean canMinimize;
+    private boolean dumped;
     private String refusal = "not_rendering";
 
     private final class FakeTransport implements Transport {
@@ -79,6 +80,11 @@ class ControlRunTest {
 
         @Override
         public void photograph(Path file) {
+        }
+
+        @Override
+        public void dumpGameThreads() {
+            dumped = true;
         }
 
         @Override
@@ -156,6 +162,7 @@ class ControlRunTest {
         covers = true;
         takesFocus = false;
         assertTrue(assertThrows(SmokeException.class, this::check).getMessage().contains("focus"));
+        assertTrue(dumped);
     }
 
     @Test

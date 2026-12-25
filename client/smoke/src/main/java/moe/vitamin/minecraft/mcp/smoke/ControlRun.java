@@ -57,7 +57,12 @@ final class ControlRun implements SmokeRun.Stage {
         desktop.cover();
         try {
             Await.until("the cover to hide the game", patience, () -> desktop.covered() ? true : null);
+            report.put("stateWhenCovered", client.state());
             Await.until("the game to lose focus", patience, () -> focused() ? null : true);
+        } catch (SmokeException failure) {
+            report.put("stateAfterWaiting", client.state());
+            desktop.dumpGameThreads();
+            throw failure;
         } finally {
             desktop.photograph(extra.resolve("desktop-covered.png"));
         }
