@@ -18,24 +18,36 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
     private static final String CONTROL = "control";
     private static final String DEFAULTS = """
             # Servers VitaminMCP may see, as host or host:port separated by commas.
-            # Without a port every port of that host is allowed. Rejoin the server after a change.
+            # Without a port every port of that host is allowed.
             %s=%s
             # Whether VitaminMCP may press keys and buttons. This version never does.
             %s=false
             """.formatted(ALLOWED_SERVERS, AllowedServers.DEFAULT, CONTROL);
 
+    public static void createIfMissing(Path file) {
+        if (Files.exists(file)) {
+            return;
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, DEFAULTS, StandardOpenOption.CREATE_NEW);
+        } catch (IOException failure) {
+            LOGGER.warn("{} could not be created: {}", file, failure.toString());
+        }
+    }
+
     public static ModConfig load(Path file) {
         try {
-            if (Files.notExists(file)) {
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, DEFAULTS, StandardOpenOption.CREATE_NEW);
-            }
             Properties properties = new Properties();
             try (Reader in = Files.newBufferedReader(file)) {
                 properties.load(in);
             }
+            String servers = properties.getProperty(ALLOWED_SERVERS);
+            if (servers == null) {
+                throw new IllegalArgumentException(ALLOWED_SERVERS + " is missing");
+            }
             return new ModConfig(
-                    AllowedServers.parse(properties.getProperty(ALLOWED_SERVERS, AllowedServers.DEFAULT)),
+                    AllowedServers.parse(servers),
                     flag(properties.getProperty(CONTROL, "false").strip()));
         } catch (IOException | IllegalArgumentException unusable) {
             LOGGER.error("No server is allowed because {} cannot be used: {}", file, unusable.toString());

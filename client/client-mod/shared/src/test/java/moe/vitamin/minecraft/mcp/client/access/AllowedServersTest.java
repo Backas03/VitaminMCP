@@ -42,8 +42,6 @@ class AllowedServersTest {
         assertFalse(allows("dev.example.com:25566", "192.0.2.7", 25565));
         assertFalse(allows("dev.example.com", "192.0.2.8", 25565));
         assertFalse(allows("gone.example.com", "192.0.2.7", 25565));
-        assertTrue(AllowedServers.parse("localhost,dev.example.com").namesHosts());
-        assertFalse(AllowedServers.parse(AllowedServers.DEFAULT).namesHosts());
     }
 
     @Test

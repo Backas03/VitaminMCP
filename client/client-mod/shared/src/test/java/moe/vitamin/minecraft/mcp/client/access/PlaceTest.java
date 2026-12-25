@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import com.google.common.net.InetAddresses;
+import java.net.InetSocketAddress;
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.access.Place.Link;
 import moe.vitamin.minecraft.mcp.client.access.Place.ScreenKind;
+import moe.vitamin.minecraft.mcp.client.access.Visit.Access;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,8 @@ class PlaceTest {
 
     private static final ClientHello.Player PLAYER =
             new ClientHello.Player("Backas", "c5ef3347-4593-3f39-8bb1-2eaa40dd986e");
+    private static final InetSocketAddress ADDRESS = new InetSocketAddress(InetAddresses.forString("127.0.0.1"), 25565);
+    private static final Visit ALLOWED = visit(Access.ALLOWED);
     private static final ClientHello.Server SERVER = new ClientHello.Server("localhost", "127.0.0.1:25565", true);
 
     @Test
@@ -34,11 +39,13 @@ class PlaceTest {
     @Test
     void givesNothingAwayAboutAServerThatIsNotAllowed() {
         for (ClientPhase phase : List.of(ClientPhase.CONNECTING, ClientPhase.CONFIGURATION, ClientPhase.PLAY)) {
-            Link link = new Link(false, true, phase, "secret.example.com", "192.0.2.7:25565", false, PLAYER);
-            Place place = Place.of(ScreenKind.OTHER, true, false, link);
-            assertEquals(phase, place.phase());
-            assertEquals(ClientHello.Server.notAllowed(), place.server());
-            assertNull(place.player());
+            for (Access access : List.of(Access.NOT_LISTED, Access.LOOKING_UP, Access.NAME_UNKNOWN)) {
+                Link link = new Link(false, true, phase, "secret.example.com", visit(access), PLAYER);
+                Place place = Place.of(ScreenKind.OTHER, true, false, link);
+                assertEquals(phase, place.phase());
+                assertEquals(ClientHello.Server.notAllowed(), place.server());
+                assertNull(place.player());
+            }
         }
     }
 
@@ -46,7 +53,7 @@ class PlaceTest {
     void usesTheLastAddressOnlyWhileTheDisconnectScreenIsUp() {
         Link closed = allowed(false, ClientPhase.PLAY);
         Place dropped = Place.of(ScreenKind.DISCONNECTED, false, false, closed);
-        assertEquals(new Place(ClientPhase.DISCONNECTED, "localhost", "127.0.0.1:25565", true, PLAYER), dropped);
+        assertEquals(new Place(ClientPhase.DISCONNECTED, "localhost", ALLOWED, PLAYER), dropped);
         assertEquals(SERVER, dropped.server());
         assertEquals(PLAYER, dropped.player());
 
@@ -61,7 +68,7 @@ class PlaceTest {
 
     @Test
     void refusesEveryPlaceWithoutAServer() {
-        Link memory = new Link(true, true, ClientPhase.PLAY, null, null, false, PLAYER);
+        Link memory = new Link(true, true, ClientPhase.PLAY, null, null, PLAYER);
         assertRefused(ClientPhase.TITLE, Place.STARTING);
         assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, null));
         assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, allowed(true, ClientPhase.PLAY)));
@@ -94,6 +101,12 @@ class PlaceTest {
     }
 
     private static Link allowed(boolean open, ClientPhase phase) {
-        return new Link(false, open, phase, "localhost", "127.0.0.1:25565", true, PLAYER);
+        return new Link(false, open, phase, "localhost", ALLOWED, PLAYER);
+    }
+
+    private static Visit visit(Access access) {
+        Visit visit = new Visit(ADDRESS);
+        visit.judged(access);
+        return visit;
     }
 }

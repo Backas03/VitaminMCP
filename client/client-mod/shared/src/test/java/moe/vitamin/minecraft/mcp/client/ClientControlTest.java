@@ -5,18 +5,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.common.net.InetAddresses;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
+import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
+import moe.vitamin.minecraft.mcp.client.access.Visit;
+import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
@@ -54,13 +60,45 @@ class ClientControlTest {
         assertTrue(error.get("message").getAsString().contains(ModConfig.FILE_NAME));
         assertTrue(Files.exists(FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME)));
 
-        String unreachable = ClientControl.active()
-                .refusal(new Place(ClientPhase.DISCONNECTED, null, null, false, null)).getMessage();
-        assertTrue(unreachable.startsWith("The game could not connect to the server."), unreachable);
-        assertFalse(unreachable.contains("allowed-servers"), unreachable);
+        assertRefusalsSayWhy(ClientControl.active());
 
         assertEquals(404, send(handshake, "GET", "/harness/state").statusCode());
         assertNull(ClientControl.active().state().screen());
+    }
+
+    private static void assertRefusalsSayWhy(ClientControl control) throws IOException {
+        InetSocketAddress server = new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
+        String unlisted = refusal(control, new Visit(server));
+        assertTrue(unlisted.startsWith("This server is not in allowed-servers. Add it in "), unlisted);
+        assertTrue(unlisted.endsWith(ModConfig.FILE_NAME + "; the game log names the address."), unlisted);
+
+        Path names = Files.writeString(Files.createTempFile("vitaminmcp", ".properties"),
+                "allowed-servers=dev.example.com\n");
+        try {
+            String waiting = refusal(control,
+                    new ServerAccess(names, name -> List.of(), later -> { }).enter(server));
+            assertTrue(waiting.contains("still being looked up"), waiting);
+            String unknown = refusal(control,
+                    new ServerAccess(names, name -> List.of(), Runnable::run).enter(server));
+            assertTrue(unknown.contains("could not be looked up"), unknown);
+            for (String message : List.of(waiting, unknown)) {
+                assertFalse(message.contains("Add it"), message);
+            }
+        } finally {
+            Files.delete(names);
+        }
+
+        String unreachable = refusal(control, null);
+        assertTrue(unreachable.startsWith("The game could not connect to the server."), unreachable);
+        assertFalse(unreachable.contains("allowed-servers"), unreachable);
+    }
+
+    private static String refusal(ClientControl control, Visit visit) {
+        Refusal refusal = control.refusal(new Place(ClientPhase.DISCONNECTED, "secret.example.com", visit, null));
+        assertEquals("server_not_allowed", refusal.code());
+        assertFalse(refusal.getMessage().contains("secret"), refusal.getMessage());
+        assertFalse(refusal.getMessage().contains("192.0.2.7"), refusal.getMessage());
+        return refusal.getMessage();
     }
 
     private static HttpResponse<String> send(ClientHandshake handshake, String method, String path)

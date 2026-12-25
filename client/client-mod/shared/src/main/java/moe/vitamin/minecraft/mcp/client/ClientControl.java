@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
+import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
@@ -193,6 +194,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public ClientHello hello() {
+        link.access().refresh();
         Place now = place;
         return new ClientHello(
                 ClientWire.VERSION,
@@ -203,11 +205,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 now.phase().wire(),
                 now.player(),
                 now.server(),
-                link.config().control());
+                link.access().control());
     }
 
     @Override
     public Screenshot screenshot(ScreenshotRequest request) {
+        link.access().refresh();
         Place now = place;
         if (!now.allowed()) {
             throw refusal(now);
@@ -254,15 +257,31 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public Refusal refusal(Place refused) {
-        if (refused.address() == null) {
-            return new Refusal(ClientError.SERVER_NOT_ALLOWED, refused.phase() == ClientPhase.DISCONNECTED
-                    ? "The game could not connect to the server. Check that the server is running, then join it."
-                    : "The game is not showing a server. Join one that allowed-servers in " + configFile + " lists.");
-        }
-        LOGGER.warn("Refused a screenshot. To let VitaminMCP see this server, add {} to allowed-servers in {} "
-                + "and rejoin.", refused.address(), configFile);
-        return new Refusal(ClientError.SERVER_NOT_ALLOWED, "This server is not in allowed-servers. Add it in "
-                + configFile + " and rejoin; the game log names the address.");
+        return new Refusal(ClientError.SERVER_NOT_ALLOWED, refused.visit() != null ? reason(refused.visit())
+                : refused.phase() == ClientPhase.DISCONNECTED
+                        ? "The game could not connect to the server. Check that the server is running, then join it."
+                        : "The game is not showing a server. Join one that allowed-servers in " + configFile
+                                + " lists.");
+    }
+
+    private String reason(Visit visit) {
+        return switch (visit.access()) {
+            case NOT_LISTED -> {
+                LOGGER.warn("Refused a screenshot. To let VitaminMCP see this server, add {} to allowed-servers in {}.",
+                        visit.address(), configFile);
+                yield "This server is not in allowed-servers. Add it in " + configFile
+                        + "; the game log names the address.";
+            }
+            case NAME_UNKNOWN -> {
+                LOGGER.warn("Refused a screenshot of {} because a name in allowed-servers in {} has no known address.",
+                        visit.address(), configFile);
+                yield "A host name in allowed-servers could not be looked up, so it cannot be told whether it is this "
+                        + "server. Check that name in " + configFile + " and the network, then try again; the game log "
+                        + "has the name.";
+            }
+            case LOOKING_UP, ALLOWED -> "The host names in allowed-servers are still being looked up, so it is not "
+                    + "known yet whether one of them is this server. Try again in a few seconds.";
+        };
     }
 
     private static void encode(NativeImage image, Capture capture, CompletableFuture<Screenshot> result) {

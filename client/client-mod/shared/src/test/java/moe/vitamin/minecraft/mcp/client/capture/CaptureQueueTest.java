@@ -9,6 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.common.net.InetAddresses;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -16,7 +20,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
+import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
@@ -28,6 +34,10 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     private static final byte[] PNG = {1, 2, 3};
     private static final Object SESSION = new Object();
+    private static final Path CONFIG = Path.of("capture-queue", ModConfig.FILE_NAME);
+    private static final InetSocketAddress SERVER = new InetSocketAddress(InetAddress.getLoopbackAddress(), 25565);
+    private static final InetSocketAddress OTHER_SERVER =
+            new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
     private static final Place PLAY = place(ClientPhase.PLAY, true);
     private static final Place CONFIGURATION = place(ClientPhase.CONFIGURATION, true);
     private static final Place DISCONNECTED = place(ClientPhase.DISCONNECTED, true);
@@ -337,6 +347,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     }
 
     private static Place place(ClientPhase phase, boolean allowed) {
-        return new Place(phase, "localhost", "127.0.0.1:25565", allowed, null);
+        ServerAccess access = new ServerAccess(CONFIG, name -> List.of(), Runnable::run);
+        return new Place(phase, "localhost", access.enter(allowed ? SERVER : OTHER_SERVER), null);
     }
 }

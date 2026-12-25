@@ -1,0 +1,184 @@
+package moe.vitamin.minecraft.mcp.client.access;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.common.net.InetAddresses;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+import moe.vitamin.minecraft.mcp.client.access.Visit.Access;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ServerAccessTest {
+
+    private static final InetSocketAddress HERE = server("127.0.0.1", 25565);
+    private static final InetSocketAddress ELSEWHERE = server("192.0.2.7", 25565);
+
+    @TempDir
+    Path game;
+
+    private final Map<String, List<InetAddress>> names =
+            new HashMap<>(Map.of("dev.example.com", List.of(ELSEWHERE.getAddress())));
+
+    private Path file;
+    private long edits;
+
+    @BeforeEach
+    void choosePath() {
+        file = game.resolve("config").resolve(ModConfig.FILE_NAME);
+    }
+
+    @Test
+    void allowsThisMachineUntilTheUserSaysOtherwise() {
+        ServerAccess access = access(Runnable::run);
+        assertTrue(Files.isRegularFile(file));
+        assertEquals(Access.ALLOWED, access.enter(HERE).access());
+        assertEquals(Access.NOT_LISTED, access.enter(ELSEWHERE).access());
+        assertFalse(access.control());
+    }
+
+    @Test
+    void appliesAnEditedListToTheServerThePlayerIsOn() throws IOException {
+        ServerAccess access = access(Runnable::run);
+        Visit visit = access.enter(HERE);
+        write("allowed-servers=localhost:25566\n");
+        assertEquals(Access.ALLOWED, visit.access());
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, visit.access());
+
+        write("allowed-servers=localhost:25565\ncontrol=true\n");
+        access.refresh();
+        assertEquals(Access.ALLOWED, visit.access());
+        assertTrue(access.control());
+    }
+
+    @Test
+    void readsTheFileOnlyWhenItsTimeOrSizeChanged() throws IOException {
+        write("allowed-servers=localhost:25565\n");
+        FileTime time = Files.getLastModifiedTime(file);
+        ServerAccess access = access(Runnable::run);
+        Visit visit = access.enter(HERE);
+
+        Files.writeString(file, "allowed-servers=localhost:25566\n");
+        Files.setLastModifiedTime(file, time);
+        access.refresh();
+        assertEquals(Access.ALLOWED, visit.access());
+
+        Files.writeString(file, "allowed-servers=localhost:1\n");
+        Files.setLastModifiedTime(file, time);
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, visit.access());
+    }
+
+    @Test
+    void refusesEverythingWhileTheFileCannotBeUsed() throws IOException {
+        ServerAccess access = access(Runnable::run);
+        Visit visit = access.enter(HERE);
+        for (String unusable : List.of("", "allowed-servers=localhost,,", "allowed-servers=localhost\ncontrol=maybe")) {
+            write(unusable);
+            access.refresh();
+            assertEquals(Access.NOT_LISTED, visit.access(), unusable);
+            write("allowed-servers=localhost\n");
+            access.refresh();
+            assertEquals(Access.ALLOWED, visit.access());
+        }
+        Files.delete(file);
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, visit.access());
+        assertEquals(Access.NOT_LISTED, access.enter(HERE).access());
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void waitsForTheNamesBeforeItAnswers() throws IOException {
+        ServerAccess access = access(task -> Thread.ofPlatform().daemon().start(task));
+        Visit visit = access.enter(ELSEWHERE);
+        write("allowed-servers=dev.example.com\n");
+        access.refresh();
+        assertEquals(Access.ALLOWED, visit.access());
+        write("allowed-servers=dev.example.com:25566\n");
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, visit.access());
+    }
+
+    @Test
+    void tellsANameItIsStillLookingUpFromAServerThatIsNotListed() throws IOException {
+        write("allowed-servers=dev.example.com\n");
+        List<Runnable> lookups = new ArrayList<>();
+        ServerAccess access = access(lookups::add);
+        Visit visit = access.enter(ELSEWHERE);
+        assertEquals(Access.LOOKING_UP, visit.access());
+        lookups.removeFirst().run();
+        assertEquals(Access.ALLOWED, visit.access());
+
+        Visit other = access.enter(HERE);
+        assertEquals(Access.LOOKING_UP, other.access());
+        lookups.removeFirst().run();
+        assertEquals(Access.NOT_LISTED, other.access());
+    }
+
+    @Test
+    void asksAgainForANameThatHadNoAddress() throws IOException {
+        write("allowed-servers=dev.example.com,localhost:25566\n");
+        List<InetAddress> known = names.remove("dev.example.com");
+        ServerAccess access = access(Runnable::run);
+        Visit visit = access.enter(ELSEWHERE);
+        assertEquals(Access.NAME_UNKNOWN, visit.access());
+        access.refresh();
+        assertEquals(Access.NAME_UNKNOWN, visit.access());
+
+        names.put("dev.example.com", known);
+        access.refresh();
+        assertEquals(Access.ALLOWED, visit.access());
+    }
+
+    @Test
+    void ignoresUnknownNamesThatCouldNotBeThisServer() throws IOException {
+        write("allowed-servers=gone.example.com:25566,localhost\n");
+        ServerAccess access = access(Runnable::run);
+        assertEquals(Access.NOT_LISTED, access.enter(ELSEWHERE).access());
+        write("allowed-servers=gone.example.com,localhost\n");
+        access.refresh();
+        assertEquals(Access.ALLOWED, access.enter(HERE).access());
+        assertEquals(Access.NAME_UNKNOWN, access.enter(ELSEWHERE).access());
+    }
+
+    @Test
+    void ignoresNamesLookedUpForAListThatIsGone() throws IOException {
+        write("allowed-servers=dev.example.com\n");
+        List<Runnable> lookups = new ArrayList<>();
+        ServerAccess access = access(lookups::add);
+        Visit visit = access.enter(ELSEWHERE);
+        write("allowed-servers=localhost\n");
+        access.refresh();
+        assertEquals(1, lookups.size());
+        lookups.getFirst().run();
+        assertEquals(Access.NOT_LISTED, visit.access());
+    }
+
+    private ServerAccess access(Executor lookups) {
+        return new ServerAccess(file, name -> names.getOrDefault(name, List.of()), lookups);
+    }
+
+    private void write(String text) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text);
+        Files.setLastModifiedTime(file, FileTime.fromMillis(1_700_000_000_000L + 1000 * ++edits));
+    }
+
+    private static InetSocketAddress server(String address, int port) {
+        return new InetSocketAddress(InetAddresses.forString(address), port);
+    }
+}

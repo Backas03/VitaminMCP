@@ -47,11 +47,6 @@ public record AllowedServers(List<HostAndPort> entries) {
                 .anyMatch(entry -> addresses(entry.getHost(), names).contains(server.getAddress()));
     }
 
-    public boolean namesHosts() {
-        return entries.stream().map(HostAndPort::getHost)
-                .anyMatch(host -> !host.equalsIgnoreCase("localhost") && !InetAddresses.isInetAddress(host));
-    }
-
     private static List<InetAddress> addresses(String host, Function<String, List<InetAddress>> names) {
         if (host.equalsIgnoreCase("localhost")) {
             return LOOPBACK;

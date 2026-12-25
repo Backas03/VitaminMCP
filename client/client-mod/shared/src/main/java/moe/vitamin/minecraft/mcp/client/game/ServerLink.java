@@ -5,9 +5,9 @@ import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.util.List;
-import moe.vitamin.minecraft.mcp.client.access.AllowedServers;
-import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
+import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
+import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.mixin.ConfigurationProfileAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
@@ -25,19 +25,18 @@ import net.minecraft.network.PacketListener;
 
 public final class ServerLink {
 
-    private final Path configFile;
+    private final ServerAccess access;
 
-    private volatile ModConfig config;
     private volatile String typed;
     private volatile Link current;
 
     public ServerLink(Path configFile) {
-        this.configFile = configFile;
-        this.config = ModConfig.load(configFile);
+        this.access = new ServerAccess(configFile, ServerLink::lookUp,
+                task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-names").start(task));
     }
 
-    public ModConfig config() {
-        return config;
+    public ServerAccess access() {
+        return access;
     }
 
     public void connecting(String host, int port) {
@@ -52,7 +51,8 @@ public final class ServerLink {
 
     public boolean onAllowedServer() {
         Link link = current;
-        return link != null && link.allowed && link.connection.isConnected();
+        return link != null && link.visit != null && link.visit.access() == Visit.Access.ALLOWED
+                && link.connection.isConnected();
     }
 
     public ClientPacketListener playing() {
@@ -88,18 +88,8 @@ public final class ServerLink {
                         ((ConfigurationProfileAccessor) configuration).vitaminmcp$localGameProfile());
             }
         }
-        if (link.address == null && link.connection.getRemoteAddress() instanceof InetSocketAddress address) {
-            link.address = AllowedServers.entryFor(address);
-            config = ModConfig.load(configFile);
-            judge(link, address, config.allowedServers());
-        }
-    }
-
-    private static void judge(Link link, InetSocketAddress address, AllowedServers servers) {
-        link.allowed = servers.allows(address, name -> List.of());
-        if (!link.allowed && servers.namesHosts()) {
-            Thread.ofPlatform().daemon().name("VitaminMCP-client-names")
-                    .start(() -> link.allowed = servers.allows(address, ServerLink::lookUp));
+        if (link.visit == null && link.connection.getRemoteAddress() instanceof InetSocketAddress remote) {
+            link.visit = access.enter(remote);
         }
     }
 
@@ -125,8 +115,7 @@ public final class ServerLink {
     private static final class Link {
         private final Connection connection;
         private final String typed;
-        private volatile boolean allowed;
-        private String address;
+        private volatile Visit visit;
         private PacketListener listener;
         private ClientHello.Player profile;
 
@@ -141,8 +130,7 @@ public final class ServerLink {
                     connection.isConnected(),
                     phase(),
                     typed,
-                    address,
-                    allowed,
+                    visit,
                     profile);
         }
 

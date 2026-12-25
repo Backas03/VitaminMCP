@@ -3,9 +3,9 @@ package moe.vitamin.minecraft.mcp.client.access;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 
-public record Place(ClientPhase phase, String typed, String address, boolean allowed, ClientHello.Player profile) {
+public record Place(ClientPhase phase, String typed, Visit visit, ClientHello.Player profile) {
 
-    public static final Place STARTING = new Place(ClientPhase.TITLE, null, null, false, null);
+    public static final Place STARTING = new Place(ClientPhase.TITLE, null, null, null);
 
     private static final int DEFAULT_PORT = 25565;
 
@@ -16,17 +16,16 @@ public record Place(ClientPhase phase, String typed, String address, boolean all
             boolean open,
             ClientPhase phase,
             String typed,
-            String address,
-            boolean allowed,
+            Visit visit,
             ClientHello.Player profile) {
     }
 
     public static Place of(ScreenKind screen, boolean inWorld, boolean integratedServer, Link link) {
         ClientPhase phase = phase(screen, inWorld, integratedServer, link);
-        if (phase == ClientPhase.TITLE || phase == ClientPhase.SINGLEPLAYER || link == null || link.address() == null) {
-            return new Place(phase, null, null, false, null);
+        if (phase == ClientPhase.TITLE || phase == ClientPhase.SINGLEPLAYER || link == null || link.visit() == null) {
+            return new Place(phase, null, null, null);
         }
-        return new Place(phase, link.typed(), link.address(), link.allowed(), link.profile());
+        return new Place(phase, link.typed(), link.visit(), link.profile());
     }
 
     public static String typed(String host, int port) {
@@ -50,15 +49,19 @@ public record Place(ClientPhase phase, String typed, String address, boolean all
         return link.open() || inWorld || screen == ScreenKind.CONNECTING ? link.phase() : ClientPhase.TITLE;
     }
 
+    public boolean allowed() {
+        return visit != null && visit.access() == Visit.Access.ALLOWED;
+    }
+
     public ClientHello.Server server() {
-        boolean onServer = address != null || phase == ClientPhase.CONFIGURATION || phase == ClientPhase.PLAY;
+        boolean onServer = visit != null || phase == ClientPhase.CONFIGURATION || phase == ClientPhase.PLAY;
         if (!onServer) {
             return null;
         }
-        return allowed ? new ClientHello.Server(typed, address, true) : ClientHello.Server.notAllowed();
+        return allowed() ? new ClientHello.Server(typed, visit.address(), true) : ClientHello.Server.notAllowed();
     }
 
     public ClientHello.Player player() {
-        return allowed && phase != ClientPhase.CONNECTING ? profile : null;
+        return allowed() && phase != ClientPhase.CONNECTING ? profile : null;
     }
 }
