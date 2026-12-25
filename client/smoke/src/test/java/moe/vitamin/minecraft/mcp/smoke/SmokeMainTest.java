@@ -1,0 +1,96 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SmokeMainTest {
+
+    @TempDir
+    Path directory;
+
+    private final Spec spec = Screens.spec();
+
+    private Map<String, String> properties(Path out, int port) throws IOException {
+        Map<String, String> properties = new HashMap<>();
+        properties.put("mc", "1.21.8");
+        properties.put("commands", "stdin");
+        properties.put("shots", "2");
+        properties.put("eula", "true");
+        properties.put("marker.out", out.toString());
+        properties.put("marker.port", Integer.toString(port));
+        properties.put("marker.token", FakeClient.TOKEN);
+        properties.put("server.jar", serverJar().toString());
+        properties.put("server.dir", directory.resolve("server").toString());
+        properties.put("server.java", Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        return properties;
+    }
+
+    private Path serverJar() throws IOException {
+        Path jar = directory.resolve("fake-server.jar");
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.MAIN_CLASS, FakeServerProcess.class.getName());
+        String entry = FakeServerProcess.class.getName().replace('.', '/') + ".class";
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest);
+                var bytes = FakeServerProcess.class.getClassLoader().getResourceAsStream(entry)) {
+            out.putNextEntry(new JarEntry(entry));
+            bytes.transferTo(out);
+        }
+        return jar;
+    }
+
+    private static String shownBy(Path log) {
+        try {
+            String text = Files.readString(log);
+            return text.lastIndexOf("minecraft:pink_concrete\n") > text.lastIndexOf("minecraft:cyan_concrete\n")
+                    ? "a" : "b";
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void drivesAServerItStartedAndWritesTheReports() throws IOException {
+        Path out = directory.resolve("out");
+        try (FakeClient client = new FakeClient(out, name -> Screens.normal(shownBy(out.resolve("server.log"))))) {
+            Settings settings = Settings.from(spec, properties(out, client.port())::get, Map.of());
+            assertEquals(0, SmokeMain.smoke(spec, settings));
+        }
+        assertEquals("fake renderer", Json.at(Json.parse(Files.readString(out.resolve("smoke.json"))), "renderer"));
+        assertEquals(0L, Json.at(Json.parse(Files.readString(out.resolve("judge.json"))), "exitCode"));
+        assertTrue(Files.readString(out.resolve("server.log")).contains("Stopping the server"));
+    }
+
+    @Test
+    void takesTheTokenFromTheEnvironment() throws IOException {
+        Map<String, String> properties = properties(directory.resolve("out"), 25596);
+        properties.remove("marker.token");
+        assertEquals("env-token",
+                Settings.from(spec, properties::get, Map.of("MARKER_TOKEN", "env-token")).clientToken());
+    }
+
+    @Test
+    void refusesAVersionOutsideTheSpec() throws IOException {
+        Map<String, String> properties = properties(directory.resolve("out"), 25596);
+        properties.put("mc", "1.20.4");
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get, Map.of()));
+    }
+
+    @Test
+    void measuresTheMemoryOfARunningProcess() {
+        assertTrue(ProcessMemory.bytes(ProcessHandle.current().pid()) > 0);
+    }
+}

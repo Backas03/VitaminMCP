@@ -1,0 +1,71 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+record Settings(
+        String mc,
+        int shots,
+        String commands,
+        String server,
+        Path out,
+        int clientPort,
+        String clientToken,
+        Path pack,
+        Path serverJar,
+        Path serverDirectory,
+        String serverJava,
+        boolean eula,
+        Path clientDirectory,
+        Path clientJavaHome) {
+
+    static Settings from(Spec spec, Function<String, String> property, Map<String, String> environment) {
+        String mc = required(property, "mc");
+        List<String> versions = spec.texts("versions");
+        if (!versions.contains(mc)) {
+            throw new IllegalArgumentException("mc must be one of " + versions);
+        }
+        String commands = required(property, "commands");
+        if (!commands.equals("stdin") && !commands.equals("agent")) {
+            throw new IllegalArgumentException("commands must be stdin or agent");
+        }
+        String server = Guard.loopbackAddress(
+                or(property.apply("marker.server"), spec.text("server", "address")));
+        int clientPort = Guard.port(Integer.parseInt(or(property.apply("marker.port"), "25596")));
+        String token = or(property.apply("marker.token"), environment.get("MARKER_TOKEN"));
+        boolean stdin = commands.equals("stdin");
+        return new Settings(
+                mc,
+                Integer.parseInt(or(property.apply("shots"), "20")),
+                commands,
+                server,
+                Path.of(required(property, "marker.out")).toAbsolutePath().normalize(),
+                clientPort,
+                token,
+                path(property.apply("marker.pack")),
+                stdin ? path(required(property, "server.jar")) : null,
+                stdin ? path(required(property, "server.dir")) : null,
+                or(property.apply("server.java"), "java"),
+                "true".equals(property.apply("eula")),
+                path(property.apply("client.dir")),
+                path(property.apply("client.java.home")));
+    }
+
+    private static String required(Function<String, String> property, String name) {
+        String value = property.apply(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("-P" + name + " is required");
+        }
+        return value;
+    }
+
+    private static String or(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static Path path(String value) {
+        return value == null || value.isBlank() ? null : Path.of(value).toAbsolutePath().normalize();
+    }
+}

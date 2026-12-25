@@ -1,0 +1,8 @@
+{
+  "description": "VitaminMCP marker pack",
+  "formats": {
+    "1.21.1": 34,
+    "1.21.8": 64,
+    "26.1.2": 84
+  }
+}

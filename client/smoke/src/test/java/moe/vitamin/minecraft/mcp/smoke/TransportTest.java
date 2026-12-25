@@ -1,0 +1,152 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class TransportTest {
+
+    @TempDir
+    Path directory;
+
+    private StdinTransport stdin() throws IOException {
+        return StdinTransport.start(List.of(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp", System.getProperty("java.class.path"), FakeServerProcess.class.getName()),
+                directory, directory.resolve("server.log"), Duration.ofSeconds(60));
+    }
+
+    @Test
+    void stdinRunsCommandsAndStopsTheServerItStarted() throws IOException {
+        try (StdinTransport transport = stdin()) {
+            assertDoesNotThrow(() -> transport.run(List.of("weather clear")));
+        }
+        assertTrue(Files.readString(directory.resolve("server.log")).contains("ran weather clear"));
+    }
+
+    @Test
+    void stdinPollsUntilTheBlockIsThereAndTicksHavePassed() throws IOException {
+        try (StdinTransport transport = stdin()) {
+            transport.awaitBlock(-7, 196, 4, "minecraft:pink_concrete");
+            transport.awaitTicks(2);
+        }
+        String log = Files.readString(directory.resolve("server.log"));
+        assertEquals(2, log.split("Test failed", -1).length - 1);
+        assertTrue(log.contains("The time is 3"), log);
+    }
+
+    @Test
+    void stdinRejectsACommandThatFoundNoPlayer() throws IOException {
+        try (StdinTransport transport = stdin()) {
+            SmokeException failure = assertThrows(SmokeException.class,
+                    () -> transport.run(List.of("title @a title {}")));
+            assertTrue(failure.getMessage().contains("No player was found"));
+        }
+    }
+
+    @Test
+    void agentSendsTheTokenAndAsksTheServerToConfirm() throws IOException {
+        List<String> requests = new ArrayList<>();
+        HttpServer server = agent(requests, "{\"matched\":true,\"dispatched\":true,\"output\":[]}");
+        try (AgentTransport transport = new AgentTransport(server.getAddress().getPort(), "secret")) {
+            transport.run(List.of("time set noon"));
+            transport.awaitBlock(-7, 196, 4, "minecraft:pink_concrete");
+        } finally {
+            server.stop(0);
+        }
+        assertTrue(requests.get(0).startsWith("Bearer secret|"));
+        assertTrue(requests.get(0).contains("\"name\":\"command_exec\""));
+        assertTrue(requests.get(1).contains("\"material\":\"PINK_CONCRETE\""), requests.get(1));
+    }
+
+    @Test
+    void agentRejectsARefusedCommand() throws IOException {
+        HttpServer server = agent(new ArrayList<>(), "{\"dispatched\":false,\"reason\":\"unknown\"}");
+        try (AgentTransport transport = new AgentTransport(server.getAddress().getPort(), "secret")) {
+            assertThrows(SmokeException.class, () -> transport.run(List.of("nope")));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void agentRejectsAWaitThatTimedOut() throws IOException {
+        HttpServer server = agent(new ArrayList<>(), "{\"matched\":false}");
+        try (AgentTransport transport = new AgentTransport(server.getAddress().getPort(), "secret")) {
+            assertThrows(SmokeException.class, () -> transport.awaitTicks(2));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void agentReadsTheTokenFromTheHandshakeOfItsPort() throws IOException {
+        Path agents = Files.createDirectories(directory.resolve("agents"));
+        Files.writeString(agents.resolve("25595.properties"), "mcp-port=25595\ntoken=abc\n");
+        assertDoesNotThrow(() -> AgentTransport.fromHandshake(directory, 25595).close());
+    }
+
+    @Test
+    void refusesTheForbiddenPortForTheAgent() {
+        assertThrows(IllegalArgumentException.class, () -> new AgentTransport(25585, "secret"));
+    }
+
+    @Test
+    void refusesTheForbiddenPortForTheClientControl() {
+        assertThrows(IllegalArgumentException.class, () -> new ClientControl(25585, "secret"));
+    }
+
+    @Test
+    void refusesTheForbiddenPortForTheGameServer() {
+        assertThrows(IllegalArgumentException.class, () -> Guard.loopbackAddress("127.0.0.1:25585"));
+    }
+
+    @Test
+    void refusesAServerThatIsNotLoopback() {
+        assertThrows(IllegalArgumentException.class, () -> Guard.loopbackAddress("192.0.2.1:25565"));
+    }
+
+    @Test
+    void refusesToStartAServerWhoseEulaWasNotAccepted() {
+        assertThrows(SmokeException.class,
+                () -> ServerDirectory.prepare(directory, "127.0.0.1:25565", false));
+        assertTrue(Files.notExists(directory.resolve("eula.txt")));
+    }
+
+    @Test
+    void acceptsTheEulaOnlyWhenAsked() throws IOException {
+        ServerDirectory.prepare(directory, "127.0.0.1:25565", true);
+        assertEquals("eula=true\n", Files.readString(directory.resolve("eula.txt")));
+        assertTrue(Files.readString(directory.resolve("server.properties")).contains("server-ip=127.0.0.1"));
+    }
+
+    private static HttpServer agent(List<String> requests, String payload) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.createContext("/mcp", exchange -> {
+            requests.add(exchange.getRequestHeaders().getFirst("Authorization") + "|"
+                    + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = Json.write(Map.of("jsonrpc", "2.0", "id", 1, "result", Map.of(
+                    "content", List.of(Map.of("type", "text", "text", payload))))).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+}
