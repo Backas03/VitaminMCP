@@ -270,8 +270,9 @@ final class ClientTools {
                     : "No client could be paired with session '" + wanted + "'. One is on a "
                             + "server its mod does not allow, and it may be the one on this "
                             + "session; that cannot be told. ")
-                    + "The user has to add the server to allowed-servers in the mod's config "
-                    + "file, config/vitaminmcp-client.properties in the game folder.",
+                    + "Usually the user has to add the server to allowed-servers in the mod's "
+                    + "config file, config/vitaminmcp-client.properties in the game folder. Pass "
+                    + "that 'client' to get the mod's own reason.",
                     found, failures);
         }
         throw refusal("no_client", whyNone(wanted, sessions, found, failures), found, failures);
