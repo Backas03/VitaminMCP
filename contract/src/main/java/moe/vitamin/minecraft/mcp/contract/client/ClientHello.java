@@ -1,0 +1,43 @@
+package moe.vitamin.minecraft.mcp.contract.client;
+
+import java.util.List;
+import java.util.Objects;
+
+public record ClientHello(
+        int wire,
+        String instanceId,
+        String modVersion,
+        String minecraftVersion,
+        List<String> features,
+        String phase,
+        Player player,
+        Server server,
+        boolean control) {
+
+    public static final String FEATURE_SCREENSHOT = "screenshot";
+
+    public ClientHello {
+        Objects.requireNonNull(instanceId, "instanceId");
+        Objects.requireNonNull(phase, "phase");
+        features = features == null ? List.of() : List.copyOf(features);
+    }
+
+    public boolean in(ClientPhase expected) {
+        return expected.wire().equals(phase);
+    }
+
+    public record Player(String name, String uuid) {
+
+        public Player {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(uuid, "uuid");
+        }
+    }
+
+    public record Server(String typed, String connected, boolean allowed) {
+
+        public static Server notAllowed() {
+            return new Server(null, null, false);
+        }
+    }
+}

@@ -1,0 +1,4 @@
+{
+  "error": "server_not_allowed",
+  "message": "This server is not in allowed-servers. Add it in C:\\Users\\player\\.minecraft\\config\\vitaminmcp-client.properties; the game log names the address."
+}

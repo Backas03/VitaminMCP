@@ -1,0 +1,20 @@
+{
+  "wire": 1,
+  "instanceId": "6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11",
+  "modVersion": "0.1.0",
+  "minecraftVersion": "1.21.8",
+  "features": [
+    "screenshot"
+  ],
+  "phase": "play",
+  "player": {
+    "name": "Backas",
+    "uuid": "c5ef3347-4593-3f39-8bb1-2eaa40dd986e"
+  },
+  "server": {
+    "typed": "localhost",
+    "connected": "127.0.0.1:25565",
+    "allowed": true
+  },
+  "control": false
+}

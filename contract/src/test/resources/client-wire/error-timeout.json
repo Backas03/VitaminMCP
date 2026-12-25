@@ -1,0 +1,4 @@
+{
+  "error": "timeout",
+  "message": "The game drew no frame in 10000 ms."
+}

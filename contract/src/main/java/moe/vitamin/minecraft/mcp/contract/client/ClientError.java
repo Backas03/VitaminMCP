@@ -1,0 +1,37 @@
+package moe.vitamin.minecraft.mcp.contract.client;
+
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Optional;
+
+public enum ClientError {
+    BAD_REQUEST(400),
+    UNAUTHORIZED(401),
+    ORIGIN_NOT_ALLOWED(403),
+    HOST_NOT_ALLOWED(403),
+    SERVER_NOT_ALLOWED(403),
+    NOT_FOUND(404),
+    NOT_RENDERING(409),
+    TIMEOUT(409),
+    IMAGE_TOO_LARGE(409),
+    TOO_LARGE(413),
+    INTERNAL(500);
+
+    private final int status;
+
+    ClientError(int status) {
+        this.status = status;
+    }
+
+    public int status() {
+        return status;
+    }
+
+    public String wire() {
+        return name().toLowerCase(Locale.ROOT);
+    }
+
+    public static Optional<ClientError> of(String wire) {
+        return Arrays.stream(values()).filter(error -> error.wire().equals(wire)).findFirst();
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "width": 1,
+  "height": 1,
+  "frame": 18342,
+  "synced": false,
+  "syncSkipped": "not_in_play",
+  "settled": true,
+  "waitingFor": [],
+  "framesDrawn": 4,
+  "waitedMillis": 61,
+  "phase": "disconnected",
+  "screen": "Connection Lost",
+  "focused": false,
+  "renderer": "NVIDIA GeForce RTX 3060/PCIe/SSE2"
+}
