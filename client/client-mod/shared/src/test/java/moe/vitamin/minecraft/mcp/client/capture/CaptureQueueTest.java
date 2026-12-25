@@ -233,6 +233,20 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         assertFalse(queue.ownsPing(123_456_789L));
     }
 
+    @Test
+    void saysWhetherAnyFrameHasToBeLookedAt() {
+        assertFalse(queue.waiting());
+        CompletableFuture<Screenshot> shot = queue.request(10_000);
+        startFrame(null);
+        assertTrue(queue.waiting());
+        queue.frameFinished(menu(), DISCONNECTED);
+        frames(2, null, menu(), DISCONNECTED);
+        assertTrue(shot.isDone());
+        assertFalse(queue.waiting());
+        startFrame(null);
+        assertFalse(queue.waiting());
+    }
+
     @Override
     public void ping(long id) {
         pings.add(id);

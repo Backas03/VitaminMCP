@@ -87,6 +87,10 @@ public final class CaptureQueue {
         }
     }
 
+    public boolean waiting() {
+        return !started.isEmpty();
+    }
+
     public long frameStarted(Object session) {
         frame++;
         for (Request request = arrived.poll(); request != null; request = arrived.poll()) {

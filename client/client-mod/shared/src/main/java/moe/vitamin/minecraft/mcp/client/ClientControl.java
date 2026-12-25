@@ -72,17 +72,20 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         return thread;
     });
 
+    private final boolean harness;
+
     private long frame;
     private String renderer;
     private boolean marksTitle;
     private volatile GameState state = GameState.STARTING;
     private volatile Place place = Place.STARTING;
 
-    private ClientControl() {
+    private ClientControl(boolean harness) {
+        this.harness = harness;
     }
 
     static void start(boolean harness) throws IOException {
-        ClientControl control = new ClientControl();
+        ClientControl control = new ClientControl(harness);
         byte[] secret = new byte[TOKEN_BYTES];
         new SecureRandom().nextBytes(secret);
         String token = HexFormat.of().formatHex(secret);
@@ -137,26 +140,33 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void frameFinished() {
+        boolean terrainReady = terrain.ready();
+        place = link.look();
+        if (harness || captures.waiting()) {
+            state = observe(terrainReady);
+            captures.frameFinished(state, place);
+        }
+        if (marksTitle != use.recent()) {
+            marksTitle = !marksTitle;
+            Minecraft.getInstance().updateTitle();
+        }
+    }
+
+    private GameState observe(boolean terrainReady) {
         Minecraft minecraft = Minecraft.getInstance();
         if (renderer == null) {
             renderer = GameWindow.renderer();
         }
-        state = new GameState(
+        return new GameState(
                 minecraft.level != null && minecraft.player != null,
                 GameWindow.describe(minecraft.screen),
                 GameWindow.focused(),
                 GameWindow.minimized(),
                 minecraft.getOverlay() != null,
-                terrain.ready(),
+                terrainReady,
                 Crosshair.block(),
                 frame,
                 renderer);
-        place = link.look();
-        captures.frameFinished(state, place);
-        if (marksTitle != use.recent()) {
-            marksTitle = !marksTitle;
-            minecraft.updateTitle();
-        }
     }
 
     public void tick() {
