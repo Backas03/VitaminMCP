@@ -14,7 +14,8 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,6 +27,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class ControlServer {
+
+    static final int MOST_REQUESTS = 16;
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final byte[] LOOPBACK = {127, 0, 0, 1};
@@ -53,7 +56,7 @@ public final class ControlServer {
     public void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(LOOPBACK), 0), 0);
         guard = new RequestGuard(token, port());
-        requests = Executors.newCachedThreadPool(task -> {
+        requests = new ThreadPoolExecutor(0, MOST_REQUESTS, 1, TimeUnit.MINUTES, new SynchronousQueue<>(), task -> {
             Thread thread = new Thread(task, "VitaminMCP-client-" + threads.incrementAndGet());
             thread.setDaemon(true);
             return thread;

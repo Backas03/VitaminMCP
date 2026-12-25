@@ -10,11 +10,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -177,18 +178,55 @@ class ControlServerTest {
     @Test
     void saysHelloWhileAScreenshotIsWaiting() throws Exception {
         game.held = new CountDownLatch(1);
-        CompletableFuture<Response> waiting = CompletableFuture.supplyAsync(() -> {
-            try {
-                return authorized("POST", ClientWire.SCREENSHOT, "");
-            } catch (IOException failure) {
-                throw new UncheckedIOException(failure);
-            }
-        });
+        CompletableFuture<Response> waiting = screenshotInBackground();
         assertTrue(game.screenshotAsked.await(5, TimeUnit.SECONDS));
         assertEquals(200, authorized("GET", ClientWire.HELLO, "").status);
         assertFalse(waiting.isDone());
         game.held.countDown();
         assertEquals(200, waiting.get(5, TimeUnit.SECONDS).status);
+    }
+
+    @Test
+    void answersAsManyRequestsAtOnceAsItTakes() throws Exception {
+        game.held = new CountDownLatch(1);
+        game.screenshotAsked = new CountDownLatch(ControlServer.MOST_REQUESTS);
+        List<CompletableFuture<Response>> waiting = new ArrayList<>();
+        for (int i = 0; i < ControlServer.MOST_REQUESTS; i++) {
+            waiting.add(screenshotInBackground());
+        }
+        assertTrue(game.screenshotAsked.await(5, TimeUnit.SECONDS));
+        try (Socket surplus = halfARequest()) {
+            assertTrue(closedByTheServer(surplus));
+        }
+        game.held.countDown();
+        for (CompletableFuture<Response> answer : waiting) {
+            assertEquals(200, answer.get(5, TimeUnit.SECONDS).status);
+        }
+    }
+
+    @Test
+    void closesTheConnectionsItHasNoThreadFor() throws Exception {
+        List<Socket> sockets = new ArrayList<>();
+        AtomicInteger closed = new AtomicInteger();
+        CountDownLatch surplus = new CountDownLatch(2 * ControlServer.MOST_REQUESTS);
+        try {
+            for (int i = 0; i < 3 * ControlServer.MOST_REQUESTS; i++) {
+                Socket socket = halfARequest();
+                sockets.add(socket);
+                Thread.ofVirtual().start(() -> {
+                    if (closedByTheServer(socket)) {
+                        closed.incrementAndGet();
+                        surplus.countDown();
+                    }
+                });
+            }
+            assertTrue(surplus.await(10, TimeUnit.SECONDS), closed + " were closed");
+            assertEquals(2 * ControlServer.MOST_REQUESTS, closed.get());
+        } finally {
+            for (Socket socket : sockets) {
+                socket.close();
+            }
+        }
     }
 
     @Test
@@ -242,6 +280,35 @@ class ControlServerTest {
         assertEquals(1, game.quit.getCount());
     }
 
+    private CompletableFuture<Response> screenshotInBackground() {
+        CompletableFuture<Response> answer = new CompletableFuture<>();
+        Thread.ofVirtual().start(() -> {
+            try {
+                answer.complete(authorized("POST", ClientWire.SCREENSHOT, ""));
+            } catch (IOException | RuntimeException failure) {
+                answer.completeExceptionally(failure);
+            }
+        });
+        return answer;
+    }
+
+    private Socket halfARequest() throws IOException {
+        Socket socket = new Socket(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), server.port());
+        socket.setSoTimeout(30_000);
+        socket.getOutputStream().write('G');
+        return socket;
+    }
+
+    private static boolean closedByTheServer(Socket socket) {
+        try {
+            return socket.getInputStream().read() == -1;
+        } catch (SocketTimeoutException stillOpen) {
+            return false;
+        } catch (IOException reset) {
+            return !socket.isClosed();
+        }
+    }
+
     private String host() {
         return "127.0.0.1:" + server.port();
     }
@@ -285,7 +352,7 @@ class ControlServerTest {
         private final AtomicInteger authenticated = new AtomicInteger();
         private final AtomicInteger inputs = new AtomicInteger();
         private final CountDownLatch quit = new CountDownLatch(1);
-        private final CountDownLatch screenshotAsked = new CountDownLatch(1);
+        private volatile CountDownLatch screenshotAsked = new CountDownLatch(1);
         private volatile CountDownLatch held = new CountDownLatch(0);
         private volatile ClientHello hello =
                 new ClientHello(1, "id", "0", "0", List.of(), "title", null, null, false);
