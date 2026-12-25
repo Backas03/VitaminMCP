@@ -530,7 +530,8 @@
       "POST /harness/input": "{\"steps\":[...]} as InputScript reads it",
       "POST /harness/quit": "closes the client normally"
     },
-    "pictures": "POST /v1/screenshot, the endpoint users get; the driver writes the files"
+    "pictures": "POST /v1/screenshot, the endpoint users get; the driver writes the files",
+    "access": "token, Origin and Host are checked as for /v1; allowed-servers is not, so the driver can wait on any screen"
   },
   "run": {
     "client": {
@@ -569,7 +570,8 @@
         "client.dir",
         "client.java.home",
         "mcp.jar",
-        "agent.jar"
+        "agent.jar",
+        "velocity.jar"
       ],
       "behaviour": "setup, then alternate a and b, one capture each, then judge; checks=control does it with another window over the game and then walks, breaks a block and clicks slots there; checks=attach takes the pictures through the MCP server's client_inspect; checks=refusals and checks=pairing are described in the workflow"
     },
