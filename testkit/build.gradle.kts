@@ -30,5 +30,8 @@ tasks.test {
     ).forEach { key ->
         providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
     }
+    if (!providers.systemProperty("vitaminmcp.liveServer").isPresent) {
+        environment.remove("VITAMINMCP_HOME")
+    }
     testLogging { showStandardStreams = true }
 }
