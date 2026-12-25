@@ -5,7 +5,7 @@ on:
 
   push:
     branches:
-      - feat/real-client
+      - feat/real-client-macos
 
   workflow_dispatch:
     inputs:
@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [macos-15, macos-15-intel]
         mc: ['1.21.8', '26.1.2']
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         include:
@@ -210,6 +210,13 @@ jobs:
             ~/.gradle/caches/fabric-loom
             ~/.gradle/wrapper
           key: ${{ steps.downloads.outputs.cache-primary-key }}
+
+      - name: Wrap the game's GLFW for the software renderer and open a window
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bash client/ci/wrap-glfw.sh "$RUNNER_TEMP/glfw"
+          echo "JAVA_TOOL_OPTIONS=-Dorg.lwjgl.glfw.libname=$RUNNER_TEMP/glfw/libglfw.dylib" >> "$GITHUB_ENV"
 
       - name: Run the smoke test
         shell: bash
