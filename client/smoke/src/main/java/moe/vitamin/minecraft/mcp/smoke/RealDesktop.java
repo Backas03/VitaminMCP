@@ -29,6 +29,33 @@ final class RealDesktop implements Desktop {
     private static final int TOLERANCE = 80;
     private static final String TITLE = "VitaminMCP cover";
     private static final String SYSTEM = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+    private static final String FOCUS_SCRIPT = """
+            $ProgressPreference = 'SilentlyContinue'
+            Add-Type -Namespace Native -Name Screen -MemberDefinition @'
+            public struct Point { public int X, Y; }
+            public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(Point point);
+            [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point point);
+            [DllImport("user32.dll")] public static extern bool GetClipCursor(out Rect clip);
+            [DllImport("user32.dll")] public static extern int GetWindowLong(System.IntPtr window, int index);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint process);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr window, System.Text.StringBuilder text, int size);
+            '@
+            function Describe($window) {
+                $text = New-Object System.Text.StringBuilder 200
+                $process = [uint32]0
+                [void][Native.Screen]::GetWindowText($window, $text, 200)
+                [void][Native.Screen]::GetWindowThreadProcessId($window, [ref]$process)
+                "'$text' of process $process $((Get-Process -Id $process -ErrorAction SilentlyContinue).ProcessName) style $('{0:x}' -f [Native.Screen]::GetWindowLong($window, -20))"
+            }
+            $cursor = New-Object Native.Screen+Point
+            $clip = New-Object Native.Screen+Rect
+            $foreground = Describe ([Native.Screen]::GetForegroundWindow())
+            [void][Native.Screen]::GetCursorPos([ref]$cursor)
+            [void][Native.Screen]::GetClipCursor([ref]$clip)
+            "foreground $foreground; cursor $($cursor.X),$($cursor.Y) over $(Describe ([Native.Screen]::WindowFromPoint($cursor))); clip $($clip.Left),$($clip.Top),$($clip.Right),$($clip.Bottom)"
+            """;
     private static final int MINIMIZE = 6;
     private static final int RESTORE = 9;
 
@@ -108,6 +135,14 @@ final class RealDesktop implements Desktop {
     }
 
     @Override
+    public String focusHolder() {
+        String ours = "cover active " + cover.isActive() + " focused " + cover.isFocused();
+        return SYSTEM.startsWith("windows")
+                ? ours + "; " + powershell(FOCUS_SCRIPT, "could not ask which window has the focus")
+                : ours;
+    }
+
+    @Override
     public void dumpGameThreads() {
         if (SYSTEM.startsWith("windows")) {
             return;
@@ -153,9 +188,13 @@ final class RealDesktop implements Desktop {
                 if (-not $game) { exit 3 }
                 [void][Native.Window]::ShowWindowAsync($game.MainWindowHandle, %d)
                 """.formatted(ids, command);
+        powershell(script, "could not find the game window to minimize");
+    }
+
+    private static String powershell(String script, String failure) {
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-        run(List.of("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
-                "could not find the game window to minimize");
+        return run(List.of("powershell", "-NoProfile", "-NonInteractive",
+                "-EncodedCommand", encoded), failure);
     }
 
     private static String run(List<String> command, String failure) {

@@ -12,6 +12,8 @@ interface Desktop extends AutoCloseable {
 
     void photograph(Path file);
 
+    String focusHolder();
+
     void dumpGameThreads();
 
     boolean canMinimize();

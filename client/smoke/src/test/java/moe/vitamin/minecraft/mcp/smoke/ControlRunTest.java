@@ -94,6 +94,11 @@ class ControlRunTest {
         }
 
         @Override
+        public String focusHolder() {
+            return client.focused ? "game" : "cover";
+        }
+
+        @Override
         public void dumpGameThreads() {
             dumped = true;
         }
@@ -190,6 +195,7 @@ class ControlRunTest {
         ControlRun run = check();
         assertTrue(run.passed(), run.report().toString());
         assertEquals(3, run.report().get("focusAttempts"));
+        assertEquals(List.of("game", "game", "game"), run.report().get("focusHolders"));
     }
 
     @Test

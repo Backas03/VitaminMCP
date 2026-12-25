@@ -93,6 +93,8 @@ final class ControlRun implements SmokeRun.Stage {
     }
 
     private void takeFocus() {
+        List<String> holders = new ArrayList<>(List.of(desktop.focusHolder()));
+        report.put("focusHolders", holders);
         for (int attempt = 1; attempt <= FOCUS_ATTEMPTS; attempt++) {
             report.put("focusAttempts", attempt);
             desktop.takeFocus();
@@ -100,6 +102,7 @@ final class ControlRun implements SmokeRun.Stage {
                 Await.until("the game to lose focus", patience.dividedBy(FOCUS_ATTEMPTS), () -> focused() ? null : true);
                 return;
             } catch (SmokeException stillFocused) {
+                holders.add(desktop.focusHolder());
                 if (attempt == FOCUS_ATTEMPTS) {
                     throw stillFocused;
                 }
