@@ -2,11 +2,15 @@ package moe.vitamin.minecraft.mcp.smoke;
 
 import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
 
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
@@ -18,6 +22,8 @@ final class PairingRun {
     static final String BEHIND_PROXY = "PairingProxy";
     static final String DIRECT = "PairingDirect";
 
+    private static final long PAUSE_MILLIS = 50;
+
     private final Spec spec;
     private final Launcher launcher;
     private final Supplier<Mcp> servers;
@@ -26,6 +32,7 @@ final class PairingRun {
     private final SmokeRun.Timeouts timeouts;
     private final Checks checks = new Checks();
     private int unsettledRetries;
+    private final List<Object> switchAnswers = new ArrayList<>();
 
     PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
             SmokeRun.Timeouts timeouts) {
@@ -41,7 +48,7 @@ final class PairingRun {
         return checks;
     }
 
-    void run(Backend first, Backend second, int proxyPort) {
+    void run(Backend first, Backend second, int proxyPort, Runnable stopProxy) {
         checks.note("unsettledRetries", unsettledRetries);
         checks.run("pairing", () -> {
             try (RunningClient moving = launcher.start(new Launch(
@@ -89,6 +96,27 @@ final class PairingRun {
                             paired(later, second, moving, "uuid", "play", "after-kick");
                         }
                     });
+                    direct[0].close();
+                    direct[0] = null;
+                    try (Mcp last = servers.get()) {
+                        open(last, first, second);
+                        Backend[] at = {second};
+                        checks.run("pictureStaysWithItsSessionDuringASwitch", () -> {
+                            for (Backend target : List.of(first, second, first, second)) {
+                                switchWhileAsking(last, moving, at[0], target);
+                                at[0] = target;
+                            }
+                        });
+                        checks.run("lostProxyKeepsTheLastPair", () -> {
+                            Backend joined = at[0];
+                            paired(last, joined, moving, "uuid", "play", null);
+                            stopProxy.run();
+                            Await.until("the client to lose the proxy", timeouts.join(),
+                                    () -> "disconnected".equals(moving.control().phase()) ? true : null);
+                            paired(last, joined, moving, "last_pair", "disconnected", null);
+                            noClient(last, joined == first ? second : first);
+                        });
+                    }
                 } finally {
                     if (direct[0] != null) {
                         direct[0].close();
@@ -96,6 +124,189 @@ final class PairingRun {
                 }
             }
         });
+    }
+
+    private void switchWhileAsking(Mcp mcp, RunningClient moving, Backend origin, Backend target)
+            throws IOException {
+        try (Watch watch = new Watch(mcp, origin, target)) {
+            try {
+                watch.await("a picture of " + origin.session() + " before the switch", () -> watch.own > 0);
+                watch.moving = true;
+                switchServer(moving, target);
+                target.transport().awaitPlayer(BEHIND_PROXY);
+                game(target, moving).join(BEHIND_PROXY);
+                int asked = watch.answers;
+                watch.await("an answer after the switch", () -> watch.answers >= asked + 2);
+                watch.finish();
+            } finally {
+                watch.stop();
+                switchAnswers.add(watch.summary());
+                checks.note("switchAnswers", switchAnswers);
+            }
+        }
+        arrived(mcp, target);
+        paired(mcp, target, moving, "uuid", "play", null);
+    }
+
+    private void arrived(Mcp mcp, Backend target) {
+        String[] last = {"never asked"};
+        try {
+            Await.until("a picture of " + target.session() + " after the switch", timeouts.warmup(), () -> {
+                Mcp.Reply reply = ask(mcp, target);
+                if (reply.error()) {
+                    last[0] = reply.text();
+                    return null;
+                }
+                Inspection inspection = new Inspection(Json.object(Json.parse(reply.text())), reply);
+                Path file = out.resolve("extra").resolve("arrived-" + target.session() + ".png");
+                inspection.copyTo(file);
+                last[0] = "a picture that does not show set " + target.set();
+                return target.session().equals(inspection.facts().get("session"))
+                        && new Judge(spec).worldMismatches(read(file), target.set()).isEmpty() ? true : null;
+            });
+        } catch (SmokeException e) {
+            throw new SmokeException(e.getMessage() + "; the last answer: " + last[0]);
+        }
+    }
+
+    private static Mcp.Reply ask(Mcp mcp, Backend backend) {
+        return mcp.call("client_inspect", Map.of("session", backend.session(), "what", "screenshot",
+                "timeoutMillis", ClientControl.SCREENSHOT_TIMEOUT_MILLIS));
+    }
+
+    private final class Watch implements AutoCloseable {
+
+        private final Mcp mcp;
+        private final Backend origin;
+        private final Backend target;
+        private final Thread thread;
+        private final List<String> wrong = new CopyOnWriteArrayList<>();
+        private volatile int answers;
+        private final List<String> during = new ArrayList<>();
+        private final List<Integer> repeats = new ArrayList<>();
+        private volatile int own;
+        private volatile boolean moving;
+        private volatile boolean stopped;
+
+        private Watch(Mcp mcp, Backend origin, Backend target) {
+            this.mcp = mcp;
+            this.origin = origin;
+            this.target = target;
+            this.thread = Thread.ofPlatform().daemon().name("asking-during-a-switch").start(this::ask);
+        }
+
+        private void ask() {
+            try {
+                while (!stopped) {
+                    Mcp.Reply reply = PairingRun.ask(mcp, origin);
+                    String answer = reply.error()
+                            ? reply.text().split(":", 2)[0]
+                            : judge(new Inspection(Json.object(Json.parse(reply.text())), reply));
+                    if (moving) {
+                        record(answer);
+                    }
+                    answers++;
+                    if (reply.error()) {
+                        Thread.sleep(PAUSE_MILLIS);
+                    }
+                }
+            } catch (SmokeException | IllegalArgumentException | ClassCastException e) {
+                wrong.add(String.valueOf(e.getMessage()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private void record(String answer) {
+            int last = during.size() - 1;
+            if (last >= 0 && during.get(last).equals(answer)) {
+                repeats.set(last, repeats.get(last) + 1);
+            } else {
+                during.add(answer);
+                repeats.add(1);
+            }
+        }
+
+        private Map<String, Object> summary() {
+            List<String> inOrder = new ArrayList<>();
+            for (int i = 0; i < during.size(); i++) {
+                inOrder.add(during.get(i) + " x" + repeats.get(i));
+            }
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("from", origin.session());
+            summary.put("to", target.session());
+            summary.put("callsDuringTheMove", repeats.stream().mapToInt(Integer::intValue).sum());
+            summary.put("answersInOrder", inOrder);
+            return summary;
+        }
+
+        private String judge(Inspection inspection) {
+            Object session = inspection.facts().get("session");
+            if (session == null) {
+                return "a picture without a session";
+            }
+            Backend claimed = origin.session().equals(session) ? origin : target;
+            Backend other = claimed == origin ? target : origin;
+            Path file = out.resolve("extra").resolve("switch-" + origin.session() + ".png");
+            inspection.copyTo(file);
+            BufferedImage picture = read(file);
+            Judge judge = new Judge(spec);
+            if (judge.worldMismatches(picture, other.set()).isEmpty()) {
+                inspection.copyTo(out.resolve("extra").resolve("mislabelled-" + wrong.size() + ".png"));
+                wrong.add("session " + session + " came with the picture of " + other.session());
+                return "session " + session + " with the picture of " + other.session();
+            }
+            if (judge.worldMismatches(picture, claimed.set()).isEmpty()) {
+                if (claimed == origin) {
+                    own++;
+                }
+                return "session " + session + " with its own picture";
+            }
+            return "session " + session + " with neither world";
+        }
+
+        private void await(String what, BooleanSupplier reached) {
+            Await.until(what, timeouts.warmup(), () -> {
+                requireRight();
+                return reached.getAsBoolean() ? true : null;
+            });
+        }
+
+        private void requireRight() {
+            require(wrong.isEmpty(), "switching from " + origin.session() + " to " + target.session() + ": "
+                    + wrong.stream().limit(5).toList());
+        }
+
+        private void finish() {
+            stop();
+            requireRight();
+        }
+
+        @Override
+        public void close() {
+            stop();
+        }
+
+        private void stop() {
+            stopped = true;
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static BufferedImage read(Path file) {
+        try {
+            BufferedImage image = ImageIO.read(file.toFile());
+            if (image == null) {
+                throw new SmokeException("unreadable capture " + file);
+            }
+            return image;
+        } catch (IOException e) {
+            throw new SmokeException("unreadable capture " + file + ": " + e);
+        }
     }
 
     private SmokeRun game(Backend backend, RunningClient client) {

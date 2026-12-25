@@ -200,7 +200,7 @@ final class SmokeMain {
                     proxy, settings.out().resolve("velocity.log"), BOOT)) {
                 run.run(new PairingRun.Backend("a", first, firstPort, firstAgent, "a"),
                         new PairingRun.Backend("b", second, secondPort, secondAgent, "b"),
-                        proxyPort);
+                        proxyPort, velocity::close);
             }
         } finally {
             summarize(settings, run.checks());
