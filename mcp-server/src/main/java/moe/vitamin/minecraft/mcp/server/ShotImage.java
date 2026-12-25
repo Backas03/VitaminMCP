@@ -33,7 +33,6 @@ final class ShotImage {
     }
 
     static BufferedImage decode(byte[] png) {
-        headless();
         try (ImageInputStream input =
                 new MemoryCacheImageInputStream(new ByteArrayInputStream(png))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);

@@ -10,10 +10,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
@@ -29,7 +34,14 @@ final class ClientTools {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Duration ROSTER_WAIT = Duration.ofSeconds(1);
-    private static final Duration INSPECT_WAIT = Duration.ofSeconds(5);
+    private static final Duration INSPECT_WAIT = Duration.ofSeconds(2);
+    private static final Duration LOOKUP_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration SYNC_REQUEST_TIMEOUT = Duration.ofSeconds(8);
+    private static final int ATTEMPTS = 2;
+    static final String CLIENT_MOVED = "client_moved";
+    private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
+            + "there is nothing to capture. Check that the server is running and reachable, then "
+            + "have the user join again.";
     private static final int SYNC_TICKS = 2;
     private static final int SYNC_TIMEOUT_MILLIS = 5_000;
     private static final int MAX_SCREEN_CHARS = 200;
@@ -48,7 +60,6 @@ final class ClientTools {
     }
 
     ClientTools(ShotStore store) {
-        ShotImage.headless();
         this.store = store;
     }
 
@@ -117,19 +128,55 @@ final class ClientTools {
             throw new IllegalArgumentException(
                     "No session named '" + wanted + "'. Open: " + sessions.keySet());
         }
-
-        Chosen chosen = choose(args.path("client").asText(""), wanted, sessions);
-        ClientLink.Client client = chosen.client();
-        String skipped = catchUp(chosen.session() == null ? null : sessions.get(chosen.session()));
-
-        Screenshot shot;
-        byte[] png;
+        remembered.values().removeIf(pair -> !sessions.containsValue(pair.identity()));
         try {
-            shot = link.screenshot(client.handshake(), request);
-            png = shot.image();
+            return capture(args.path("client").asText(""), wanted, sessions, request, region);
         } catch (ClientLink.ClientException e) {
             throw new IllegalStateException(printable(e.code(), MAX_CODE_CHARS) + ": "
                     + printable(e.getMessage(), MAX_MESSAGE_CHARS), e);
+        } catch (OutOfMemoryError e) {
+            throw new IllegalStateException("image_too_large: this MCP server ran out of memory "
+                    + "handling the screenshot. Make the game window smaller.", e);
+        }
+    }
+
+    private ToolResult capture(String asked, String wanted, Map<String, Session> sessions,
+            ScreenshotRequest request, ShotImage.Region region) {
+        Map<String, String> failures = new LinkedHashMap<>();
+        for (int attempt = 1; ; attempt++) {
+            Chosen before = choose(asked, wanted, sessions, failures);
+            if (neverConnected(before.client().hello())) {
+                throw new IllegalStateException("no_client: " + NEVER_CONNECTED);
+            }
+            String skipped = catchUp(
+                    before.session() == null ? null : sessions.get(before.session()));
+            Screenshot shot = link.screenshot(before.client().handshake(), request);
+            ClientHello now = link.hello(before.client().handshake());
+            Chosen after = resolve(new ClientLink.Client(before.client().handshake(), now),
+                    !asked.isEmpty(), wanted, sessions, failures);
+            if (Objects.equals(before.session(), after.session())
+                    && before.client().hello().phase().equals(shot.phase())
+                    && shot.phase().equals(now.phase())) {
+                return answer(after, shot, skipped, region);
+            }
+            if (attempt == ATTEMPTS) {
+                throw new IllegalStateException(CLIENT_MOVED + ": the client changed while the "
+                        + "screenshot was being taken, " + ATTEMPTS + " times in a row, so none "
+                        + "was kept. Last time it went from session " + before.session() + " ("
+                        + printable(before.client().hello().phase(), MAX_CODE_CHARS)
+                        + ") to session " + after.session() + " ("
+                        + printable(now.phase(), MAX_CODE_CHARS) + "). Wait until it has "
+                        + "arrived, then call again." + notAsked(failures));
+            }
+        }
+    }
+
+    private ToolResult answer(
+            Chosen chosen, Screenshot shot, String skipped, ShotImage.Region region) {
+        ClientLink.Client client = chosen.client();
+        byte[] png;
+        try {
+            png = shot.image();
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("internal: the client's image is not base64", e);
         }
@@ -184,18 +231,21 @@ final class ClientTools {
     private record Chosen(ClientLink.Client client, String session, String pairedBy) {
     }
 
-    private Chosen choose(String asked, String wanted, Map<String, Session> sessions) {
+    private Chosen choose(String asked, String wanted, Map<String, Session> sessions,
+            Map<String, String> failures) {
         ClientLink.Discovery found = link.discover(INSPECT_WAIT);
+        Set<String> running = ClientHandshake.readAll().stream()
+                .map(ClientHandshake::instanceId)
+                .collect(Collectors.toSet());
+        remembered.keySet().retainAll(running);
         if (!asked.isEmpty()) {
-            ClientLink.Client client = named(asked, found);
-            String session = wanted.isEmpty() ? pair(client.hello(), sessions).session() : wanted;
-            return new Chosen(client, session, ClientPairing.EXPLICIT);
+            return resolve(named(asked, found), true, wanted, sessions, failures);
         }
 
         List<Chosen> paired = new ArrayList<>();
         List<ClientLink.Client> undecided = new ArrayList<>();
         for (ClientLink.Client client : found.clients()) {
-            ClientPairing.Decision decision = pair(client.hello(), sessions);
+            ClientPairing.Decision decision = pair(client.hello(), wanted, sessions, failures);
             if (decision.session() != null) {
                 if (wanted.isEmpty() || wanted.equals(decision.session())) {
                     paired.add(new Chosen(client, decision.session(), decision.pairedBy()));
@@ -209,31 +259,61 @@ final class ClientTools {
         if (paired.size() == 1 && undecided.isEmpty()) {
             return paired.get(0);
         }
-        if (paired.isEmpty() && undecided.isEmpty()) {
-            if (found.clients().stream().anyMatch(client -> disallowed(client.hello()))) {
-                throw refusal(ClientError.SERVER_NOT_ALLOWED.wire(), (wanted.isEmpty()
-                        ? "A running client is on a server its mod does not allow, so it cannot "
-                                + "be paired or captured. "
-                        : "No client could be paired with session '" + wanted + "'. One is on a "
-                                + "server its mod does not allow, and it may be the one on this "
-                                + "session; that cannot be told. ")
-                        + "The user has to add the server to allowed-servers in the mod's config "
-                        + "file, config/vitaminmcp-client.properties in the game folder.", found);
-            }
-            throw refusal("no_client", found.clients().isEmpty()
+        if (!paired.isEmpty() || !undecided.isEmpty()) {
+            throw refusal("ambiguous_client", "More than one client or session fits, so none was "
+                    + "picked. Pass 'client' (and 'session').", found, failures);
+        }
+        if (found.clients().stream().anyMatch(client -> disallowed(client.hello()))) {
+            throw refusal(ClientError.SERVER_NOT_ALLOWED.wire(), (wanted.isEmpty()
+                    ? "A running client is on a server its mod does not allow, so it cannot "
+                            + "be paired or captured. "
+                    : "No client could be paired with session '" + wanted + "'. One is on a "
+                            + "server its mod does not allow, and it may be the one on this "
+                            + "session; that cannot be told. ")
+                    + "The user has to add the server to allowed-servers in the mod's config "
+                    + "file, config/vitaminmcp-client.properties in the game folder.",
+                    found, failures);
+        }
+        throw refusal("no_client", whyNone(wanted, sessions, found, failures), found, failures);
+    }
+
+    private static String whyNone(String wanted, Map<String, Session> sessions,
+            ClientLink.Discovery found, Map<String, String> failures) {
+        if (found.clients().isEmpty()) {
+            return found.problems().isEmpty()
                     ? "No Minecraft client with the VitaminMCP mod is running on this machine. "
                             + "Ask the user to start the game with the mod."
-                    : sessions.isEmpty()
-                            ? "No session is open to pair a client with. Call session_start, or "
-                                    + "pass 'client'."
-                            : "No client is on " + (wanted.isEmpty()
-                                    ? "any open session's server"
-                                    : "session '" + wanted + "'")
-                                    + ". Ask the user to join it, or pass 'client' to take a "
-                                    + "screenshot of one of these.", found);
+                    : "No client answered properly; 'Not usable' says why.";
         }
-        throw refusal("ambiguous_client", "More than one client or session fits, so none was "
-                + "picked. Pass 'client' (and 'session').", found);
+        if (found.clients().stream().anyMatch(client -> neverConnected(client.hello()))) {
+            return NEVER_CONNECTED;
+        }
+        if (sessions.isEmpty()) {
+            return "No session is open to pair a client with. Call session_start, or pass "
+                    + "'client'.";
+        }
+        if (!failures.isEmpty()) {
+            return "No client could be paired, because an agent could not be asked where its "
+                    + "player is. Check that server, or pass 'client'.";
+        }
+        return "No client is on " + (wanted.isEmpty()
+                ? "any open session's server"
+                : "session '" + wanted + "'")
+                + ". Ask the user to join it, or pass 'client' to take a screenshot of one of "
+                + "these.";
+    }
+
+    private Chosen resolve(ClientLink.Client client, boolean explicit, String wanted,
+            Map<String, Session> sessions, Map<String, String> failures) {
+        ClientPairing.Decision decision = pair(client.hello(), wanted, sessions, failures);
+        if (!explicit) {
+            return new Chosen(client, decision.session(), decision.pairedBy());
+        }
+        String session = decision.session();
+        if (session == null && decision.ambiguous().contains(wanted)) {
+            session = wanted;
+        }
+        return new Chosen(client, session, ClientPairing.EXPLICIT);
     }
 
     private ClientLink.Client named(String asked, ClientLink.Discovery found) {
@@ -246,20 +326,35 @@ final class ClientTools {
         if (matching.size() == 1) {
             return matching.get(0);
         }
-        throw matching.isEmpty()
-                ? refusal("no_client", "No running client's instanceId starts with '" + asked
-                        + "'.", found)
-                : refusal("ambiguous_client", "Several clients start with '" + asked
-                        + "'. Give more of the instanceId.", found);
+        if (matching.size() > 1) {
+            throw refusal("ambiguous_client", "Several clients start with '" + asked
+                    + "'. Give more of the instanceId.", found, Map.of());
+        }
+        throw refusal("no_client", found.problems().stream()
+                .anyMatch(problem -> problem.startsWith(asked))
+                ? "The client '" + asked + "' did not answer properly; 'Not usable' says why."
+                : "No running client's instanceId starts with '" + asked + "'.",
+                found, Map.of());
     }
 
-    private static IllegalStateException refusal(
-            String code, String message, ClientLink.Discovery found) {
+    private static IllegalStateException refusal(String code, String message,
+            ClientLink.Discovery found, Map<String, String> failures) {
         ArrayNode clients = MAPPER.createArrayNode();
         found.clients().forEach(client -> clients.add(summary(client.hello())));
-        String problems = found.problems().isEmpty() ? "" : " Not usable: " + found.problems();
+        String problems = found.problems().isEmpty() ? "" : " Not usable: "
+                + found.problems().stream()
+                        .map(problem -> printable(problem, MAX_MESSAGE_CHARS))
+                        .toList();
         return new IllegalStateException(
-                code + ": " + message + " Clients: " + clients + problems);
+                code + ": " + message + " Clients: " + clients + problems + notAsked(failures));
+    }
+
+    private static String notAsked(Map<String, String> failures) {
+        return failures.isEmpty() ? "" : " Could not ask: " + failures;
+    }
+
+    private static boolean neverConnected(ClientHello hello) {
+        return hello.in(ClientPhase.DISCONNECTED) && hello.server() == null;
     }
 
     private static ObjectNode summary(ClientHello hello) {
@@ -294,33 +389,68 @@ final class ClientTools {
         return hello.server() != null && !hello.server().allowed();
     }
 
-    private ClientPairing.Decision pair(ClientHello hello, Map<String, Session> sessions) {
+    private ClientPairing.Decision pair(ClientHello hello, String wanted,
+            Map<String, Session> sessions, Map<String, String> failures) {
+        boolean playing = hello.in(ClientPhase.PLAY) && hello.player() != null;
+        Map<String, Boolean> answers = new HashMap<>();
+        if (playing) {
+            sessions.forEach((name, session) -> {
+                if (wanted.isEmpty() || wanted.equals(name)) {
+                    ask(hello, name, session, answers, failures);
+                }
+            });
+            if (Boolean.TRUE.equals(answers.get(wanted))) {
+                askWhereTheClientIs(hello, wanted, sessions, answers, failures);
+            }
+        }
         List<ClientPairing.Candidate> candidates = new ArrayList<>();
-        sessions.forEach((name, session) -> candidates.add(new ClientPairing.Candidate(
-                name, session, session.host(), session.port(), samePlayer(hello, session))));
-        ClientPairing.Decision decision = ClientPairing.decide(
-                hello, candidates, remembered.get(hello.instanceId()));
-        if (decision.remember() == null) {
-            remembered.remove(hello.instanceId());
-        } else {
+        sessions.forEach((name, session) -> candidates.add(
+                candidate(name, session, Boolean.TRUE.equals(answers.get(name)))));
+        ClientPairing.Remembered last = remembered.get(hello.instanceId());
+        ClientPairing.Decision decision = ClientPairing.decide(hello, candidates, last);
+        if (decision.remember() != null) {
             remembered.put(hello.instanceId(), decision.remember());
+        } else if (last != null && (!playing || answers.keySet().stream()
+                .anyMatch(name -> sessions.get(name) == last.identity()))) {
+            remembered.remove(hello.instanceId());
         }
         return decision;
     }
 
-    private static boolean samePlayer(ClientHello hello, Session session) {
-        if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
-            return false;
+    private static ClientPairing.Candidate candidate(
+            String name, Session session, boolean samePlayer) {
+        return new ClientPairing.Candidate(
+                name, session, session.host(), session.port(), samePlayer);
+    }
+
+    private static void askWhereTheClientIs(ClientHello hello, String wanted,
+            Map<String, Session> sessions, Map<String, Boolean> answers,
+            Map<String, String> failures) {
+        String connected = hello.server() == null ? null : hello.server().connected();
+        List<ClientPairing.Candidate> all = new ArrayList<>();
+        sessions.forEach((name, session) -> all.add(candidate(name, session, false)));
+        List<String> there = ClientPairing.at(all, connected).stream()
+                .map(ClientPairing.Candidate::session)
+                .toList();
+        if (!there.contains(wanted)) {
+            there.forEach(name -> ask(hello, name, sessions.get(name), answers, failures));
+        }
+    }
+
+    private static void ask(ClientHello hello, String name, Session session,
+            Map<String, Boolean> answers, Map<String, String> failures) {
+        if (failures.containsKey(name)) {
+            return;
         }
         try {
             ObjectNode query = AgentClient.arguments();
             query.put("kind", "player");
             query.put("target", hello.player().name());
-            JsonNode state = session.agent().call("state_query", query);
-            return state.path("online").asBoolean(false)
-                    && hello.player().uuid().equalsIgnoreCase(state.path("uuid").asText(""));
+            JsonNode state = session.agent().call("state_query", query, LOOKUP_TIMEOUT);
+            answers.put(name, state.path("online").asBoolean(false)
+                    && hello.player().uuid().equalsIgnoreCase(state.path("uuid").asText("")));
         } catch (RuntimeException e) {
-            return false;
+            failures.put(name, printable(String.valueOf(e.getMessage()), MAX_MESSAGE_CHARS));
         }
     }
 
@@ -333,7 +463,8 @@ final class ClientTools {
             wait.put("condition", "ticks");
             wait.put("count", SYNC_TICKS);
             wait.put("timeoutMillis", SYNC_TIMEOUT_MILLIS);
-            return session.agent().call("wait_for", wait).path("matched").asBoolean(false)
+            return session.agent().call("wait_for", wait, SYNC_REQUEST_TIMEOUT)
+                    .path("matched").asBoolean(false)
                     ? null
                     : SKIPPED_AGENT_WAIT;
         } catch (RuntimeException e) {

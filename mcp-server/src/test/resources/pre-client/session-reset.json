@@ -1,0 +1,20 @@
+[
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "Bots were disconnected, but the replacement runner did not start: <reason> The session stays open for the agent tools; call session_reset or session_start again to retry."
+      }
+    ],
+    "isError": true
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"closed\":\"lobby\",\"sessions\":[]}"
+      }
+    ],
+    "isError": false
+  }
+]

@@ -88,8 +88,12 @@ class ClientPairingTest {
 
     @Test
     void aClientKickedBeforeAnyoneLookedGoesByAddress() {
-        assertPaired(ClientPairing.decide(hello("disconnected", "127.0.0.1:25566"),
-                List.of(a(25565, false), b(25566, false)), null), "b", ClientPairing.ADDRESS);
+        ClientPairing.Decision decision = ClientPairing.decide(
+                hello("disconnected", "127.0.0.1:25566"),
+                List.of(a(25565, false), b(25566, false)), null);
+
+        assertPaired(decision, "b", ClientPairing.ADDRESS);
+        assertNull(decision.remember());
     }
 
     @Test

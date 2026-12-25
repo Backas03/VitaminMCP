@@ -59,7 +59,7 @@ final class ClientPairing {
         }
         List<Candidate> matching = at(candidates, connected);
         if (matching.size() == 1) {
-            return paired(matching.get(0), ADDRESS, connected);
+            return new Decision(matching.get(0).session(), ADDRESS, List.of(), null);
         }
         return Decision.none(names(matching));
     }
@@ -73,7 +73,7 @@ final class ClientPairing {
         return candidates.stream().map(Candidate::session).toList();
     }
 
-    private static List<Candidate> at(List<Candidate> candidates, String connected) {
+    static List<Candidate> at(List<Candidate> candidates, String connected) {
         return candidates.stream()
                 .filter(candidate -> sameAddress(
                         join(candidate.host(), candidate.port()), connected))

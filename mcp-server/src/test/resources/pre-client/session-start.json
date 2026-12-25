@@ -1,0 +1,22 @@
+{
+  "session": "lobby",
+  "connected": "127.0.0.1:25565 (agent only: bots unavailable)",
+  "resolvedFrom": "arguments",
+  "bots": {
+    "available": false,
+    "reason": "<reason>",
+    "note": "The session is open for the agent tools only. bot_spawn, bot_inspect, bot_view and bot_run_scenario refuse until session_reset or session_start finds a runner that can join this server."
+  },
+  "minecraftProtocol": null,
+  "server": {
+    "readOnly": true,
+    "version": "1.21.8 (MC: 1.21.8)"
+  },
+  "agentTools": [],
+  "sessions": [
+    {
+      "session": "lobby",
+      "connected": "127.0.0.1:25565 (agent only: bots unavailable)"
+    }
+  ]
+}

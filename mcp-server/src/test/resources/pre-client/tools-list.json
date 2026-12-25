@@ -1,0 +1,250 @@
+[
+  {
+    "name": "session_start",
+    "description": "Connect to a Minecraft server and its VitaminMCP agent. Call this first — every other tool needs it. Several sessions can be open at once (one per backend of a proxied network); starting one never disturbs the others, and naming an open session's server and agent replaces it. The response includes the server details, the real agent tool definitions and the current session roster; sessions whose runner process has exited are removed from that roster. If bots cannot join this server — one newer than the bot runner supports, say — the session still opens for the agent tools, and 'bots' in the response says why.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "description": "Name for this session — 'lobby', 'survival'. Every other tool uses it to say which server. Defaults to host:port@mcpPort."
+        },
+        "host": {
+          "type": "string",
+          "description": "Server host. Omit for a server on this machine — the agent leaves its host, ports and token where this tool reads them."
+        },
+        "port": {
+          "type": "integer",
+          "description": "Minecraft port bots connect to — on a proxied network, the proxy's port. Omit for a server on this machine; 25565 otherwise."
+        },
+        "minecraftProtocol": {
+          "type": "integer",
+          "description": "Optional Minecraft protocol number for bots, such as 772 for Minecraft 1.21.8. Omit to follow the Minecraft version the agent reports, checked against a server-list ping; that also covers a proxy that echoes the ping request's protocol. Set it only to override the agent's version."
+        },
+        "mcpPort": {
+          "type": "integer",
+          "description": "Agent's MCP port; what tells one backend's session from another. Omit when only one agent runs on this machine."
+        },
+        "token": {
+          "type": "string",
+          "description": "The agent's auth-token from its config.yml. Omit for a server on this machine (read from the handshake or VITAMINMCP_TOKEN); required for a server anywhere else."
+        },
+        "runnerJar": {
+          "type": "string",
+          "description": "Path to a bot runner. Optional: defaults to VITAMINMCP_RUNNER_JAR, or the runner beside this server's own jar."
+        },
+        "tls": {
+          "type": "string",
+          "description": "'true' if the agent serves HTTPS. Required for any server not on this machine."
+        },
+        "tlsFingerprint": {
+          "type": "string",
+          "description": "SHA-256 of the agent's certificate, printed in its startup log. Pins a self-signed certificate; omit for one signed by a public authority."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "session_reset",
+    "description": "Disconnect every bot, keeping the connection. Use between independent tests so one does not inherit the other's players. Pass close:true to end the session instead — the only way to release one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "description": "Which session, by the name session_start gave it. Optional while only one is open; required once there are several."
+        },
+        "close": {
+          "type": "string",
+          "description": "'true' to close the session rather than reset it."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "bot_spawn",
+    "description": "Connect an offline or Microsoft-authenticated bot and wait until it is standing in the world. Rejected while the connected agent is read-only. An offline bot's UUID derives from its name, so the same name is the same player every run — which means THE SERVER REMEMBERS IT: inventory, position and plugin data survive from earlier runs, so 'it has the item' may be left over rather than just granted. Use an unused offline name to test a first join, and clear what you leave behind. A successful spawn means the CLIENT is ready, not that the server will act yet — Paper and plugins drop or refuse a joining player's interactions for a few seconds, and a refused action says so in its answer, so read what an action answered rather than assuming spawn means ready.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "description": "Which session, by the name session_start gave it. Optional while only one is open; required once there are several."
+        },
+        "name": {
+          "type": "string",
+          "description": "Bot name, at most 16 characters."
+        },
+        "clientIp": {
+          "type": "string",
+          "description": "Optional spoofed address for the BungeeCord forwarding handshake; only for a server with bungeecord=true."
+        },
+        "auth": {
+          "type": "string",
+          "description": "offline (default) or microsoft. Microsoft authentication works with online-mode=true. The first call returns a device login URL and code; complete it and call bot_spawn again.",
+          "enum": [
+            "offline",
+            "microsoft"
+          ]
+        },
+        "account": {
+          "type": "string",
+          "description": "Local cache key for a Microsoft account, defaulting to name. It may be an email or a harmless alias and is never sent to the Minecraft server. Reuse it to reuse the cached login."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "bot_inspect",
+    "description": "What the bot's client was told, which the server cannot always be asked: a plugin drawing its GUI with packets leaves the server-side inventory empty, and a refusal like 'you lack permission' goes to the player and never reaches the console. 'items' IS THE OPEN MENU'S CONTENTS AND NOTHING ELSE — null when no menu is open, never the player's own inventory (that is state_query kind='inventory' which='player'). 'messages' records carry sequence, timestamp (epoch milliseconds of arrival) and text; Chat text is returned as received, and action bar / title / subtitle text is prefixed with where it appeared. At most 100 messages are retained per bot. To isolate one action's reply, call this before the command, save 'messageCursor', and pass it back as 'cursor'; the cursor is opaque, belongs to this bot connection, and is rejected from another session, runner, or same-named replacement. A nonzero 'messagesDropped' means the answer is incomplete. Also reports health, food, experience, effects, and 'bossBars' and 'scoreboard' — persistent on-screen state, where a server's live view of a player (timers, money, quest progress) is usually drawn.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "description": "Which session, by the name session_start gave it. Optional while only one is open; required once there are several."
+        },
+        "name": {
+          "type": "string",
+          "description": "Bot name."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "A messageCursor from an earlier bot_inspect call for this same bot connection. Only messages at or after it are returned."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "bot_view",
+    "description": "Start or reuse a localhost-only live view for one bot; the same bot always reuses its URL. Pass stop:true to close it. The world viewer is an optional download, fetched on first use.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "description": "Which session, by the name session_start gave it. Optional while only one is open; required once there are several."
+        },
+        "name": {
+          "type": "string",
+          "description": "Bot name."
+        },
+        "what": {
+          "type": "string",
+          "description": "What to show. Default world.",
+          "enum": [
+            "world",
+            "inventory"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "description": "Camera, for what='world'.",
+          "enum": [
+            "first_person",
+            "third_person"
+          ]
+        },
+        "stop": {
+          "type": "string",
+          "description": "'true' to close the viewer for this bot."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "bot_run_scenario",
+    "description": "Run a declarative scenario. Rejected while the connected agent is read-only. Steps: spawn, despawn, move_to, break_block, attack_entity, use_block, use_entity, hold_item, drop_item, place_block, jump, sneak, sprint, look_at, assert_reachable, command, chat, console, click_slot, close_menu, wait_for, assert_block, assert_player, assert_event, assert_inventory, assert_message. There is no sleep step — use wait_for and name what you are waiting for. move_to walks by default (mode 'teleport' for setup placement). To test a menu GUI: command, then wait_for inventory_open, then assert_inventory. use_entity right-clicks an NPC or villager named by the coordinates it stands at. On failure the response says which step failed, why, and what the server was doing at that moment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string",
+          "description": "Which session, by the name session_start gave it. Optional while only one is open; required once there are several."
+        },
+        "scenario": {
+          "type": "string",
+          "description": "JSON array of steps, e.g. [{\"action\":\"spawn\",\"bot\":\"Tester1\"}]"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "server_info",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "events_summary",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "events_query",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "logs_query",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "exceptions_recent",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "state_query",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "wait_for",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "command_exec",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  }
+]

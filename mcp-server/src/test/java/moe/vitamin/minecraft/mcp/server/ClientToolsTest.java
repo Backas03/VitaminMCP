@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -29,6 +30,10 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -58,6 +63,9 @@ class ClientToolsTest {
     private volatile boolean online = true;
     private volatile String screen;
     private volatile String refusal;
+    private volatile int helloStatus = 200;
+    private volatile Runnable duringShot = () -> { };
+    private final CountDownLatch release = new CountDownLatch(1);
 
     @BeforeEach
     void isolate() {
@@ -68,6 +76,7 @@ class ClientToolsTest {
 
     @AfterEach
     void stop() {
+        release.countDown();
         mcp.forEach(VitaminMcpServer::close);
         servers.forEach(server -> server.stop(0));
         if (realHome != null) {
@@ -89,7 +98,6 @@ class ClientToolsTest {
 
         assertFalse(result.path("isError").asBoolean(), result.toString());
         JsonNode text = text(result);
-        System.out.println("client_inspect example: " + text);
         List<String> fields = new ArrayList<>();
         text.fieldNames().forEachRemaining(fields::add);
         assertEquals(List.of("client", "session", "pairedBy", "minecraftVersion", "phase",
@@ -342,15 +350,234 @@ class ClientToolsTest {
     }
 
     @Test
-    void sessionStartIsOtherwiseWhatItWasWithoutClients() throws IOException {
-        int agent = agent();
+    void theToolsAndSessionAnswersFromBeforeClientsAreUnchanged() throws IOException {
         mod(FIRST, hello(FIRST), 4, 4);
+        int agent = agent();
 
-        ObjectNode with = (ObjectNode) startSession(server(true), "lobby", agent, 25565);
-        JsonNode without = startSession(server(false), "lobby", agent, 25565);
+        for (boolean clientTools : new boolean[] {true, false}) {
+            VitaminMcpServer server = server(clientTools);
+            ArrayNode tools = (ArrayNode) server.handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+                    .path("result").path("tools");
+            ObjectNode started = (ObjectNode) startSession(server, "lobby", agent, 25565);
+            JsonNode reset = call(server, "session_reset", MAPPER.createObjectNode());
+            JsonNode closed = call(server, "session_reset",
+                    MAPPER.createObjectNode().put("close", true));
 
-        assertNotNull(with.remove("clients"));
-        assertEquals(without.toString(), with.toString());
+            assertEquals(clientTools, started.remove("clients") != null);
+            String reason = ((ObjectNode) started.path("bots")).path("reason").asText();
+            ((ObjectNode) started.path("bots")).put("reason", "<reason>");
+            ObjectNode failed = (ObjectNode) reset.path("content").path(0);
+            failed.put("text", failed.path("text").asText().replace(reason, "<reason>"));
+
+            assertEquals(golden("tools-list.json"), comparable(tools));
+            assertEquals(golden("session-start.json"), started);
+            assertEquals(golden("session-reset.json"),
+                    MAPPER.createArrayNode().add(reset).add(closed));
+        }
+    }
+
+    private static JsonNode golden(String name) throws IOException {
+        JsonNode golden = MAPPER.readTree(
+                ClientToolsTest.class.getResourceAsStream("/pre-client/" + name));
+        return name.startsWith("tools") ? comparable((ArrayNode) golden) : golden;
+    }
+
+    private static ArrayNode comparable(ArrayNode tools) {
+        ArrayNode kept = MAPPER.createArrayNode();
+        for (JsonNode tool : tools) {
+            if ("client_inspect".equals(tool.path("name").asText())) {
+                continue;
+            }
+            ObjectNode copy = tool.deepCopy();
+            if ("session_start".equals(copy.path("name").asText())) {
+                copy.remove("description");
+            }
+            kept.add(copy);
+        }
+        return kept;
+    }
+
+    @Test
+    void aMoveDuringTheShotIsTakenAgainForTheNewSession() throws IOException {
+        for (boolean explicit : new boolean[] {false, true}) {
+            VitaminMcpServer server = server(true);
+            AtomicBoolean onA = new AtomicBoolean(true);
+            mod(FIRST, hello(FIRST), 4, 4);
+            startSession(server, "a", agent(onA::get), 25565);
+            startSession(server, "b", agent(() -> !onA.get()), 25565);
+            duringShot = () -> onA.set(false);
+            calls.clear();
+            ObjectNode arguments = MAPPER.createObjectNode();
+            if (explicit) {
+                arguments.put("client", FIRST);
+            }
+
+            JsonNode text = text(call(server, "client_inspect", arguments));
+
+            assertEquals("b", text.path("session").asText());
+            assertEquals(explicit ? "explicit" : "uuid", text.path("pairedBy").asText());
+            assertEquals(2, calls.stream().filter("screenshot"::equals).count());
+            try (Stream<Path> files = Files.list(Path.of(text.path("file").asText())
+                    .getParent())) {
+                assertEquals(2, files.count());
+            }
+            server.close();
+        }
+    }
+
+    @Test
+    void aClientThatKeepsMovingGetsNoPictureSaved() throws IOException {
+        VitaminMcpServer server = server(true);
+        AtomicBoolean onA = new AtomicBoolean(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        startSession(server, "a", agent(onA::get), 25565);
+        startSession(server, "b", agent(() -> !onA.get()), 25565);
+        duringShot = () -> onA.set(!onA.get());
+
+        JsonNode result = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertRefused(result, "client_moved", "from session b (play) to session a (play)");
+        assertEquals(1, result.path("content").size());
+        assertFalse(Files.exists(home.resolve(".vitaminmcp").resolve("shots")));
+    }
+
+    @Test
+    void aPhaseThatChangesDuringTheShotIsTakenAgain() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+        duringShot = () -> hello.put("phase", "disconnected");
+
+        JsonNode text = text(call(server, "client_inspect", MAPPER.createObjectNode()));
+
+        assertEquals("disconnected", text.path("phase").asText());
+        assertEquals("last_pair", text.path("pairedBy").asText());
+    }
+
+    @Test
+    void anAgentThatCannotBeAskedIsNamedAndTheLastPairIsKept() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        AtomicBoolean broken = new AtomicBoolean();
+        startSession(server, "lobby", agent(() -> {
+            if (broken.get()) {
+                throw new IllegalStateException("database is down");
+            }
+            return true;
+        }), 25565);
+        text(call(server, "client_inspect", MAPPER.createObjectNode()));
+        broken.set(true);
+
+        JsonNode refused = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertRefused(refused, "no_client", "Could not ask: {lobby=");
+        assertRefused(refused, "no_client", "database is down");
+        hello.put("phase", "disconnected");
+        assertEquals("last_pair", text(call(server, "client_inspect", MAPPER.createObjectNode()))
+                .path("pairedBy").asText());
+    }
+
+    @Test
+    void aHungAgentIsGivenUpOnQuickly() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        startSession(server, "lobby", agent(() -> {
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return true;
+        }), 25565);
+        long start = System.nanoTime();
+
+        JsonNode refused = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertRefused(refused, "no_client", "Could not ask: {lobby=");
+        assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 20);
+    }
+
+    @Test
+    void aNamedSessionIsTheOnlyAgentAsked() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        AtomicInteger other = new AtomicInteger();
+        startSession(server, "a", agent(), 25565);
+        startSession(server, "b", agent(() -> {
+            other.incrementAndGet();
+            return false;
+        }), 25566);
+
+        assertEquals("a", text(call(server, "client_inspect",
+                MAPPER.createObjectNode().put("session", "a"))).path("session").asText());
+
+        assertEquals(0, other.get());
+    }
+
+    @Test
+    void aNamedSessionAwayFromTheClientsAddressIsCheckedAgainstTheOneThere() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        startSession(server, "a", agent(), 25566);
+        startSession(server, "b", agent(), 25565);
+
+        assertRefused(call(server, "client_inspect",
+                MAPPER.createObjectNode().put("session", "a")), "no_client", "session 'a'");
+    }
+
+    @Test
+    void anAddressGuessIsNotRemembered() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        hello.put("phase", "disconnected");
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "a", agent(), 25565);
+        assertEquals("address", text(call(server, "client_inspect", MAPPER.createObjectNode()))
+                .path("pairedBy").asText());
+
+        startSession(server, "b", agent(), 25565);
+
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode()),
+                "ambiguous_client", FIRST);
+    }
+
+    @Test
+    void aGameThatNeverReachedAServerIsNotBlamedOnTheAllowList() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        hello.put("phase", "disconnected");
+        hello.putNull("server");
+        hello.putNull("player");
+        mod(FIRST, hello, 0, 0);
+        startSession(server, "lobby", agent(), 25565);
+
+        for (ObjectNode arguments : List.of(MAPPER.createObjectNode(),
+                MAPPER.createObjectNode().put("client", FIRST))) {
+            JsonNode refused = call(server, "client_inspect", arguments);
+
+            assertRefused(refused, "no_client", "could not connect to a server");
+            assertFalse(refused.toString().contains("allowed-servers"), refused.toString());
+        }
+        assertFalse(calls.contains("screenshot"), calls.toString());
+    }
+
+    @Test
+    void aClientThatAnswersBadlyIsNotCalledNotRunning() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        helloStatus = 500;
+
+        for (ObjectNode arguments : List.of(MAPPER.createObjectNode(),
+                MAPPER.createObjectNode().put("client", "6f0f"))) {
+            JsonNode refused = call(server, "client_inspect", arguments);
+
+            assertRefused(refused, "no_client", "properly; 'Not usable' says why");
+            assertRefused(refused, "no_client", "Not usable: [" + FIRST);
+            assertRefused(refused, "no_client", "500");
+        }
     }
 
     @Test
@@ -465,7 +692,7 @@ class ClientToolsTest {
     }
 
     private void mod(String id, ObjectNode hello, int width, int height) throws IOException {
-        byte[] screenshot;
+        byte[] answer;
         int status;
         if (width == 0) {
             status = 403;
@@ -474,7 +701,7 @@ class ClientToolsTest {
             if (refusal != null) {
                 error.put("message", refusal);
             }
-            screenshot = MAPPER.writeValueAsBytes(error);
+            answer = MAPPER.writeValueAsBytes(error);
         } else {
             status = 200;
             ByteArrayOutputStream png = new ByteArrayOutputStream();
@@ -485,16 +712,23 @@ class ClientToolsTest {
             body.put("png", Base64.getEncoder().encodeToString(png.toByteArray()));
             body.put("width", width).put("height", height);
             body.put("screen", screen);
-            screenshot = MAPPER.writeValueAsBytes(body);
+            answer = MAPPER.writeValueAsBytes(body);
         }
         HttpServer server = serve();
         server.createContext(ClientWire.HELLO, exchange -> {
             calls.add("hello");
-            respond(exchange, 200, MAPPER.writeValueAsBytes(hello));
+            respond(exchange, helloStatus, MAPPER.writeValueAsBytes(hello));
         });
         server.createContext(ClientWire.SCREENSHOT, exchange -> {
             calls.add("screenshot");
-            respond(exchange, status, screenshot);
+            byte[] sent = answer;
+            if (status == 200) {
+                ObjectNode body = (ObjectNode) MAPPER.readTree(answer);
+                body.put("phase", hello.path("phase").asText());
+                sent = MAPPER.writeValueAsBytes(body);
+            }
+            duringShot.run();
+            respond(exchange, status, sent);
         });
         server.start();
         new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
@@ -502,6 +736,10 @@ class ClientToolsTest {
     }
 
     private int agent() throws IOException {
+        return agent(() -> online);
+    }
+
+    private int agent(BooleanSupplier here) throws IOException {
         HttpServer server = serve();
         server.createContext("/mcp", exchange -> {
             JsonNode request = MAPPER.readTree(exchange.getRequestBody());
@@ -518,15 +756,23 @@ class ClientToolsTest {
                 switch (tool) {
                     case "server_info" -> payload.put("readOnly", true)
                             .put("version", "1.21.8 (MC: 1.21.8)");
-                    case "state_query" -> payload.put("online", online)
-                            .put("uuid", UUID_ON_SERVER);
+                    case "state_query" -> {
+                        try {
+                            payload.put("online", here.getAsBoolean()).put("uuid", UUID_ON_SERVER);
+                        } catch (IllegalStateException e) {
+                            payload.put("message", e.getMessage());
+                            result.put("isError", true);
+                        }
+                    }
                     case "wait_for" -> payload.put("matched", !tickFails);
                     default -> {
                     }
                 }
                 result.putArray("content").addObject().put("type", "text")
                         .put("text", payload.toString());
-                result.put("isError", false);
+                if (!result.has("isError")) {
+                    result.put("isError", false);
+                }
             }
             respond(exchange, 200, response.toString().getBytes(StandardCharsets.UTF_8));
         });
