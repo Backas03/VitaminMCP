@@ -113,7 +113,7 @@ subprojects {
         }
     }
 
-    tasks.register<ClientProductionRunTask>("markerClient") {
+    val markerClient = tasks.register<ClientProductionRunTask>("markerClient") {
         group = "marker"
         description = "Starts a client that joins marker.server and serves the control port until it is told to quit."
         dependsOn(prepareMarkerClient)
@@ -127,5 +127,15 @@ subprojects {
             listOf("--username", (spec["server"] as Map<*, *>)["username"].toString())
         })
         programArgs.addAll(marker("server").map { listOf("--quickPlayMultiplayer", it) })
+    }
+
+    tasks.register("downloadMarkerClient") {
+        group = "marker"
+        description = "Fetches and builds everything markerClient runs, without starting it."
+        dependsOn("downloadAssets")
+        mustRunAfter(rootProject.subprojects.map { "${it.path}:downloadAssets" })
+        val needed = files(provider { markerClient.get().inputs.files })
+        inputs.files(needed)
+        doLast { logger.lifecycle("${needed.files.size} files ready") }
     }
 }

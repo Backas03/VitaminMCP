@@ -14,6 +14,11 @@ on:
         required: false
         default: '1'
         type: string
+      shards:
+        description: JSON list of labels; each one is another machine doing the repeats
+        required: false
+        default: '[1]'
+        type: string
 
 permissions:
   contents: read
@@ -78,7 +83,7 @@ jobs:
           if-no-files-found: warn
 
   smoke:
-    name: Smoke ${{ matrix.mc }} on ${{ matrix.os }}
+    name: Smoke ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})
     needs: [changes, unit]
     if: needs.changes.outputs.client == 'true'
     runs-on: ${{ matrix.os }}
@@ -88,6 +93,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
         mc: ['1.21.8', '26.1.2']
+        shard: ${{ fromJSON(inputs.shards || '[1]') }}
         include:
           - mc: '1.21.8'
             server_java: '21'
@@ -162,6 +168,49 @@ jobs:
             echo "${PAPER_SHA256}  paper.jar" | shasum -a 256 -c -
           fi
 
+      - name: Restore the downloaded game and libraries
+        id: downloads
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/fabric-loom
+            ~/.gradle/wrapper
+          key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+
+      - name: Download the game and its libraries
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          arch="${RUNNER_ARCH}"
+          if [ "$arch" = "ARM64" ]; then arch=arm64; fi
+          java21="JAVA_HOME_21_${arch}"
+          java25="JAVA_HOME_25_${arch}"
+          fetch() {
+            JAVA_HOME="${!java21}" ./gradlew -p client/smoke classes pack --no-daemon &&
+              (cd client/client-mod &&
+                JAVA_HOME="${CLIENT_JAVA_HOME:-${!java25}}" ./gradlew ":${MC}:downloadMarkerClient" --no-daemon)
+          }
+          for wait in 20 60 120; do
+            if fetch; then exit 0; fi
+            echo "::warning::the download failed, trying again in ${wait}s"
+            sleep "$wait"
+          done
+          fetch
+
+      - name: Keep the downloads for the next run
+        if: steps.downloads.outputs.cache-hit != 'true' && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/fabric-loom
+            ~/.gradle/wrapper
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
       - name: Run the smoke test
         shell: bash
         env:
@@ -217,7 +266,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: smoke-${{ matrix.os }}-${{ matrix.mc }}
+          name: smoke-${{ matrix.os }}-${{ matrix.mc }}-${{ matrix.shard }}
           path: smoke-out
           if-no-files-found: warn
 
