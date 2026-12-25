@@ -55,9 +55,8 @@ final class ControlRun implements SmokeRun.Stage {
     @Override
     public void beforeCaptures() {
         report.put("focusedBeforeCover", client.state().get("focused"));
-        desktop.cover();
         try {
-            Await.until("the cover to hide the game", patience, () -> desktop.covered() ? true : null);
+            cover();
             report.put("stateWhenCovered", client.state());
             takeFocus();
         } catch (SmokeException failure) {
@@ -89,6 +88,22 @@ final class ControlRun implements SmokeRun.Stage {
         passed = all && minimizes
                 && Boolean.TRUE.equals(report.get("hiddenDuringCaptures"))
                 && Boolean.TRUE.equals(report.get("hiddenDuringControl"));
+    }
+
+    private void cover() {
+        desktop.cover();
+        try {
+            awaitCover();
+        } catch (SmokeException missing) {
+            report.put("firstCoverMissing", desktop.focusHolder());
+            desktop.close();
+            desktop.cover();
+            awaitCover();
+        }
+    }
+
+    private void awaitCover() {
+        Await.until("the cover to hide the game", patience, () -> desktop.covered() ? true : null);
     }
 
     private void takeFocus() {

@@ -136,7 +136,8 @@ final class RealDesktop implements Desktop {
 
     @Override
     public String focusHolder() {
-        String ours = "cover active " + cover.isActive() + " focused " + cover.isFocused();
+        String ours = "cover showing " + cover.isShowing() + " state " + cover.getExtendedState()
+                + " active " + cover.isActive() + " focused " + cover.isFocused();
         return SYSTEM.startsWith("windows")
                 ? ours + "; " + powershell(FOCUS_SCRIPT, "could not ask which window has the focus")
                 : ours;

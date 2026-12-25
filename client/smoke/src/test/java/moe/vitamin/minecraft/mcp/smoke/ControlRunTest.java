@@ -21,6 +21,8 @@ class ControlRunTest {
 
     private Predicate<String> server = condition -> true;
     private boolean covers = true;
+    private int coversNeeded = 1;
+    private int coversOpened;
     private boolean takesFocus = true;
     private boolean uncoversLater;
     private boolean canMinimize;
@@ -74,7 +76,8 @@ class ControlRunTest {
 
         @Override
         public void cover() {
-            covered = covers;
+            coversOpened++;
+            covered = covers && coversOpened >= coversNeeded;
         }
 
         @Override
@@ -185,6 +188,23 @@ class ControlRunTest {
         takesFocus = false;
         assertTrue(assertThrows(SmokeException.class, this::check).getMessage().contains("focus"));
         assertTrue(dumped);
+    }
+
+    @Test
+    void opensTheCoverAgainWhenItNeverAppearsAndSaysSo() throws IOException {
+        coversNeeded = 2;
+        ControlRun run = check();
+        assertTrue(run.passed(), run.report().toString());
+        assertEquals("game", run.report().get("firstCoverMissing"));
+        assertEquals(2, coversOpened);
+    }
+
+    @Test
+    void givesUpWhenTheSecondCoverIsMissingToo() {
+        coversNeeded = 3;
+        SmokeException failure = assertThrows(SmokeException.class, this::check);
+        assertTrue(failure.getMessage().contains("cover to hide"), failure.getMessage());
+        assertEquals(2, coversOpened);
     }
 
     @Test
