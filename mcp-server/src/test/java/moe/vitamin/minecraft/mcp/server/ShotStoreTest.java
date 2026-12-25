@@ -5,9 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.nio.file.ExtendedOpenOption;
+
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.FileTime;
@@ -112,6 +116,35 @@ class ShotStoreTest {
         assertTrue(Files.exists(foreign));
         assertTrue(Files.exists(elsewhere));
         assertTrue(Files.exists(loose));
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void aFileItCannotRemoveDoesNotStopTheRest() throws Exception {
+        Path shots = temp.resolve("shots");
+        Path first = Files.createDirectories(shots.resolve(
+                "00000000-0000-0000-0000-000000000001"));
+        Path held = old(first.resolve("000001.png"), 10);
+        Path after = old(Files.createDirectories(shots.resolve(
+                "00000000-0000-0000-0000-000000000002")).resolve("000001.png"), 9);
+
+        try (AutoCloseable lock = hold(held)) {
+            Path saved = new ShotStore(shots, Clock.systemUTC(), 1_000).save(PNG, JSON);
+
+            assertTrue(Files.exists(saved));
+            assertTrue(Files.exists(held));
+            assertFalse(Files.exists(after));
+        }
+    }
+
+    private AutoCloseable hold(Path file) throws IOException {
+        if (posix()) {
+            Path folder = file.getParent();
+            Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
+            return () -> Files.setPosixFilePermissions(
+                    folder, PosixFilePermissions.fromString("rwx------"));
+        }
+        return FileChannel.open(file, StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE);
     }
 
     @Test

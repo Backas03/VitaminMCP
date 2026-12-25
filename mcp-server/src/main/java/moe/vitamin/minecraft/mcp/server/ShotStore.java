@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.server;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -58,7 +59,7 @@ final class ShotStore {
         write(folder, folder.resolve(name + ".json"), json);
         try {
             prune(image);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             System.err.println("VitaminMCP could not clean up old screenshots: " + e);
         }
         return image;
@@ -120,6 +121,8 @@ final class ShotStore {
                                 found.lastModifiedTime().toInstant()));
                     }
                 });
+            } catch (IOException | UncheckedIOException e) {
+                System.err.println("VitaminMCP could not look through " + folder + ": " + e);
             }
         }
 
@@ -134,9 +137,13 @@ final class ShotStore {
                 continue;
             }
             if (entry.modified().isBefore(oldest) || total > maxBytes) {
-                Files.deleteIfExists(entry.path());
-                total -= entry.size();
-                emptied.add(entry.path().getParent());
+                try {
+                    Files.deleteIfExists(entry.path());
+                    total -= entry.size();
+                    emptied.add(entry.path().getParent());
+                } catch (IOException e) {
+                    System.err.println("VitaminMCP could not remove an old screenshot: " + e);
+                }
             }
         }
 
@@ -145,6 +152,8 @@ final class ShotStore {
                 if (left.findAny().isEmpty()) {
                     Files.deleteIfExists(folder);
                 }
+            } catch (IOException | UncheckedIOException e) {
+                System.err.println("VitaminMCP could not remove " + folder + ": " + e);
             }
         }
     }
