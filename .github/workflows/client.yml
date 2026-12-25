@@ -324,7 +324,7 @@ jobs:
           fi
 
       - name: Fetch the MCP server and the agent plugin
-        if: matrix.check == 'attach' || matrix.check == 'pairing'
+        if: matrix.check == 'attach' || matrix.check == 'pairing' || matrix.check == 'refusals'
         uses: actions/download-artifact@v5
         with:
           name: client-jars

@@ -45,6 +45,17 @@ final class Judge {
         return mismatches;
     }
 
+    List<String> worldMismatches(BufferedImage image, String set) {
+        List<String> mismatches = new ArrayList<>();
+        if (image.getWidth() != spec.integer("image", "width")
+                || image.getHeight() != spec.integer("image", "height")) {
+            mismatches.add("size " + image.getWidth() + "x" + image.getHeight());
+            return mismatches;
+        }
+        world(image, set, mismatches);
+        return mismatches;
+    }
+
     private void gui(BufferedImage image, String set, List<String> mismatches) {
         Spec.Rect region = spec.rect("guiMarker", "judge", "region");
         int tolerance = spec.integer("guiMarker", "judge", "channelTolerance");

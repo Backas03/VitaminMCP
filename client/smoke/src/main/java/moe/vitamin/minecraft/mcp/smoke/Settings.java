@@ -71,7 +71,7 @@ record Settings(
                 path(property.apply("client.dir")),
                 path(property.apply("client.java.home")),
                 check,
-                agent ? path(required(property, "mcp.jar")) : null,
+                agent || check == Check.REFUSALS ? path(required(property, "mcp.jar")) : null,
                 agent ? path(required(property, "agent.jar")) : null,
                 check == Check.PAIRING ? path(required(property, "velocity.jar")) : null);
     }

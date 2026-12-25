@@ -1,6 +1,8 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -130,6 +132,16 @@ final class SmokeMain {
                 }));
                 run.withoutPack(transport);
                 run.elsewhere(transport);
+                int targetPort = Guard.port(settings.serverPort() + SECOND_AGENT_PORT_OFFSET);
+                try (Transport target = StdinTransport.start(
+                        paperCommand(settings, "-Xmx1G"),
+                        targetServer(settings, targetPort),
+                        settings.out().resolve("server-target.log"),
+                        BOOT)) {
+                    run.transferred(transport, target, targetPort);
+                }
+                run.menus(transport);
+                run.nothingListening("127.0.0.1:" + unusedPort(), () -> mcpServer(settings));
             }
             try (PackHost host = new PackHost(settings.pack());
                     Transport transport = StdinTransport.start(
@@ -151,6 +163,20 @@ final class SmokeMain {
         ServerDirectory.prepare(directory, settings.server(), settings.eula(),
                 List.of("require-resource-pack=true", "resource-pack=" + host.url()));
         return directory;
+    }
+
+    private static Path targetServer(Settings settings, int port) throws IOException {
+        Path directory = settings.serverDirectory().resolveSibling(
+                settings.serverDirectory().getFileName() + "-target");
+        ServerDirectory.prepare(directory, "127.0.0.1:" + port, settings.eula(),
+                List.of("accepts-transfers=true"));
+        return directory;
+    }
+
+    static int unusedPort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}))) {
+            return Guard.port(socket.getLocalPort());
+        }
     }
 
     @SuppressWarnings("try")

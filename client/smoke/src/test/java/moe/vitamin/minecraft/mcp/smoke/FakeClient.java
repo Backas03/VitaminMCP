@@ -35,6 +35,10 @@ final class FakeClient implements AutoCloseable {
     volatile boolean synced = true;
     volatile boolean settled = true;
     volatile boolean leaksWhenNotAllowed;
+    volatile boolean servesWhenNotAllowed;
+    volatile boolean serverless;
+    volatile boolean harnessOpen;
+    volatile String screenTitle;
     volatile boolean ignoresToken;
     volatile boolean ignoresOrigin;
     volatile String typed = "localhost";
@@ -62,7 +66,8 @@ final class FakeClient implements AutoCloseable {
                 reply = error("origin_not_allowed");
             } else if (path.equals("/v1/hello")) {
                 reply = hello();
-            } else if (!allowed) {
+            } else if (!allowed && !(path.equals("/v1/screenshot") && servesWhenNotAllowed)
+                    && !(harnessOpen && path.startsWith("/harness/"))) {
                 status = 403;
                 reply = Fixtures.read("error-server-not-allowed");
             } else if (path.equals("/harness/state")) {
@@ -105,6 +110,10 @@ final class FakeClient implements AutoCloseable {
         } else if (leaksWhenNotAllowed) {
             hello.put("player", Map.of("name", "MarkerClient", "uuid", "x"));
         }
+        if (serverless) {
+            hello.put("server", null);
+            hello.put("player", null);
+        }
         return hello;
     }
 
@@ -113,7 +122,7 @@ final class FakeClient implements AutoCloseable {
         Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
                 "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
         state.put("pointingAtBlock", pointingAtBlock);
-        state.put("screen", phase.equals("configuration") ? "Server Resource Pack" : null);
+        state.put("screen", phase.equals("configuration") ? "Server Resource Pack" : screenTitle);
         return state;
     }
 

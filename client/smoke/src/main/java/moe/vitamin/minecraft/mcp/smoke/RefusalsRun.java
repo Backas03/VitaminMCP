@@ -7,8 +7,10 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
@@ -62,6 +64,218 @@ final class RefusalsRun {
                     awaitPhase(client, "disconnected");
                     disconnected(client, "kicked.png");
                 });
+            }
+        });
+    }
+
+    void transferred(Transport first, Transport second, int secondPort) {
+        String player = spec.text("server", "username");
+        checks.run("transferToAServerOutsideTheListGivesNoImage", () -> {
+            try (RunningClient client = launch("refusals-transfer", pack, server)) {
+                SmokeRun run = game(first, client);
+                run.join(player);
+                run.prepare(player);
+                run.warmUp();
+                new DirectCamera(spec, first, client.control()).change("a");
+                require(new Judge(spec).mismatches(decode(client.control().screenshot()), "a").isEmpty(),
+                        "the first server does not show set a before the transfer");
+                try (Asking asking = new Asking(client)) {
+                    asking.awaitPictures(1);
+                    first.run(List.of("transfer 127.0.0.1 " + secondPort + " @a"));
+                    second.awaitPlayer(player);
+                    Await.until("the client to say it is on a server outside the list", timeouts.join(), () -> {
+                        alive(client);
+                        Map<String, Object> hello = client.control().hello();
+                        return "play".equals(hello.get("phase")) && hello.get("server") != null
+                                && Boolean.FALSE.equals(Json.object(hello.get("server")).get("allowed"))
+                                ? true : null;
+                    });
+                    second.run(spec.texts("server", "setup"));
+                    second.awaitPlayerAt(player, 0.0, 198.38, 0.0);
+                    second.run(spec.texts("server", "show", "b"));
+                    asking.awaitAnswers(3);
+                    checks.note("transferAnswers", asking.finish());
+                }
+                refused(client.control().probe("POST", "/v1/screenshot",
+                        ClientControl.screenshotRequest(), null, Map.of()), 403, "server_not_allowed");
+            }
+        });
+    }
+
+    private final class Asking implements AutoCloseable {
+
+        private static final long PAUSE_MILLIS = 50;
+
+        private final RunningClient client;
+        private final Thread thread;
+        private final List<String> wrong = new CopyOnWriteArrayList<>();
+        private volatile int pictures;
+        private volatile int refusals;
+        private volatile boolean stopped;
+
+        private Asking(RunningClient client) {
+            this.client = client;
+            this.thread = Thread.ofPlatform().daemon().name("asking-for-screenshots").start(this::ask);
+        }
+
+        private void ask() {
+            try {
+                while (!stopped) {
+                    ClientControl.Response response = client.control().probe("POST", "/v1/screenshot",
+                            ClientControl.screenshotRequest(), null, Map.of());
+                    if (response.status() == 200) {
+                        judge(response);
+                        pictures++;
+                    } else {
+                        if (response.status() != 403
+                                || !"server_not_allowed".equals(ClientControl.code(response.body()))) {
+                            wrong.add("HTTP " + response.status() + " " + abbreviated(response.body()));
+                        }
+                        refusals++;
+                        Thread.sleep(PAUSE_MILLIS);
+                    }
+                }
+            } catch (SmokeException | IOException | IllegalArgumentException | ClassCastException e) {
+                wrong.add(String.valueOf(e.getMessage()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private void judge(ClientControl.Response response) throws IOException {
+            Screenshot shot = Screenshot.of(Json.object(Json.parse(response.body())));
+            Judge judge = new Judge(spec);
+            BufferedImage image = decode(shot);
+            List<String> mismatches = judge.mismatches(image, "a");
+            if (!mismatches.isEmpty()) {
+                ClientControl.save(shot, out.resolve("extra").resolve("transfer-" + wrong.size() + ".png"));
+                wrong.add(judge.worldMismatches(image, "b").isEmpty()
+                        ? "a picture shows the second server"
+                        : "a picture does not show the first server: " + mismatches.getFirst());
+            }
+        }
+
+        private void awaitPictures(int count) {
+            Await.until("a screenshot before the transfer", timeouts.warmup(), () -> {
+                requireRight();
+                alive(client);
+                return pictures >= count ? true : null;
+            });
+        }
+
+        private void awaitAnswers(int more) {
+            int until = pictures + refusals + more;
+            Await.until("more answers on the second server", timeouts.warmup(), () -> {
+                requireRight();
+                alive(client);
+                return pictures + refusals >= until ? true : null;
+            });
+        }
+
+        private void requireRight() {
+            require(wrong.isEmpty(), "during the transfer: " + wrong.stream().limit(5).toList());
+        }
+
+        private Map<String, Object> finish() {
+            close();
+            requireRight();
+            return Map.of("pictures", pictures, "refusals", refusals);
+        }
+
+        @Override
+        public void close() {
+            stopped = true;
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    void menus(Transport transport) {
+        String player = spec.text("server", "username");
+        String run = "refusals-menus-" + Long.toString(System.currentTimeMillis(), 36);
+        try (RunningClient client = launch(run, null, null)) {
+            boolean listed = checks.run("serverListAfterADisconnectIsRefused", () -> {
+                game(transport, client).join(player);
+                transport.run(List.of("kick " + player));
+                awaitPhase(client, "disconnected");
+                disconnected(client, "menus-disconnected.png");
+                Await.until("the server list", timeouts.warmup(), () -> {
+                    alive(client);
+                    if ("disconnected".equals(client.control().phase())) {
+                        client.control().input(keys("key.keyboard.tab", "key.keyboard.enter"));
+                        return null;
+                    }
+                    return showing(client, "Multiplayer");
+                });
+                refusedOutsideAServer(client);
+            });
+            if (listed) {
+                checks.run("singleplayerIsRefused", () -> {
+                    client.control().input(keys("key.keyboard.escape"));
+                    awaitScreen(client, "Title");
+                    refusedOutsideAServer(client);
+                    client.control().input(keys("key.keyboard.tab", "key.keyboard.enter"));
+                    awaitScreen(client, "Create New World");
+                    client.control().input(keys("key.keyboard.enter"));
+                    Await.until("the singleplayer world", timeouts.join(), () -> {
+                        alive(client);
+                        return "singleplayer".equals(client.control().phase())
+                                && Boolean.TRUE.equals(client.control().state().get("inWorld")) ? true : null;
+                    });
+                    refusedOutsideAServer(client);
+                });
+            }
+        } catch (SmokeException e) {
+            checks.run("menusClient", () -> {
+                throw e;
+            });
+        }
+    }
+
+    private static List<Map<String, Object>> keys(String... keys) {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        for (String key : keys) {
+            steps.add(Map.of("type", "press", "key", key, "ticks", 1));
+            steps.add(Map.of("type", "wait", "ticks", 5));
+        }
+        return steps;
+    }
+
+    private Boolean showing(RunningClient client, String title) {
+        Object screen = client.control().state().get("screen");
+        return screen != null && screen.toString().contains(title) ? true : null;
+    }
+
+    private void awaitScreen(RunningClient client, String title) {
+        Await.until("the screen '" + title + "'", timeouts.warmup(), () -> {
+            alive(client);
+            return showing(client, title);
+        });
+    }
+
+    private void refusedOutsideAServer(RunningClient client) {
+        refused(client.control().probe("POST", "/v1/screenshot",
+                ClientControl.screenshotRequest(), null, Map.of()), 403, "server_not_allowed");
+    }
+
+    void nothingListening(String address, Supplier<Mcp> servers) {
+        checks.run("serverThatIsNotThereLeavesNoServerAndNoImage", () -> {
+            try (RunningClient client = launcher.start(new Launch(
+                    "refusals-down", spec.text("server", "username"), address, null, null))) {
+                awaitPhase(client, "disconnected");
+                Map<String, Object> hello = client.control().hello();
+                require(hello.get("server") == null, "hello names a server: " + Json.write(hello.get("server")));
+                require(hello.get("player") == null, "hello names a player: " + Json.write(hello.get("player")));
+                refusedOutsideAServer(client);
+                try (Mcp mcp = servers.get()) {
+                    Mcp.Reply reply = mcp.call("client_inspect", Map.of("what", "screenshot"));
+                    require(reply.error() && reply.text().startsWith("no_client:")
+                                    && reply.text().contains("The game could not connect to a server"),
+                            "client_inspect did not say the game never connected: " + abbreviated(reply.text()));
+                }
             }
         });
     }

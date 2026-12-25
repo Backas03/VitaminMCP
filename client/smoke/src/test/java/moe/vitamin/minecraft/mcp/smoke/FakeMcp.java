@@ -28,6 +28,7 @@ final class FakeMcp implements Mcp {
     int longestSide = 1280;
     boolean synced = true;
     BooleanSupplier settled = () -> true;
+    String refusal;
     private int sequence;
 
     FakeMcp(Path shots, Function<String, Seen> pairing) {
@@ -64,7 +65,8 @@ final class FakeMcp implements Mcp {
     private Reply inspect(String session) {
         Seen seen = pairing.apply(session);
         if (seen == null) {
-            return new Reply(true, "no_client: nothing to pair with " + session, List.of());
+            return new Reply(true, refusal != null ? refusal : "no_client: nothing to pair with " + session,
+                    List.of());
         }
         try {
             Path file = Files.createDirectories(shots.resolve("id")).resolve(++sequence + ".png");

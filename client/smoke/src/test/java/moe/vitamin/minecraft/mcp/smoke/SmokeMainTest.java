@@ -104,6 +104,16 @@ class SmokeMainTest {
     }
 
     @Test
+    void refusesRefusalsWithoutTheMcpJar() throws IOException {
+        Map<String, String> properties = properties(directory.resolve("out"));
+        properties.put("checks", "refusals");
+        properties.put("client.dir", directory.toString());
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
+        properties.put("mcp.jar", "mcp.jar");
+        assertEquals(Settings.Check.REFUSALS, Settings.from(spec, properties::get).check());
+    }
+
+    @Test
     void refusesChecksThatStartServersOverTheAgentTransport() throws IOException {
         Map<String, String> properties = properties(directory.resolve("out"));
         properties.put("checks", "refusals");
