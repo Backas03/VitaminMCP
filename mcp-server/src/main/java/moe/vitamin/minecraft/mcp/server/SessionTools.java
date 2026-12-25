@@ -188,6 +188,10 @@ final class SessionTools {
         return tools;
     }
 
+    ToolResult invoke(String name, JsonNode arguments) {
+        return ToolResult.of(call(name, arguments));
+    }
+
     JsonNode call(String name, JsonNode arguments) {
         JsonNode args = arguments == null || arguments.isNull() ? MAPPER.createObjectNode() : arguments;
 

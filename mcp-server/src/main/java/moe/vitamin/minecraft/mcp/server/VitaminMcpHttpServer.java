@@ -23,6 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /** One loopback HTTP server shared by every local MCP client. */
 final class VitaminMcpHttpServer implements AutoCloseable {
@@ -37,6 +38,7 @@ final class VitaminMcpHttpServer implements AutoCloseable {
     private final int requestedPort;
     private final long idleTimeoutNanos;
     private final LongSupplier clock;
+    private final Supplier<VitaminMcpServer> clients;
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final CountDownLatch stopped = new CountDownLatch(1);
 
@@ -49,6 +51,12 @@ final class VitaminMcpHttpServer implements AutoCloseable {
     }
 
     VitaminMcpHttpServer(int port, Duration idleTimeout, LongSupplier clock) {
+        this(port, idleTimeout, clock, VitaminMcpServer::new);
+    }
+
+    VitaminMcpHttpServer(int port, Duration idleTimeout, LongSupplier clock,
+            Supplier<VitaminMcpServer> clients) {
+        this.clients = clients;
         this.requestedPort = port;
         this.idleTimeoutNanos = idleTimeout.toNanos();
         this.clock = clock;
@@ -157,7 +165,7 @@ final class VitaminMcpHttpServer implements AutoCloseable {
                 return;
             }
             sessionId = UUID.randomUUID().toString();
-            session = new Session(clock.getAsLong());
+            session = new Session(clients.get(), clock.getAsLong());
             session.inFlight.incrementAndGet();
             sessions.put(sessionId, session);
             exchange.getResponseHeaders().add(SESSION_HEADER, sessionId);
@@ -254,11 +262,12 @@ final class VitaminMcpHttpServer implements AutoCloseable {
 
     private static final class Session {
 
-        final VitaminMcpServer client = new VitaminMcpServer();
+        final VitaminMcpServer client;
         final AtomicInteger inFlight = new AtomicInteger();
         volatile long lastUsedNanos;
 
-        Session(long now) {
+        Session(VitaminMcpServer client, long now) {
+            this.client = client;
             this.lastUsedNanos = now;
         }
     }

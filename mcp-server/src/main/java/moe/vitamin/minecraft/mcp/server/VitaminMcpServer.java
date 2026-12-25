@@ -2,13 +2,18 @@ package moe.vitamin.minecraft.mcp.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 /** The MCP server a client such as Claude Code launches. */
 public final class VitaminMcpServer {
@@ -28,10 +33,19 @@ public final class VitaminMcpServer {
 
     private final SessionTools tools = new SessionTools();
     private final SetupPrompts prompts = new SetupPrompts(VERSION);
+    private final BiFunction<String, JsonNode, ToolResult> invoker;
+
+    VitaminMcpServer() {
+        this.invoker = tools::invoke;
+    }
+
+    VitaminMcpServer(BiFunction<String, JsonNode, ToolResult> invoker) {
+        this.invoker = invoker;
+    }
 
     public static void main(String[] args) throws IOException {
         if (args.length == 0)
-            new VitaminMcpServer().run();
+            new VitaminMcpServer().run(System.in, System.out);
         else
             runHttp(args);
     }
@@ -63,10 +77,10 @@ public final class VitaminMcpServer {
         }
     }
 
-    private void run() throws IOException {
-        PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+    void run(InputStream input, OutputStream output) throws IOException {
+        PrintStream out = new PrintStream(output, true, StandardCharsets.UTF_8);
         BufferedReader in = new BufferedReader(
-                new InputStreamReader(System.in, StandardCharsets.UTF_8));
+                new InputStreamReader(input, StandardCharsets.UTF_8));
 
         System.err.println("VitaminMCP server ready on stdio");
 
@@ -171,10 +185,17 @@ public final class VitaminMcpServer {
         ObjectNode result = MAPPER.createObjectNode();
 
         try {
-            JsonNode payload = tools.call(name, params.get("arguments"));
-            result.putArray("content").addObject()
+            ToolResult produced = invoker.apply(name, params.get("arguments"));
+            ArrayNode content = result.putArray("content");
+            content.addObject()
                     .put("type", "text")
-                    .put("text", writeText(payload));
+                    .put("text", writeText(produced.payload()));
+            for (ToolResult.Image image : produced.images()) {
+                content.addObject()
+                        .put("type", "image")
+                        .put("data", Base64.getEncoder().encodeToString(image.data()))
+                        .put("mimeType", image.mimeType());
+            }
             result.put("isError", false);
         } catch (RuntimeException e) {
             result.putArray("content").addObject()
