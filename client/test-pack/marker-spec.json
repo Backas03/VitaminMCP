@@ -11,13 +11,15 @@
     "height": 720,
     "format": "png",
     "source": "original capture, never the downscaled copy",
-    "sizeMismatch": "fail"
+    "sizeMismatch": "fail",
+    "alpha": "opaque, 255 in every pixel"
   },
   "clientOptions": {
     "file": "options.txt in the run directory, written before the client starts",
     "values": {
       "guiScale": "2",
       "fov": "0.0",
+      "fovEffectScale": "0.0",
       "fullscreen": "false",
       "overrideWidth": "1280",
       "overrideHeight": "720",
@@ -557,7 +559,15 @@
         "shots",
         "marker.server",
         "marker.out",
-        "commands=stdin|agent"
+        "marker.port",
+        "marker.token",
+        "commands=stdin|agent",
+        "server.jar",
+        "server.dir",
+        "server.java",
+        "eula",
+        "client.dir",
+        "client.java.home"
       ],
       "behaviour": "setup, then alternate a and b, one capture each, then judge"
     },
