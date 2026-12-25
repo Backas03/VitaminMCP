@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,6 +16,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
+import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
@@ -51,6 +53,11 @@ class ClientControlTest {
         assertEquals("server_not_allowed", error.get("error").getAsString());
         assertTrue(error.get("message").getAsString().contains(ModConfig.FILE_NAME));
         assertTrue(Files.exists(FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME)));
+
+        String unreachable = ClientControl.active()
+                .refusal(new Place(ClientPhase.DISCONNECTED, null, null, false, null)).getMessage();
+        assertTrue(unreachable.startsWith("The game could not connect to the server."), unreachable);
+        assertFalse(unreachable.contains("allowed-servers"), unreachable);
 
         assertEquals(404, send(handshake, "GET", "/harness/state").statusCode());
         assertNull(ClientControl.active().state().screen());

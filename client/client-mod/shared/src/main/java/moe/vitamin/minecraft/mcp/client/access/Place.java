@@ -51,8 +51,7 @@ public record Place(ClientPhase phase, String typed, String address, boolean all
     }
 
     public ClientHello.Server server() {
-        boolean onServer = address != null || phase == ClientPhase.DISCONNECTED
-                || phase == ClientPhase.CONFIGURATION || phase == ClientPhase.PLAY;
+        boolean onServer = address != null || phase == ClientPhase.CONFIGURATION || phase == ClientPhase.PLAY;
         if (!onServer) {
             return null;
         }

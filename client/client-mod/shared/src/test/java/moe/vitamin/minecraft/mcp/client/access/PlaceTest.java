@@ -56,10 +56,7 @@ class PlaceTest {
 
     @Test
     void refusesTheDisconnectScreenOfAServerItNeverReached() {
-        Place unreachable = Place.of(ScreenKind.DISCONNECTED, false, false, null);
-        assertEquals(ClientPhase.DISCONNECTED, unreachable.phase());
-        assertFalse(unreachable.allowed());
-        assertEquals(ClientHello.Server.notAllowed(), unreachable.server());
+        assertRefused(ClientPhase.DISCONNECTED, Place.of(ScreenKind.DISCONNECTED, false, false, null));
     }
 
     @Test

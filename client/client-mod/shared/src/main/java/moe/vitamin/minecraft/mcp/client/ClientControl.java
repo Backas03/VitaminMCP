@@ -255,8 +255,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     @Override
     public Refusal refusal(Place refused) {
         if (refused.address() == null) {
-            return new Refusal(ClientError.SERVER_NOT_ALLOWED,
-                    "The game is not on a server. Join one that allowed-servers in " + configFile + " lists.");
+            return new Refusal(ClientError.SERVER_NOT_ALLOWED, refused.phase() == ClientPhase.DISCONNECTED
+                    ? "The game could not connect to the server. Check that the server is running, then join it."
+                    : "The game is not showing a server. Join one that allowed-servers in " + configFile + " lists.");
         }
         LOGGER.warn("Refused a screenshot. To let VitaminMCP see this server, add {} to allowed-servers in {} "
                 + "and rejoin.", refused.address(), configFile);
