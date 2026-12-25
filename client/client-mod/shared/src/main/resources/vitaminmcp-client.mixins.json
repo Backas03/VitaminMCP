@@ -6,6 +6,7 @@
     "ConfigurationProfileAccessor",
     "ConnectScreenMixin",
     "ConnectionMixin",
+    "DialMixin",
     "FrameMixin",
     "KeyStateMixin",
     "KeyboardHandlerInvoker",

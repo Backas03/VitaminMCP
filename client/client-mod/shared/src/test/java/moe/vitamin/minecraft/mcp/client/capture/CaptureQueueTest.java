@@ -348,6 +348,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     private static Place place(ClientPhase phase, boolean allowed) {
         ServerAccess access = new ServerAccess(CONFIG, name -> List.of(), Runnable::run);
-        return new Place(phase, "localhost", access.enter(allowed ? SERVER : OTHER_SERVER), null);
+        InetSocketAddress server = allowed ? SERVER : OTHER_SERVER;
+        return new Place(phase, "localhost", access.enter(server, server), null);
     }
 }

@@ -89,7 +89,7 @@ public final class ServerLink {
             }
         }
         if (link.visit == null && link.connection.getRemoteAddress() instanceof InetSocketAddress remote) {
-            link.visit = access.enter(remote);
+            link.visit = access.enter(((DialedConnection) link.connection).vitaminmcp$dialed(), remote);
         }
     }
 

@@ -50,8 +50,8 @@ public final class ServerAccess {
         return config.control();
     }
 
-    public synchronized Visit enter(InetSocketAddress remote) {
-        current = new Visit(remote);
+    public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {
+        current = new Visit(dialed, remote);
         judge(current, config.allowedServers());
         return current;
     }
@@ -92,6 +92,9 @@ public final class ServerAccess {
 
     private void judge(Visit visit, AllowedServers servers) {
         lookup = CompletableFuture.completedFuture(null);
+        if (visit.access() == Visit.Access.RELAYED) {
+            return;
+        }
         List<String> unasked = new ArrayList<>();
         if (servers.allows(visit.remote(), name -> note(name, List.of(), unasked))) {
             visit.judged(Visit.Access.ALLOWED);

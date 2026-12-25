@@ -34,6 +34,7 @@ class ModConfigTest {
         assertEquals(defaults, ModConfig.load(file));
         String written = Files.readString(file);
         assertTrue(written.contains("allowed-servers=localhost,127.0.0.1,[::1]\n"));
+        assertTrue(written.contains("through a tunnel or proxy on this computer looks like localhost too"));
         assertFalse(written.toLowerCase(Locale.ROOT).contains("rejoin"));
     }
 

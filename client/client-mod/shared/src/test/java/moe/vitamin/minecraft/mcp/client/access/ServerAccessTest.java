@@ -44,15 +44,35 @@ class ServerAccessTest {
     void allowsThisMachineUntilTheUserSaysOtherwise() {
         ServerAccess access = access(Runnable::run);
         assertTrue(Files.isRegularFile(file));
-        assertEquals(Access.ALLOWED, access.enter(HERE).access());
-        assertEquals(Access.NOT_LISTED, access.enter(ELSEWHERE).access());
+        assertEquals(Access.ALLOWED, access.enter(HERE, HERE).access());
+        assertEquals(Access.NOT_LISTED, access.enter(ELSEWHERE, ELSEWHERE).access());
         assertFalse(access.control());
+    }
+
+    @Test
+    void neverAllowsAConnectionThatSomethingRelays() throws IOException {
+        String everything = "allowed-servers=localhost,192.0.2.7,dev.example.com\n";
+        write(everything);
+        List<Runnable> lookups = new ArrayList<>();
+        ServerAccess access = access(lookups::add);
+        InetSocketAddress unresolved = InetSocketAddress.createUnresolved("localhost", 25565);
+        for (InetSocketAddress[] pair : new InetSocketAddress[][] {{ELSEWHERE, HERE}, {HERE, ELSEWHERE},
+                {ELSEWHERE, server("127.0.0.1", 1080)}, {HERE, server("127.0.0.1", 1080)}, {null, HERE},
+                {unresolved, HERE}, {HERE, unresolved}}) {
+            Visit visit = access.enter(pair[0], pair[1]);
+            assertEquals(Access.RELAYED, visit.access(), pair[0] + " " + pair[1]);
+            write(everything);
+            access.refresh();
+            visit.judged(Access.ALLOWED);
+            assertEquals(Access.RELAYED, visit.access(), pair[0] + " " + pair[1]);
+        }
+        assertEquals(List.of(), lookups);
     }
 
     @Test
     void appliesAnEditedListToTheServerThePlayerIsOn() throws IOException {
         ServerAccess access = access(Runnable::run);
-        Visit visit = access.enter(HERE);
+        Visit visit = access.enter(HERE, HERE);
         write("allowed-servers=localhost:25566\n");
         assertEquals(Access.ALLOWED, visit.access());
         access.refresh();
@@ -69,7 +89,7 @@ class ServerAccessTest {
         write("allowed-servers=localhost:25565\n");
         FileTime time = Files.getLastModifiedTime(file);
         ServerAccess access = access(Runnable::run);
-        Visit visit = access.enter(HERE);
+        Visit visit = access.enter(HERE, HERE);
 
         Files.writeString(file, "allowed-servers=localhost:25566\n");
         Files.setLastModifiedTime(file, time);
@@ -85,7 +105,7 @@ class ServerAccessTest {
     @Test
     void refusesEverythingWhileTheFileCannotBeUsed() throws IOException {
         ServerAccess access = access(Runnable::run);
-        Visit visit = access.enter(HERE);
+        Visit visit = access.enter(HERE, HERE);
         for (String unusable : List.of("", "allowed-servers=localhost,,", "allowed-servers=localhost\ncontrol=maybe")) {
             write(unusable);
             access.refresh();
@@ -97,14 +117,14 @@ class ServerAccessTest {
         Files.delete(file);
         access.refresh();
         assertEquals(Access.NOT_LISTED, visit.access());
-        assertEquals(Access.NOT_LISTED, access.enter(HERE).access());
+        assertEquals(Access.NOT_LISTED, access.enter(HERE, HERE).access());
         assertFalse(Files.exists(file));
     }
 
     @Test
     void waitsForTheNamesBeforeItAnswers() throws IOException {
         ServerAccess access = access(task -> Thread.ofPlatform().daemon().start(task));
-        Visit visit = access.enter(ELSEWHERE);
+        Visit visit = access.enter(ELSEWHERE, ELSEWHERE);
         write("allowed-servers=dev.example.com\n");
         access.refresh();
         assertEquals(Access.ALLOWED, visit.access());
@@ -118,12 +138,12 @@ class ServerAccessTest {
         write("allowed-servers=dev.example.com\n");
         List<Runnable> lookups = new ArrayList<>();
         ServerAccess access = access(lookups::add);
-        Visit visit = access.enter(ELSEWHERE);
+        Visit visit = access.enter(ELSEWHERE, ELSEWHERE);
         assertEquals(Access.LOOKING_UP, visit.access());
         lookups.removeFirst().run();
         assertEquals(Access.ALLOWED, visit.access());
 
-        Visit other = access.enter(HERE);
+        Visit other = access.enter(HERE, HERE);
         assertEquals(Access.LOOKING_UP, other.access());
         lookups.removeFirst().run();
         assertEquals(Access.NOT_LISTED, other.access());
@@ -134,7 +154,7 @@ class ServerAccessTest {
         write("allowed-servers=dev.example.com,localhost:25566\n");
         List<InetAddress> known = names.remove("dev.example.com");
         ServerAccess access = access(Runnable::run);
-        Visit visit = access.enter(ELSEWHERE);
+        Visit visit = access.enter(ELSEWHERE, ELSEWHERE);
         assertEquals(Access.NAME_UNKNOWN, visit.access());
         access.refresh();
         assertEquals(Access.NAME_UNKNOWN, visit.access());
@@ -148,11 +168,11 @@ class ServerAccessTest {
     void ignoresUnknownNamesThatCouldNotBeThisServer() throws IOException {
         write("allowed-servers=gone.example.com:25566,localhost\n");
         ServerAccess access = access(Runnable::run);
-        assertEquals(Access.NOT_LISTED, access.enter(ELSEWHERE).access());
+        assertEquals(Access.NOT_LISTED, access.enter(ELSEWHERE, ELSEWHERE).access());
         write("allowed-servers=gone.example.com,localhost\n");
         access.refresh();
-        assertEquals(Access.ALLOWED, access.enter(HERE).access());
-        assertEquals(Access.NAME_UNKNOWN, access.enter(ELSEWHERE).access());
+        assertEquals(Access.ALLOWED, access.enter(HERE, HERE).access());
+        assertEquals(Access.NAME_UNKNOWN, access.enter(ELSEWHERE, ELSEWHERE).access());
     }
 
     @Test
@@ -160,7 +180,7 @@ class ServerAccessTest {
         write("allowed-servers=dev.example.com\n");
         List<Runnable> lookups = new ArrayList<>();
         ServerAccess access = access(lookups::add);
-        Visit visit = access.enter(ELSEWHERE);
+        Visit visit = access.enter(ELSEWHERE, ELSEWHERE);
         write("allowed-servers=localhost\n");
         access.refresh();
         assertEquals(1, lookups.size());

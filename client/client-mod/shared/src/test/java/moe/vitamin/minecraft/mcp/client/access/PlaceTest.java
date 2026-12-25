@@ -105,7 +105,7 @@ class PlaceTest {
     }
 
     private static Visit visit(Access access) {
-        Visit visit = new Visit(ADDRESS);
+        Visit visit = new Visit(ADDRESS, ADDRESS);
         visit.judged(access);
         return visit;
     }

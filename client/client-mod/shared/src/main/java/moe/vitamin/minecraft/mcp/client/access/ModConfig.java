@@ -19,6 +19,8 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
     private static final String DEFAULTS = """
             # Servers VitaminMCP may see, as host or host:port separated by commas.
             # Without a port every port of that host is allowed.
+            # A server joined through a tunnel or proxy on this computer looks like localhost too.
+            # To keep those out, name the port, as in localhost:25565.
             %s=%s
             # Whether VitaminMCP may press keys and buttons. This version never does.
             %s=false

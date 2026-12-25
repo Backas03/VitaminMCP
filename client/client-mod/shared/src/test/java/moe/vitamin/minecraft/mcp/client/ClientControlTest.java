@@ -68,20 +68,25 @@ class ClientControlTest {
 
     private static void assertRefusalsSayWhy(ClientControl control) throws IOException {
         InetSocketAddress server = new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
-        String unlisted = refusal(control, new Visit(server));
+        InetSocketAddress proxy = new InetSocketAddress(InetAddresses.forString("127.0.0.1"), 1080);
+        String unlisted = refusal(control, new Visit(server, server));
         assertTrue(unlisted.startsWith("This server is not in allowed-servers. Add it in "), unlisted);
         assertTrue(unlisted.endsWith(ModConfig.FILE_NAME + "; the game log names the address."), unlisted);
+
+        String relayed = refusal(control, new Visit(server, proxy));
+        assertTrue(relayed.contains("relays the connection"), relayed);
+        assertFalse(relayed.contains("1080"), relayed);
 
         Path names = Files.writeString(Files.createTempFile("vitaminmcp", ".properties"),
                 "allowed-servers=dev.example.com\n");
         try {
             String waiting = refusal(control,
-                    new ServerAccess(names, name -> List.of(), later -> { }).enter(server));
+                    new ServerAccess(names, name -> List.of(), later -> { }).enter(server, server));
             assertTrue(waiting.contains("still being looked up"), waiting);
             String unknown = refusal(control,
-                    new ServerAccess(names, name -> List.of(), Runnable::run).enter(server));
+                    new ServerAccess(names, name -> List.of(), Runnable::run).enter(server, server));
             assertTrue(unknown.contains("could not be looked up"), unknown);
-            for (String message : List.of(waiting, unknown)) {
+            for (String message : List.of(relayed, waiting, unknown)) {
                 assertFalse(message.contains("Add it"), message);
             }
         } finally {

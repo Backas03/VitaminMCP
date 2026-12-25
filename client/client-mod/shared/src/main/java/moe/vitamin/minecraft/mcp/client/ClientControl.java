@@ -272,6 +272,13 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 yield "This server is not in allowed-servers. Add it in " + configFile
                         + "; the game log names the address.";
             }
+            case RELAYED -> {
+                LOGGER.warn("Refused a screenshot because the game dialed {} but is connected to {}.",
+                        visit.dialed(), visit.remote());
+                yield "The game is not connected straight to the server it dialed. Something such as a proxy mod "
+                        + "relays the connection, so it cannot be told which server this is. Join without the relay "
+                        + "and try again.";
+            }
             case NAME_UNKNOWN -> {
                 LOGGER.warn("Refused a screenshot of {} because a name in allowed-servers in {} has no known address.",
                         visit.address(), configFile);
