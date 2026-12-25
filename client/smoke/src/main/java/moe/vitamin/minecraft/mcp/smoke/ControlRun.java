@@ -55,9 +55,12 @@ final class ControlRun implements SmokeRun.Stage {
     public void beforeCaptures() {
         report.put("focusedBeforeCover", client.state().get("focused"));
         desktop.cover();
-        Await.until("the cover to hide the game", patience, () -> desktop.covered() ? true : null);
-        Await.until("the game to lose focus", patience, () -> focused() ? null : true);
-        desktop.photograph(extra.resolve("desktop-covered.png"));
+        try {
+            Await.until("the cover to hide the game", patience, () -> desktop.covered() ? true : null);
+            Await.until("the game to lose focus", patience, () -> focused() ? null : true);
+        } finally {
+            desktop.photograph(extra.resolve("desktop-covered.png"));
+        }
     }
 
     @Override

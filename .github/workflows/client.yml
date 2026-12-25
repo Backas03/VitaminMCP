@@ -115,12 +115,12 @@ jobs:
             25
             21
 
-      - name: Install Xvfb and llvmpipe
+      - name: Install Xvfb, a window manager and llvmpipe
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 libgl1
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox libgl1-mesa-dri libglx-mesa0 libgl1
           dpkg-query -W libgl1-mesa-dri libglx-mesa0 xvfb
 
       - name: Widen the display so a 1280 pixel window fits
@@ -242,7 +242,7 @@ jobs:
           wrap=()
           if [ "$RUNNER_OS" = "Linux" ]; then
             export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
-            wrap=(xvfb-run -a -s "-screen 0 1920x1080x24")
+            wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
           fi
           status=0
           for run in $(seq 1 "$REPEAT"); do

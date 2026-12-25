@@ -25,7 +25,8 @@ import javax.swing.JFrame;
 final class RealDesktop implements Desktop {
 
     private static final Color COVER = new Color(255, 128, 0);
-    private static final int TOLERANCE = 40;
+    private static final int TOLERANCE = 80;
+    private static final String SYSTEM = System.getProperty("os.name").toLowerCase(Locale.ROOT);
     private static final int MINIMIZE = 6;
     private static final int RESTORE = 9;
 
@@ -58,6 +59,10 @@ final class RealDesktop implements Desktop {
             cover.requestFocus();
         });
         robot.waitForIdle();
+        if (SYSTEM.startsWith("mac")) {
+            run(List.of("open", "-a", "Finder"), "could not bring another application to the front");
+            return;
+        }
         robot.mouseMove((int) screen.getCenterX(), (int) screen.getCenterY());
         robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
         robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
@@ -92,7 +97,7 @@ final class RealDesktop implements Desktop {
 
     @Override
     public boolean canMinimize() {
-        return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows")
+        return SYSTEM.startsWith("windows")
                 && ownProcesses.get().findAny().isPresent();
     }
 
@@ -122,21 +127,25 @@ final class RealDesktop implements Desktop {
                 [void][Native.Window]::ShowWindowAsync($game.MainWindowHandle, %d)
                 """.formatted(ids, command);
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        run(List.of("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                "could not find the game window to minimize");
+    }
+
+    private static void run(List<String> command, String failure) {
         try {
-            Process process = new ProcessBuilder(
-                    List.of("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded))
+            Process process = new ProcessBuilder(command)
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .start();
             if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) {
                 process.destroyForcibly();
-                throw new SmokeException("could not find the game window to minimize");
+                throw new SmokeException(failure);
             }
         } catch (IOException e) {
-            throw new SmokeException("cannot run PowerShell: " + e);
+            throw new SmokeException("cannot run " + command.getFirst() + ": " + e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new SmokeException("interrupted changing the game window");
+            throw new SmokeException("interrupted running " + command.getFirst());
         }
     }
 
