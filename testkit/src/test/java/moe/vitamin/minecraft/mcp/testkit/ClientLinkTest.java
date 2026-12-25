@@ -11,6 +11,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.BindException;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -203,6 +207,45 @@ class ClientLinkTest {
         screenshot = fixture("error-timeout.json");
         assertEquals(ClientError.TIMEOUT.wire(), assertThrows(ClientLink.ClientException.class,
                 () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none"))).code());
+    }
+
+    @Test
+    void readsAPictureLongerThanJacksonsDefaultStringLimit() throws IOException {
+        ObjectNode body = (ObjectNode) MAPPER.readTree(screenshot);
+        String png = "A".repeat(21_000_000);
+        body.put("png", png);
+        screenshot = MAPPER.writeValueAsBytes(body);
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+
+        assertEquals(png.length(), link.screenshot(handshake,
+                new ScreenshotRequest(1_000, "none")).png().length());
+    }
+
+    @Test
+    void cutsOffAHelloOver64KiB() throws IOException {
+        ObjectNode body = (ObjectNode) MAPPER.readTree(hello);
+        body.put("padding", "x".repeat(ClientLink.MAX_HELLO_BYTES));
+        hello = MAPPER.writeValueAsBytes(body);
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+
+        ClientLink.ClientException refused = assertThrows(
+                ClientLink.ClientException.class, () -> link.hello(handshake));
+
+        assertEquals(ClientError.TOO_LARGE.wire(), refused.code());
+        assertTrue(link.discover(WAIT).clients().isEmpty());
+    }
+
+    @Test
+    void onlyAPlainRefusalCountsAsRefused() {
+        assertTrue(ClientLink.isRefusal(new ConnectException("Connection refused: getsockopt")));
+        assertTrue(ClientLink.isRefusal(new ConnectException("Connection refused")));
+        for (IOException other : List.of(new ConnectException(), new ConnectException(
+                "Connection timed out"), new BindException("Address already in use"),
+                new SocketException("Permission denied: connect"),
+                new SocketException("No buffer space available"),
+                new SocketTimeoutException("Connect timed out"))) {
+            assertFalse(ClientLink.isRefusal(other), other.toString());
+        }
     }
 
     @Test

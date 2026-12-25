@@ -1,11 +1,16 @@
 package moe.vitamin.minecraft.mcp.testkit;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -34,11 +39,18 @@ public final class ClientLink implements AutoCloseable {
     public static final String WIRE_MISMATCH = "wire_mismatch";
     public static final String NO_CLIENT = "no_client";
 
-    private static final ObjectMapper MAPPER = new ObjectMapper()
+    static final int MAX_HELLO_BYTES = 64 * 1024;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper(JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder()
+                    .maxStringLength(ClientWire.MAX_RESPONSE_BYTES)
+                    .build())
+            .build())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration SCREENSHOT_MARGIN = Duration.ofSeconds(15);
+    private static final int CONFIRM_MILLIS = 3_000;
 
     private final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -111,7 +123,9 @@ public final class ClientLink implements AutoCloseable {
                 .header("Content-Type", "application/json; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
-        CompletableFuture<Screenshot> sent = http.sendAsync(post, info -> new Capped())
+        CompletableFuture<Screenshot> sent = http.sendAsync(post, info -> new Capped(
+                        ClientWire.MAX_RESPONSE_BYTES, ClientError.IMAGE_TOO_LARGE,
+                        "Make the game window smaller."))
                 .thenApply(response -> read(response, Screenshot.class));
         return await(sent, timeout);
     }
@@ -129,7 +143,8 @@ public final class ClientLink implements AutoCloseable {
             return CompletableFuture.failedFuture(new ClientException(
                     ClientError.BAD_REQUEST.wire(), "The handshake's token cannot be sent", e));
         }
-        return http.sendAsync(get, info -> new Capped())
+        return http.sendAsync(get, info -> new Capped(MAX_HELLO_BYTES, ClientError.TOO_LARGE,
+                        "A hello is never that big."))
                 .thenApply(response -> {
                     if (response.statusCode() == 200) {
                         requireWire(wireOf(response.body()));
@@ -138,15 +153,29 @@ public final class ClientLink implements AutoCloseable {
                     return read(response, ClientHello.class);
                 })
                 .whenComplete((hello, failure) -> {
-                    if (refused(failure)) {
+                    if (connectFailed(failure) && refused(handshake.port())) {
                         forget(handshake);
                     }
                 });
     }
 
-    private static boolean refused(Throwable failure) {
+    private static boolean connectFailed(Throwable failure) {
         Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
         return cause instanceof ConnectException;
+    }
+
+    private static boolean refused(int port) {
+        try (Socket socket = new Socket(Proxy.NO_PROXY)) {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), CONFIRM_MILLIS);
+            return false;
+        } catch (IOException e) {
+            return isRefusal(e);
+        }
+    }
+
+    static boolean isRefusal(IOException failure) {
+        return failure instanceof ConnectException
+                && String.valueOf(failure.getMessage()).startsWith("Connection refused");
     }
 
     private static void forget(ClientHandshake handshake) {
@@ -261,7 +290,16 @@ public final class ClientLink implements AutoCloseable {
 
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final CompletableFuture<byte[]> body = new CompletableFuture<>();
+        private final int limit;
+        private final ClientError over;
+        private final String advice;
         private Flow.Subscription subscription;
+
+        Capped(int limit, ClientError over, String advice) {
+            this.limit = limit;
+            this.over = over;
+            this.advice = advice;
+        }
 
         @Override
         public CompletionStage<byte[]> getBody() {
@@ -280,12 +318,10 @@ public final class ClientLink implements AutoCloseable {
                 if (body.isDone()) {
                     return;
                 }
-                if (bytes.size() + (long) buffer.remaining() > ClientWire.MAX_RESPONSE_BYTES) {
+                if (bytes.size() + (long) buffer.remaining() > limit) {
                     subscription.cancel();
-                    body.completeExceptionally(new ClientException(
-                            ClientError.IMAGE_TOO_LARGE.wire(), "The client's answer is over "
-                                    + ClientWire.MAX_RESPONSE_BYTES / (1024 * 1024)
-                                    + " MiB. Make the game window smaller."));
+                    body.completeExceptionally(new ClientException(over.wire(),
+                            "The client's answer is over " + limit / 1024 + " KiB. " + advice));
                     return;
                 }
                 byte[] chunk = new byte[buffer.remaining()];
