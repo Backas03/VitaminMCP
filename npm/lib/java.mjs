@@ -5,10 +5,14 @@ import path from 'node:path';
 /** The floor the jars are compiled against. Below it they will not load at all. */
 export const REQUIRED_JAVA = 21;
 
-const SHARED_SERVER_JVM_FLAGS = ['-Xms16m', '-Xmx128m', '-XX:+UseSerialGC'];
+const SHARED_SERVER_HEAP = '-Xmx128m';
+const SHARED_SERVER_HEAP_FOR_SCREENSHOTS = '-Xmx512m';
 
-export function mcpServerArgs(server, args = []) {
-  const flags = args.includes('--http') ? SHARED_SERVER_JVM_FLAGS : [];
+export function mcpServerArgs(server, args = [], env = process.env) {
+  const heap = env.VITAMINMCP_CLIENT_TOOLS === 'true'
+    ? SHARED_SERVER_HEAP_FOR_SCREENSHOTS
+    : SHARED_SERVER_HEAP;
+  const flags = args.includes('--http') ? ['-Xms16m', heap, '-XX:+UseSerialGC'] : [];
   return [...flags, '-jar', server, ...args];
 }
 
