@@ -5,7 +5,7 @@ on:
 
   push:
     branches:
-      - feat/real-client-macos
+      - feat/real-client
 
   workflow_dispatch:
     inputs:
@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
         mc: ['1.21.8', '26.1.2']
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         include:
@@ -174,7 +174,8 @@ jobs:
         with:
           path: |
             ~/.gradle/caches/modules-2
-            ~/.gradle/caches/fabric-loom
+            ~/.gradle/caches/fabric-loom/*
+            !~/.gradle/caches/fabric-loom/assets
             ~/.gradle/wrapper
           key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
           restore-keys: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
@@ -207,7 +208,8 @@ jobs:
         with:
           path: |
             ~/.gradle/caches/modules-2
-            ~/.gradle/caches/fabric-loom
+            ~/.gradle/caches/fabric-loom/*
+            !~/.gradle/caches/fabric-loom/assets
             ~/.gradle/wrapper
           key: ${{ steps.downloads.outputs.cache-primary-key }}
 
