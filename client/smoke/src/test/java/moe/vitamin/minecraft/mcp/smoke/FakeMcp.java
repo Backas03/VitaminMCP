@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.imageio.ImageIO;
 
@@ -26,6 +27,7 @@ final class FakeMcp implements Mcp {
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
     boolean synced = true;
+    BooleanSupplier settled = () -> true;
     private int sequence;
 
     FakeMcp(Path shots, Function<String, Seen> pairing) {
@@ -73,7 +75,7 @@ final class FakeMcp implements Mcp {
             facts.put("pairedBy", seen.pairedBy());
             facts.put("phase", seen.phase());
             facts.put("synced", seen.phase().equals("play") && synced);
-            facts.put("settled", true);
+            facts.put("settled", settled.getAsBoolean());
             facts.put("file", file.toString());
             facts.put("shown", Map.of());
             ByteArrayOutputStream png = new ByteArrayOutputStream();

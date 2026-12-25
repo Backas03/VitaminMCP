@@ -25,6 +25,7 @@ final class PairingRun {
     private final Path pack;
     private final SmokeRun.Timeouts timeouts;
     private final Checks checks = new Checks();
+    private int unsettledRetries;
 
     PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
             SmokeRun.Timeouts timeouts) {
@@ -41,6 +42,7 @@ final class PairingRun {
     }
 
     void run(Backend first, Backend second, int proxyPort) {
+        checks.note("unsettledRetries", unsettledRetries);
         checks.run("pairing", () -> {
             try (RunningClient moving = launcher.start(new Launch(
                     "pairing-proxy", BEHIND_PROXY, "127.0.0.1:" + proxyPort, pack, null))) {
@@ -116,23 +118,31 @@ final class PairingRun {
     private void paired(Mcp mcp, Backend backend, RunningClient expected, String pairedBy, String phase,
             String name) throws IOException {
         Path shots = out.resolve("home").resolve("shots");
-        List<String> last = new ArrayList<>();
-        try {
-            Await.until("client_inspect " + backend.session() + " to show the right client",
-                    timeouts.warmup(), () -> {
-                        last.clear();
-                        Inspection inspection = Inspection.take(mcp, backend.session());
-                        last.addAll(inspection.problems(expected, pairedBy, phase, shots));
-                        if (name != null && last.isEmpty()) {
-                            Path file = out.resolve("extra").resolve(name + ".png");
-                            inspection.copyTo(file);
-                            last.addAll(picture(file, backend.set()));
-                        }
-                        return last.isEmpty() ? true : null;
-                    });
-        } catch (SmokeException e) {
-            throw new SmokeException(e.getMessage() + (last.isEmpty() ? "" : "; last problems: " + last));
-        }
+        Await.until("client_inspect " + backend.session() + " to settle", timeouts.warmup(), () -> {
+            Inspection inspection = Inspection.take(mcp, backend.session());
+            List<String> problems = new ArrayList<>(inspection.problems(expected, pairedBy, phase, shots));
+            if (!backend.session().equals(inspection.facts().get("session"))) {
+                problems.add("session is " + inspection.facts().get("session")
+                        + ", expected " + backend.session());
+            }
+            boolean unsettled = Boolean.FALSE.equals(inspection.facts().get("settled"));
+            if (unsettled) {
+                problems.removeIf(problem -> problem.startsWith("settled is "));
+            }
+            require(problems.isEmpty(), "client_inspect " + backend.session() + ": " + problems);
+            if (unsettled) {
+                checks.note("unsettledRetries", ++unsettledRetries);
+                return null;
+            }
+            if (name != null) {
+                Path file = out.resolve("extra").resolve(name + ".png");
+                inspection.copyTo(file);
+                List<String> mismatches = picture(file, backend.set());
+                require(mismatches.isEmpty(), "the picture of " + backend.session()
+                        + " does not show set " + backend.set() + ": " + mismatches);
+            }
+            return true;
+        });
     }
 
     private List<String> picture(Path file, String set) {

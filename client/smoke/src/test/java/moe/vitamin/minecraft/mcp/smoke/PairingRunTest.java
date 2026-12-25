@@ -27,6 +27,8 @@ class PairingRunTest {
     private boolean follows = true;
     private boolean pairsKickedByAddress = true;
     private boolean guesses;
+    private String wrongFirst = "";
+    private int unsettled;
 
     @AfterEach
     void stop() {
@@ -54,6 +56,20 @@ class PairingRunTest {
     }
 
     private FakeMcp.Seen seen(String session) {
+        String wrong = wrongFirst;
+        wrongFirst = "";
+        FakeMcp.Seen right = rightly(session);
+        return switch (wrong) {
+            case "client" -> new FakeMcp.Seen("someone-else", right.pairedBy(), right.phase(), right.picture());
+            case "pairedBy" -> new FakeMcp.Seen(right.instanceId(), "address", right.phase(), right.picture());
+            case "picture" -> new FakeMcp.Seen(
+                    right.instanceId(), right.pairedBy(), right.phase(), Screens.normal("b"));
+            case "refusal" -> null;
+            default -> right;
+        };
+    }
+
+    private FakeMcp.Seen rightly(String session) {
         for (Map.Entry<String, FakeClient> entry : clients.entrySet()) {
             FakeClient client = entry.getValue();
             boolean here = session.equals(where.get(entry.getKey()));
@@ -76,6 +92,7 @@ class PairingRunTest {
     private Checks pairing() {
         PairingRun run = new PairingRun(Screens.spec(), this::start, () -> {
             FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), this::seen);
+            mcp.settled = () -> unsettled-- <= 0;
             opened.add(mcp);
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
@@ -119,5 +136,41 @@ class PairingRunTest {
         guesses = true;
         Checks checks = pairing();
         assertTrue(checks.failed().contains("serverWithoutTheClientRefuses"), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheFirstAnswerIsTheWrongClientThoughTheNextWouldBeRight() {
+        wrongFirst = "client";
+        Checks checks = pairing();
+        assertEquals(List.of("behindProxyPairsByUuid"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheFirstAnswerIsTheWrongWayOfPairingThoughTheNextWouldBeRight() {
+        wrongFirst = "pairedBy";
+        Checks checks = pairing();
+        assertEquals(List.of("behindProxyPairsByUuid"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheFirstAnswerIsThePictureOfTheOtherServerThoughTheNextWouldBeRight() {
+        wrongFirst = "picture";
+        Checks checks = pairing();
+        assertEquals(List.of("behindProxyPairsByUuid"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheFirstAnswerIsARefusalThoughTheNextWouldBeRight() {
+        wrongFirst = "refusal";
+        Checks checks = pairing();
+        assertEquals(List.of("behindProxyPairsByUuid"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void asksAgainWhileTheFrameIsUnsettledAndRecordsHowOften() {
+        unsettled = 2;
+        Checks checks = pairing();
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(2, checks.notes().get("unsettledRetries"));
     }
 }

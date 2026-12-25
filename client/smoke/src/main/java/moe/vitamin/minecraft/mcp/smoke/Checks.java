@@ -14,6 +14,7 @@ final class Checks {
 
     private final Map<String, Object> results = new LinkedHashMap<>();
     private final List<String> failed = new ArrayList<>();
+    private final Map<String, Object> notes = new LinkedHashMap<>();
 
     boolean run(String name, Body body) {
         try {
@@ -27,6 +28,14 @@ final class Checks {
             System.out.println("smoke: " + name + ": " + e.getMessage());
             return false;
         }
+    }
+
+    void note(String name, Object value) {
+        notes.put(name, value);
+    }
+
+    Map<String, Object> notes() {
+        return notes;
     }
 
     Map<String, Object> results() {

@@ -205,6 +205,7 @@ final class SmokeMain {
         report.put("mc", settings.mc());
         report.put("checks", checks.results());
         report.put("failed", checks.failed());
+        report.putAll(checks.notes());
         write(settings, report);
     }
 

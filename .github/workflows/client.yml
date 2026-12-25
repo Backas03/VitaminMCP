@@ -149,7 +149,7 @@ jobs:
           key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
           restore-keys: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
 
-      - name: Test the mod
+      - name: Download everything the mod tests need and compile them
         working-directory: client/client-mod
         env:
           MC: ${{ matrix.mc }}
@@ -157,11 +157,20 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_25_X64"
           for wait in 20 60 120; do
-            if ./gradlew ":${MC}:test" --no-daemon; then exit 0; fi
-            echo "::warning::the mod tests failed, trying again in ${wait}s in case a download did"
+            if ./gradlew ":${MC}:test" --test-dry-run --no-daemon; then exit 0; fi
+            echo "::warning::the download failed, trying again in ${wait}s"
             sleep "$wait"
           done
-          ./gradlew ":${MC}:test" --no-daemon
+          ./gradlew ":${MC}:test" --test-dry-run --no-daemon
+
+      - name: Test the mod
+        working-directory: client/client-mod
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          ./gradlew ":${MC}:test" --rerun --offline --no-daemon
 
       - uses: actions/upload-artifact@v5
         if: always()
