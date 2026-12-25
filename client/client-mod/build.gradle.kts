@@ -9,6 +9,8 @@ plugins {
 }
 
 val sharedSource = layout.projectDirectory.dir("shared/src")
+val contractSource = layout.projectDirectory.dir("../../contract/src")
+val contractPackage = "moe/vitamin/minecraft/mcp/contract"
 val markerSpec = layout.projectDirectory.file("../test-pack/marker-spec.json").asFile
 
 subprojects {
@@ -56,6 +58,14 @@ subprojects {
     extensions.configure<SourceSetContainer> {
         named("main") {
             overlay(java, file("src/main/java"), sharedSource.dir("main/java").asFile)
+            val contractRoot = contractSource.dir("main/java").asFile
+            java.srcDir(contractRoot)
+            java.exclude { element ->
+                !element.isDirectory
+                    && element.file.startsWith(contractRoot)
+                    && !element.path.startsWith("$contractPackage/client/")
+                    && element.path != "$contractPackage/LocalHandshake.java"
+            }
             overlay(resources, file("src/main/resources"), sharedSource.dir("main/resources").asFile)
         }
         named("test") {
@@ -82,6 +92,12 @@ subprojects {
 
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
+        val fixtures = contractSource.dir("test/resources/client-wire")
+        inputs.dir(fixtures).withPathSensitivity(PathSensitivity.RELATIVE)
+        systemProperty("client.wire.fixtures", fixtures.asFile.path)
+        systemProperty("client.minecraft.version", minecraftVersion)
+        workingDir = temporaryDir
+        environment("VITAMINMCP_HOME", temporaryDir.resolve("home").path)
     }
 
     fun marker(name: String): Provider<String> =
