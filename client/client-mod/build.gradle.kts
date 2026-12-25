@@ -2,10 +2,22 @@ import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import net.fabricmc.loom.task.prod.ClientProductionRunTask
+import org.gradle.process.ExecSpec
 
 plugins {
     id("net.fabricmc.fabric-loom") version "1.20.2" apply false
     id("net.fabricmc.fabric-loom-remap") version "1.20.2" apply false
+}
+
+abstract class MarkerClientTask @Inject constructor() : ClientProductionRunTask() {
+
+    @get:Input
+    abstract val home: Property<String>
+
+    override fun configureProgramArgs(exec: ExecSpec) {
+        super.configureProgramArgs(exec)
+        exec.environment("VITAMINMCP_HOME", home.get())
+    }
 }
 
 val sharedSource = layout.projectDirectory.dir("shared/src")
@@ -103,25 +115,36 @@ subprojects {
     fun marker(name: String): Provider<String> =
         providers.gradleProperty("marker.$name").orElse(providers.systemProperty("marker.$name"))
 
-    val runDirectory = layout.projectDirectory.dir("run")
-    val markerPort = marker("port").orElse("25596")
+    val runDirectory = layout.projectDirectory.dir(marker("run").orElse("run").map { name ->
+        if (!name.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_-]*")) || name in setOf("src", "build")) {
+            throw GradleException("-Pmarker.run=$name is not a run directory name; use letters, digits, - and _")
+        }
+        name
+    })
 
     val prepareMarkerClient = tasks.register("prepareMarkerClient") {
         group = "marker"
-        description = "Writes options.txt and copies the marker pack into the run directory."
+        description = "Writes options.txt and the mod config, and copies the marker pack into the run directory."
         doLast {
-            val missing = listOf("server", "out", "token", "pack").filter { marker(it).orNull.isNullOrBlank() }
+            val missing = listOf("server", "home").filter { marker(it).orNull.isNullOrBlank() }
             if (missing.isNotEmpty()) {
                 throw GradleException("markerClient needs ${missing.joinToString { "-Pmarker.$it=..." }}")
             }
             val spec = JsonSlurper().parse(markerSpec) as Map<*, *>
             val packName = (spec["pack"] as Map<*, *>)["file"].toString()
             val options = (spec["clientOptions"] as Map<*, *>)["values"] as Map<*, *>
-            val packs = JsonOutput.toJson(listOf("vanilla", "file/$packName"))
+            val pack = marker("pack").orNull?.ifBlank { null }
+            val packs = JsonOutput.toJson(listOf("vanilla") + if (pack == null) listOf() else listOf("file/$packName"))
 
-            val run = runDirectory.asFile
+            val run = runDirectory.get().asFile
             run.resolve("resourcepacks").mkdirs()
-            rootProject.file(marker("pack").get()).copyTo(run.resolve("resourcepacks/$packName"), overwrite = true)
+            if (pack != null) {
+                rootProject.file(pack).copyTo(run.resolve("resourcepacks/$packName"), overwrite = true)
+            }
+            val config = run.resolve("config/vitaminmcp-client.properties")
+            config.parentFile.mkdirs()
+            config.delete()
+            marker("allowed").orNull?.let { config.writeText("allowed-servers=$it\n") }
             run.resolve("options.txt").writeText(
                 options.entries.joinToString("\n", postfix = "\n") { "${it.key}:${it.value}" }
                     + "resourcePacks:$packs\n"
@@ -129,20 +152,19 @@ subprojects {
         }
     }
 
-    val markerClient = tasks.register<ClientProductionRunTask>("markerClient") {
+    val markerClient = tasks.register<MarkerClientTask>("markerClient") {
         group = "marker"
-        description = "Starts a client that joins marker.server and serves the control port until it is told to quit."
+        description = "Starts a client that joins marker.server with the harness open and runs until it is told to quit."
         dependsOn(prepareMarkerClient)
         runDir = runDirectory
         useXVFB = false
         jvmArgs.add("-Xmx2G")
-        jvmArgs.add(markerPort.map { "-Dvitaminmcp.client.port=$it" })
-        jvmArgs.add(marker("token").map { "-Dvitaminmcp.client.token=$it" })
-        jvmArgs.add(marker("out").map { "-Dvitaminmcp.client.out=${rootProject.file(it).absolutePath}" })
-        programArgs.addAll(provider {
+        jvmArgs.add("-Dvitaminmcp.client.harness=true")
+        home = marker("home").map { rootProject.file(it).absolutePath }
+        programArgs.addAll(marker("username").orElse(provider {
             val spec = JsonSlurper().parse(markerSpec) as Map<*, *>
-            listOf("--username", (spec["server"] as Map<*, *>)["username"].toString())
-        })
+            (spec["server"] as Map<*, *>)["username"].toString()
+        }).map { listOf("--username", it) })
         programArgs.addAll(marker("server").map { listOf("--quickPlayMultiplayer", it) })
     }
 
