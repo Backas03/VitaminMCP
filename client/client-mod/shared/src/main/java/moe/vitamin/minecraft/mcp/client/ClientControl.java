@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
@@ -19,6 +20,7 @@ import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
+import moe.vitamin.minecraft.mcp.client.control.HandshakeKeeper;
 import moe.vitamin.minecraft.mcp.client.control.RecentUse;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
@@ -87,9 +89,13 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         ControlServer server = new ControlServer(token, harness, control, INPUT_LIMIT);
         server.start();
         try {
-            Runtime.getRuntime().addShutdownHook(new Thread(control::removeHandshake, "VitaminMCP-client-exit"));
-            new ClientHandshake(control.instanceId, server.port(), token, ClientWire.VERSION,
-                    control.modVersion, control.minecraftVersion).write();
+            HandshakeKeeper handshake = new HandshakeKeeper(new ClientHandshake(control.instanceId, server.port(),
+                    token, ClientWire.VERSION, control.modVersion, control.minecraftVersion));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> remove(handshake), "VitaminMCP-client-exit"));
+            handshake.write();
+            Executors.newSingleThreadScheduledExecutor(
+                            task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-handshake").unstarted(task))
+                    .scheduleWithFixedDelay(handshake::restore, 1, 1, TimeUnit.MINUTES);
         } catch (IOException | RuntimeException failure) {
             server.stop();
             throw failure;
@@ -260,9 +266,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         }
     }
 
-    private void removeHandshake() {
+    private static void remove(HandshakeKeeper handshake) {
         try {
-            ClientHandshake.remove(instanceId);
+            handshake.remove();
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
