@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 final class ServerDirectory {
 
@@ -52,5 +53,33 @@ final class ServerDirectory {
                 "auth-token: \"" + token + "\"",
                 "local-handshake: true",
                 "read-only: false"));
+    }
+
+    static void velocity(Path directory, int port, Map<String, Integer> backends, String start)
+            throws IOException {
+        Files.createDirectories(directory);
+        List<String> lines = new ArrayList<>(List.of(
+                "config-version = \"2.8\"",
+                "bind = \"127.0.0.1:" + Guard.port(port) + "\"",
+                "online-mode = false",
+                "force-key-authentication = false",
+                "player-info-forwarding-mode = \"NONE\"",
+                "",
+                "[servers]"));
+        backends.forEach((name, backend) -> lines.add(name + " = \"127.0.0.1:" + Guard.port(backend) + "\""));
+        lines.add("try = [\"" + start + "\"]");
+        lines.addAll(List.of(
+                "",
+                "[forced-hosts]",
+                "",
+                "[advanced]",
+                "login-ratelimit = 0",
+                "",
+                "[query]",
+                "enabled = false",
+                "",
+                "[metrics]",
+                "enabled = false"));
+        Files.write(directory.resolve("velocity.toml"), lines);
     }
 }

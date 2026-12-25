@@ -92,6 +92,18 @@ class SmokeMainTest {
     }
 
     @Test
+    void refusesPairingWithoutVelocity() throws IOException {
+        Map<String, String> properties = properties(directory.resolve("out"));
+        properties.put("checks", "pairing");
+        properties.put("client.dir", directory.toString());
+        properties.put("mcp.jar", "mcp.jar");
+        properties.put("agent.jar", "agent.jar");
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
+        properties.put("velocity.jar", "velocity.jar");
+        assertEquals(Settings.Check.PAIRING, Settings.from(spec, properties::get).check());
+    }
+
+    @Test
     void refusesChecksThatStartServersOverTheAgentTransport() throws IOException {
         Map<String, String> properties = properties(directory.resolve("out"));
         properties.put("checks", "refusals");

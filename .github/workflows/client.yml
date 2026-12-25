@@ -30,9 +30,9 @@ on:
         default: '["1.21.1", "1.21.8", "26.1.2"]'
         type: string
       check:
-        description: JSON list of checks, capture, control, attach or refusals; refusals runs on Linux with 1.21.8 only
+        description: JSON list of checks, capture, control, attach, refusals or pairing; refusals and pairing run on Linux with 1.21.8 only
         required: false
-        default: '["capture", "control", "attach", "refusals"]'
+        default: '["capture", "control", "attach", "refusals", "pairing"]'
         type: string
 
 permissions:
@@ -181,7 +181,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]') }}
         mc: ${{ fromJSON(inputs.mc || '["1.21.1", "1.21.8", "26.1.2"]') }}
-        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals"]') }}
+        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals", "pairing"]') }}
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         exclude:
           - { os: windows-2025, mc: '1.21.1' }
@@ -193,6 +193,12 @@ jobs:
           - { check: refusals, os: macos-26 }
           - { check: refusals, mc: '1.21.1' }
           - { check: refusals, mc: '26.1.2' }
+          - { check: pairing, os: windows-2025 }
+          - { check: pairing, os: macos-15 }
+          - { check: pairing, os: macos-15-intel }
+          - { check: pairing, os: macos-26 }
+          - { check: pairing, mc: '1.21.1' }
+          - { check: pairing, mc: '26.1.2' }
 
     steps:
       - uses: actions/checkout@v5
@@ -270,11 +276,22 @@ jobs:
           fi
 
       - name: Fetch the MCP server and the agent plugin
-        if: matrix.check == 'attach'
+        if: matrix.check == 'attach' || matrix.check == 'pairing'
         uses: actions/download-artifact@v5
         with:
           name: client-jars
           path: jars
+
+      - name: Download the pinned Velocity proxy
+        if: matrix.check == 'pairing'
+        env:
+          VELOCITY_FILE: velocity-3.5.1-615.jar
+          VELOCITY_SHA256: b4e3164df5377346854dc6cb9e6a78022b1946ff69e89676313f5f6f1c6f0fb3
+        run: |
+          set -euo pipefail
+          curl -fsSL -A vitaminmcp-ci -o velocity.jar \
+            "https://fill-data.papermc.io/v1/objects/${VELOCITY_SHA256}/${VELOCITY_FILE}"
+          echo "${VELOCITY_SHA256}  velocity.jar" | sha256sum -c -
 
       - name: Restore the downloaded game and libraries
         id: downloads
@@ -352,8 +369,11 @@ jobs:
             wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
           fi
           jars=()
-          if [ "$CHECK" = "attach" ]; then
+          if [ "$CHECK" = "attach" ] || [ "$CHECK" = "pairing" ]; then
             jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")")
+          fi
+          if [ "$CHECK" = "pairing" ]; then
+            jars+=("-Pvelocity.jar=$(path "$PWD/velocity.jar")")
           fi
           status=0
           for run in $(seq 1 "$REPEAT"); do

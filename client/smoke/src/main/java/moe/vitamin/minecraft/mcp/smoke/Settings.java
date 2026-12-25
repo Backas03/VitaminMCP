@@ -20,10 +20,11 @@ record Settings(
         Path clientJavaHome,
         Check check,
         Path mcpJar,
-        Path agentJar) {
+        Path agentJar,
+        Path velocityJar) {
 
     enum Check {
-        CAPTURE, CONTROL, ATTACH, REFUSALS
+        CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING
     }
 
     Path home() {
@@ -48,8 +49,8 @@ record Settings(
                 or(property.apply("marker.server"), spec.text("server", "address")));
         boolean stdin = commands.equals("stdin");
         Check check = check(or(property.apply("checks"), "capture"));
-        boolean agent = check == Check.ATTACH;
-        boolean launches = check == Check.REFUSALS;
+        boolean agent = check == Check.ATTACH || check == Check.PAIRING;
+        boolean launches = check == Check.REFUSALS || check == Check.PAIRING;
         if ((agent || launches) && !stdin) {
             throw new IllegalArgumentException("checks=" + name(check) + " needs commands=stdin");
         }
@@ -71,7 +72,8 @@ record Settings(
                 path(property.apply("client.java.home")),
                 check,
                 agent ? path(required(property, "mcp.jar")) : null,
-                agent ? path(required(property, "agent.jar")) : null);
+                agent ? path(required(property, "agent.jar")) : null,
+                check == Check.PAIRING ? path(required(property, "velocity.jar")) : null);
     }
 
     private static Check check(String checks) {
@@ -80,7 +82,7 @@ record Settings(
                 return check;
             }
         }
-        throw new IllegalArgumentException("checks must be capture, control, attach or refusals");
+        throw new IllegalArgumentException("checks must be capture, control, attach, refusals or pairing");
     }
 
     private static String name(Check check) {

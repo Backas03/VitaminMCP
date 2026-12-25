@@ -129,6 +129,14 @@ class TransportTest {
     }
 
     @Test
+    void velocityListensOnLoopbackAndStartsPlayersOnTheNamedBackend() throws IOException {
+        ServerDirectory.velocity(directory, 25577, Map.of("a", 25565, "b", 25566), "a");
+        String config = Files.readString(directory.resolve("velocity.toml"));
+        assertTrue(config.contains("bind = \"127.0.0.1:25577\""), config);
+        assertTrue(config.contains("a = \"127.0.0.1:25565\"") && config.contains("try = [\"a\"]"), config);
+    }
+
+    @Test
     void aPackServerCarriesItsExtraProperties() throws IOException {
         ServerDirectory.prepare(directory, "127.0.0.1:25565", true, List.of("require-resource-pack=true"));
         assertTrue(Files.readString(directory.resolve("server.properties")).contains("require-resource-pack=true"));

@@ -19,6 +19,8 @@ final class SmokeMain {
     private static final Duration PATIENCE = Duration.ofSeconds(8);
     private static final Duration BOOT = Duration.ofMinutes(10);
     private static final Duration MCP_REPLY = Duration.ofMinutes(3);
+    private static final int SECOND_AGENT_PORT_OFFSET = 1;
+    private static final int PROXY_PORT_OFFSET = 12;
 
     private SmokeMain() {
     }
@@ -43,6 +45,7 @@ final class SmokeMain {
         return switch (settings.check()) {
             case CAPTURE, CONTROL, ATTACH -> pictures(spec, settings);
             case REFUSALS -> refusals(spec, settings);
+            case PAIRING -> pairing(spec, settings);
         };
     }
 
@@ -150,6 +153,35 @@ final class SmokeMain {
         return directory;
     }
 
+    @SuppressWarnings("try")
+    private static int pairing(Spec spec, Settings settings) throws IOException {
+        int firstPort = settings.serverPort();
+        int secondPort = Guard.port(firstPort + SECOND_AGENT_PORT_OFFSET);
+        int proxyPort = Guard.port(firstPort + PROXY_PORT_OFFSET);
+        int firstAgent = agentPort(spec);
+        int secondAgent = Guard.port(firstAgent + SECOND_AGENT_PORT_OFFSET);
+        Path directory = settings.serverDirectory();
+        PairingRun run = new PairingRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
+                () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS);
+        try (Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
+                        "server-a.log", List.of());
+                Transport second = paper(spec, settings, directory.resolve("b"), secondPort, secondAgent,
+                        "server-b.log", List.of())) {
+            Path proxy = directory.resolve("velocity");
+            ServerDirectory.velocity(proxy, proxyPort, Map.of("a", firstPort, "b", secondPort), "a");
+            try (Transport velocity = StdinTransport.start(
+                    List.of(settings.serverJava(), "-Xmx512M", "-jar", settings.velocityJar().toString()),
+                    proxy, settings.out().resolve("velocity.log"), BOOT)) {
+                run.run(new PairingRun.Backend("a", first, firstPort, firstAgent, "a"),
+                        new PairingRun.Backend("b", second, secondPort, secondAgent, "b"),
+                        proxyPort);
+            }
+        } finally {
+            summarize(settings, run.checks());
+        }
+        return run.checks().exitCode();
+    }
+
     private static int judged(Settings settings, Judge.Verdict verdict) throws IOException {
         verdict.messages().forEach(System.out::println);
         Files.writeString(settings.out().resolve("judge.json"), Json.write(verdict.report()));
@@ -215,7 +247,7 @@ final class SmokeMain {
         new SecureRandom().nextBytes(token);
         ServerDirectory.installAgent(directory, settings.agentJar(), agentPort, HexFormat.of().formatHex(token));
         return StdinTransport.start(
-                paperCommand(settings, "-Xmx2G"),
+                paperCommand(settings, settings.check() == Settings.Check.PAIRING ? "-Xmx1G" : "-Xmx2G"),
                 directory,
                 settings.out().resolve(log),
                 BOOT,
