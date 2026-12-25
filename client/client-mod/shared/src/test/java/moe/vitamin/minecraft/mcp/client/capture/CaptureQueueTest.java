@@ -227,10 +227,21 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         queue.request(10_000);
         frames(1, SESSION, world(true), PLAY);
         assertEquals(2, pings.size());
-        assertFalse(queue.ownsPing(pings.get(0)));
-        assertTrue(queue.ownsPing(pings.get(1)));
+        assertTrue(pings.stream().allMatch(queue::ownsPing));
         assertTrue(pings.stream().allMatch(ping -> ping < 0));
-        assertFalse(queue.ownsPing(123_456_789L));
+        for (long games : new long[] {0, 123_456_789L, -1, -123_456_789L, Long.MAX_VALUE}) {
+            assertFalse(queue.ownsPing(games));
+        }
+    }
+
+    @Test
+    void stillKnowsAPingWhoseReplyComesAfterTheRequestIsGone() {
+        CompletableFuture<Screenshot> shot = queue.request(500);
+        now = 500;
+        frames(1, SESSION, world(true), PLAY);
+        assertTrue(shot.isDone());
+        queue.answered(pings.getFirst());
+        assertTrue(queue.ownsPing(pings.getFirst()));
     }
 
     @Test

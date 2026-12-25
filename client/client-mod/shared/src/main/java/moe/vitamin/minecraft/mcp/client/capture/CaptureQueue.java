@@ -4,9 +4,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Queue;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
@@ -33,14 +31,16 @@ public final class CaptureQueue {
 
     private static final int SETTLED_FRAMES = 3;
     private static final int READ_MILLIS = 10_000;
+    private static final int MARK_BITS = 32;
 
     private final Queue<Request> arrived = new ConcurrentLinkedQueue<>();
     private final List<Request> started = new ArrayList<>();
-    private final Set<Long> pings = ConcurrentHashMap.newKeySet();
+    private final int mark = ThreadLocalRandom.current().nextInt() | Integer.MIN_VALUE;
     private final Camera camera;
     private final LongSupplier nanos;
 
     private long frame;
+    private int sent;
 
     public CaptureQueue(Camera camera, LongSupplier nanos) {
         this.camera = camera;
@@ -75,11 +75,10 @@ public final class CaptureQueue {
     }
 
     public boolean ownsPing(long id) {
-        return pings.contains(id);
+        return (int) (id >> MARK_BITS) == mark;
     }
 
     public void answered(long id) {
-        pings.remove(id);
         for (Request request : started) {
             if (request.ping == id) {
                 request.countsFrom = frame + 1;
@@ -102,8 +101,7 @@ public final class CaptureQueue {
                 request.ping = 0;
                 request.countsFrom = 0;
                 if (session != null) {
-                    request.ping = ThreadLocalRandom.current().nextLong() | Long.MIN_VALUE;
-                    pings.add(request.ping);
+                    request.ping = (long) mark << MARK_BITS | Integer.toUnsignedLong(++sent);
                     camera.ping(request.ping);
                 }
             }
