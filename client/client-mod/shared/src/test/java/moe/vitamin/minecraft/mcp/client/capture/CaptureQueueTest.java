@@ -245,6 +245,25 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     }
 
     @Test
+    void waitsForAGameThatStoppedDrawingAndThenGivesUp() {
+        CaptureQueue impatient = new CaptureQueue(this, () -> 0, 1);
+        CaptureQueue.Request request = impatient.add(1);
+        for (int i = 0; i < 5; i++) {
+            impatient.frameStarted(SESSION);
+            impatient.frameFinished(world(false), PLAY);
+        }
+        Refusal refusal = assertThrows(Refusal.class, () -> impatient.take(request));
+        assertEquals(ClientError.TIMEOUT.wire(), refusal.code());
+        assertEquals("The game drew 5 frames in 1 ms and then stopped before one could be read. "
+                + "Try again when it responds.", refusal.getMessage());
+
+        impatient.frameStarted(SESSION);
+        impatient.frameFinished(world(true), PLAY);
+        assertFalse(impatient.waiting());
+        assertEquals(List.of(), grabbed);
+    }
+
+    @Test
     void saysWhetherAnyFrameHasToBeLookedAt() {
         assertFalse(queue.waiting());
         CompletableFuture<Screenshot> shot = queue.request(10_000);

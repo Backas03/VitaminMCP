@@ -38,19 +38,28 @@ public final class CaptureQueue {
     private final int mark = ThreadLocalRandom.current().nextInt() | Integer.MIN_VALUE;
     private final Camera camera;
     private final LongSupplier nanos;
+    private final int readMillis;
 
     private long frame;
     private int sent;
 
     public CaptureQueue(Camera camera, LongSupplier nanos) {
+        this(camera, nanos, READ_MILLIS);
+    }
+
+    CaptureQueue(Camera camera, LongSupplier nanos, int readMillis) {
         this.camera = camera;
         this.nanos = nanos;
+        this.readMillis = readMillis;
     }
 
     public Screenshot take(int timeoutMillis) {
-        Request request = add(timeoutMillis);
+        return take(add(timeoutMillis));
+    }
+
+    Screenshot take(Request request) {
         try {
-            return request.await();
+            return request.await(readMillis);
         } catch (ExecutionException failure) {
             if (failure.getCause() instanceof Refusal refusal) {
                 throw refusal;
@@ -68,7 +77,7 @@ public final class CaptureQueue {
         return add(timeoutMillis).result;
     }
 
-    private Request add(int timeoutMillis) {
+    Request add(int timeoutMillis) {
         Request request = new Request(nanos.getAsLong(), timeoutMillis);
         arrived.add(request);
         return request;
@@ -166,7 +175,7 @@ public final class CaptureQueue {
         return true;
     }
 
-    private static final class Request {
+    static final class Request {
         private final CompletableFuture<Screenshot> result = new CompletableFuture<>();
         private final long arrivedAt;
         private final int timeoutMillis;
@@ -187,7 +196,7 @@ public final class CaptureQueue {
             return true;
         }
 
-        private Screenshot await() throws ExecutionException, InterruptedException {
+        private Screenshot await(int readMillis) throws ExecutionException, InterruptedException {
             try {
                 return result.get(timeoutMillis, TimeUnit.MILLISECONDS);
             } catch (TimeoutException late) {
@@ -196,7 +205,7 @@ public final class CaptureQueue {
                 }
             }
             try {
-                return result.get(READ_MILLIS, TimeUnit.MILLISECONDS);
+                return result.get(readMillis, TimeUnit.MILLISECONDS);
             } catch (TimeoutException stalled) {
                 throw new Refusal(ClientError.TIMEOUT, "The game drew " + framesDrawn + " frames in " + timeoutMillis
                         + " ms and then stopped before one could be read. Try again when it responds.");
