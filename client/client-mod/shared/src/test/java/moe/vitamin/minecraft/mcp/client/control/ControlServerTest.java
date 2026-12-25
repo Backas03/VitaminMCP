@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,6 +30,12 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -226,6 +233,31 @@ class ControlServerTest {
             for (Socket socket : sockets) {
                 socket.close();
             }
+        }
+    }
+
+    @Test
+    void warnsOnceWhenItStartsWithTheHarnessOpen() throws IOException {
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        AbstractAppender appender = new AbstractAppender("warnings", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                if (event.getLevel() == Level.WARN) {
+                    warnings.add(event.getMessage().getFormattedMessage());
+                }
+            }
+        };
+        appender.start();
+        Logger logger = (Logger) LogManager.getLogger("vitaminmcp-client");
+        logger.addAppender(appender);
+        try {
+            restart(false);
+            assertEquals(List.of(), warnings);
+            restart(true);
+            assertEquals(1, warnings.size());
+            assertTrue(warnings.getFirst().startsWith("The test harness is open."), warnings.toString());
+        } finally {
+            logger.removeAppender(appender);
         }
     }
 

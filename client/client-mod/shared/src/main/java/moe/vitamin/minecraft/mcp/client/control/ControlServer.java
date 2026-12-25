@@ -65,6 +65,10 @@ public final class ControlServer {
         server.createContext("/", this::handle);
         server.start();
         LOGGER.info("Control server listening on 127.0.0.1:{}", port());
+        if (harness) {
+            LOGGER.warn("The test harness is open. Any program that can read this client's handshake file can press "
+                    + "its keys and close it, on any server.");
+        }
     }
 
     public int port() {
