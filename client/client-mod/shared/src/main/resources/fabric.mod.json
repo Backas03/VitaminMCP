@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "vitaminmcp-client",
+  "version": "${version}",
+  "name": "VitaminMCP Client",
+  "description": "Lets a local VitaminMCP server see and drive this Minecraft client.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["moe.vitamin.minecraft.mcp.client.ClientMod"]
+  },
+  "mixins": ["vitaminmcp-client.mixins.json"],
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "java": ">=${java}"
+  }
+}

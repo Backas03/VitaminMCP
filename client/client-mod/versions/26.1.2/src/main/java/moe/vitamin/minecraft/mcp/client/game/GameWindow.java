@@ -1,0 +1,41 @@
+package moe.vitamin.minecraft.mcp.client.game;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.LevelLoadingScreen;
+import net.minecraft.client.gui.screens.Screen;
+import org.lwjgl.glfw.GLFW;
+
+public final class GameWindow {
+
+    private GameWindow() {
+    }
+
+    static long handle() {
+        return Minecraft.getInstance().getWindow().handle();
+    }
+
+    public static String renderer() {
+        return RenderSystem.getDevice().getRenderer();
+    }
+
+    public static boolean focused() {
+        return GLFW.glfwGetWindowAttrib(handle(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+    }
+
+    public static boolean minimized() {
+        return GLFW.glfwGetWindowAttrib(handle(), GLFW.GLFW_ICONIFIED) == GLFW.GLFW_TRUE;
+    }
+
+    public static boolean loadingTerrain(Screen screen) {
+        return screen instanceof LevelLoadingScreen;
+    }
+
+    public static String describe(Screen screen) {
+        if (screen == null) {
+            return null;
+        }
+        String title = screen.getTitle().getString();
+        return title.isBlank() ? screen.getClass().getName() : title;
+    }
+}

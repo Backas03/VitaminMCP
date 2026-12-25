@@ -1,0 +1,131 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import net.fabricmc.loom.api.LoomGradleExtensionAPI
+import net.fabricmc.loom.task.prod.ClientProductionRunTask
+
+plugins {
+    id("net.fabricmc.fabric-loom") version "1.20.2" apply false
+    id("net.fabricmc.fabric-loom-remap") version "1.20.2" apply false
+}
+
+val sharedSource = layout.projectDirectory.dir("shared/src")
+val markerSpec = layout.projectDirectory.file("../test-pack/marker-spec.json").asFile
+
+subprojects {
+    val minecraftVersion = name
+    val javaRelease = property("client.java").toString().toInt()
+    val obfuscated = property("client.obfuscated").toString().toBoolean()
+    val loaderVersion = property("fabric.loader.version").toString()
+
+    apply(plugin = if (obfuscated) "net.fabricmc.fabric-loom-remap" else "net.fabricmc.fabric-loom")
+
+    group = "moe.vitamin.minecraft.mcp"
+    version = "0.1.0"
+
+    extensions.configure<BasePluginExtension> {
+        archivesName = "vitaminmcp-client-mod-$minecraftVersion"
+    }
+
+    extensions.configure<JavaPluginExtension> {
+        toolchain.languageVersion = JavaLanguageVersion.of(javaRelease)
+    }
+
+    dependencies {
+        "minecraft"("com.mojang:minecraft:$minecraftVersion")
+        if (obfuscated) {
+            "mappings"(project.extensions.getByType<LoomGradleExtensionAPI>().officialMojangMappings())
+        }
+        val loaderScope = if (obfuscated) "modImplementation" else "implementation"
+        loaderScope("net.fabricmc:fabric-loader:$loaderVersion")
+
+        "testImplementation"("net.fabricmc:fabric-loader-junit:$loaderVersion")
+        "testImplementation"(platform("org.junit:junit-bom:5.11.4"))
+        "testImplementation"("org.junit.jupiter:junit-jupiter")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
+
+    fun overlay(shared: SourceDirectorySet, local: File, sharedRoot: File) {
+        shared.srcDir(sharedRoot)
+        shared.exclude { element ->
+            !element.isDirectory
+                && element.file.startsWith(sharedRoot)
+                && local.resolve(element.path).exists()
+        }
+    }
+
+    extensions.configure<SourceSetContainer> {
+        named("main") {
+            overlay(java, file("src/main/java"), sharedSource.dir("main/java").asFile)
+            overlay(resources, file("src/main/resources"), sharedSource.dir("main/resources").asFile)
+        }
+        named("test") {
+            overlay(java, file("src/test/java"), sharedSource.dir("test/java").asFile)
+        }
+    }
+
+    tasks.withType<JavaCompile>().configureEach {
+        options.encoding = "UTF-8"
+        options.release = javaRelease
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-parameters"))
+    }
+
+    tasks.named<ProcessResources>("processResources") {
+        val values = mapOf(
+            "version" to project.version.toString(),
+            "minecraft" to minecraftVersion,
+            "java" to javaRelease.toString(),
+            "loader" to loaderVersion,
+        )
+        inputs.properties(values)
+        filesMatching(listOf("fabric.mod.json", "vitaminmcp-client.mixins.json")) { expand(values) }
+    }
+
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+    }
+
+    fun marker(name: String): Provider<String> =
+        providers.gradleProperty("marker.$name").orElse(providers.systemProperty("marker.$name"))
+
+    val runDirectory = layout.projectDirectory.dir("run")
+    val markerPort = marker("port").orElse("25596")
+
+    val prepareMarkerClient = tasks.register("prepareMarkerClient") {
+        group = "marker"
+        description = "Writes options.txt and copies the marker pack into the run directory."
+        doLast {
+            val missing = listOf("server", "out", "token", "pack").filter { marker(it).orNull.isNullOrBlank() }
+            if (missing.isNotEmpty()) {
+                throw GradleException("markerClient needs ${missing.joinToString { "-Pmarker.$it=..." }}")
+            }
+            val spec = JsonSlurper().parse(markerSpec) as Map<*, *>
+            val packName = (spec["pack"] as Map<*, *>)["file"].toString()
+            val options = (spec["clientOptions"] as Map<*, *>)["values"] as Map<*, *>
+            val packs = JsonOutput.toJson(listOf("vanilla", "file/$packName"))
+
+            val run = runDirectory.asFile
+            run.resolve("resourcepacks").mkdirs()
+            rootProject.file(marker("pack").get()).copyTo(run.resolve("resourcepacks/$packName"), overwrite = true)
+            run.resolve("options.txt").writeText(
+                options.entries.joinToString("\n", postfix = "\n") { "${it.key}:${it.value}" }
+                    + "resourcePacks:$packs\n"
+            )
+        }
+    }
+
+    tasks.register<ClientProductionRunTask>("markerClient") {
+        group = "marker"
+        description = "Starts a client that joins marker.server and serves the control port until it is told to quit."
+        dependsOn(prepareMarkerClient)
+        runDir = runDirectory
+        jvmArgs.add("-Xmx2G")
+        jvmArgs.add(markerPort.map { "-Dvitaminmcp.client.port=$it" })
+        jvmArgs.add(marker("token").map { "-Dvitaminmcp.client.token=$it" })
+        jvmArgs.add(marker("out").map { "-Dvitaminmcp.client.out=${rootProject.file(it).absolutePath}" })
+        programArgs.addAll(provider {
+            val spec = JsonSlurper().parse(markerSpec) as Map<*, *>
+            listOf("--username", (spec["server"] as Map<*, *>)["username"].toString())
+        })
+        programArgs.addAll(marker("server").map { listOf("--quickPlayMultiplayer", it) })
+    }
+}
