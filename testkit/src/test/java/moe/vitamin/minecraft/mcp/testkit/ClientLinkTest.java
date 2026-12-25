@@ -1,0 +1,249 @@
+package moe.vitamin.minecraft.mcp.testkit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ClientLinkTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Path FIXTURES = Path.of("..", "contract", "src", "test", "resources",
+            "client-wire");
+    private static final String ID = "6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11";
+    private static final Duration WAIT = Duration.ofSeconds(10);
+
+    @TempDir
+    Path home;
+
+    private final ClientLink link = new ClientLink();
+    private final List<String> seen = new ArrayList<>();
+    private String realHome;
+    private HttpServer mod;
+    private volatile int status = 200;
+    private volatile byte[] hello;
+    private volatile byte[] screenshot;
+
+    @BeforeEach
+    void start() throws IOException {
+        assumeTrue(System.getenv("VITAMINMCP_HOME") == null);
+        realHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
+
+        hello = fixture("hello-play.json");
+        screenshot = fixture("screenshot-settled.json");
+        mod = HttpServer.create(
+                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        mod.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
+        mod.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
+        mod.start();
+    }
+
+    @AfterEach
+    void stop() {
+        if (mod != null) {
+            mod.stop(0);
+        }
+        link.close();
+        if (realHome != null) {
+            System.setProperty("user.home", realHome);
+        }
+    }
+
+    @Test
+    void everyFixtureSurvivesTheRoundTrip() throws IOException {
+        roundTrip("hello-configuration.json", ClientHello.class);
+        roundTrip("hello-disconnected.json", ClientHello.class);
+        roundTrip("hello-not-allowed.json", ClientHello.class);
+        roundTrip("hello-play.json", ClientHello.class);
+        roundTrip("hello-title.json", ClientHello.class);
+        roundTrip("screenshot-disconnected.json", Screenshot.class);
+        roundTrip("screenshot-request.json", ScreenshotRequest.class);
+        roundTrip("screenshot-settled.json", Screenshot.class);
+        roundTrip("screenshot-unsettled.json", Screenshot.class);
+    }
+
+    @Test
+    void findsALiveClientAndAsksWithItsToken() throws IOException {
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+
+        ClientLink.Discovery found = link.discover(WAIT);
+
+        assertEquals(List.of(ID),
+                found.clients().stream().map(c -> c.hello().instanceId()).toList());
+        Screenshot shot = link.screenshot(handshake, new ScreenshotRequest(10_000, "none"));
+        assertEquals(18342, shot.frame());
+        assertEquals(List.of("GET /v1/hello Bearer secret null ",
+                "POST /v1/screenshot Bearer secret null "
+                        + "{\"timeoutMillis\":10000,\"annotate\":\"none\"}"), seen);
+    }
+
+    @Test
+    void ignoresFieldsItDoesNotKnow() throws IOException {
+        ObjectNode newer = (ObjectNode) MAPPER.readTree(hello);
+        newer.put("somethingNew", true);
+        ((ObjectNode) newer.get("server")).put("alsoNew", 1);
+        hello = MAPPER.writeValueAsBytes(newer);
+        handshake(ID, mod.getAddress().getPort(), 1);
+
+        assertEquals(1, link.discover(WAIT).clients().size());
+    }
+
+    @Test
+    void removesOnlyTheHandshakeWhoseConnectionIsRefused() throws IOException {
+        int closed;
+        try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"))) {
+            closed = socket.getLocalPort();
+        }
+        String gone = UUID.randomUUID().toString();
+        String impostor = UUID.randomUUID().toString();
+        handshake(gone, closed, 1);
+        handshake(impostor, mod.getAddress().getPort(), 1);
+        handshake(ID, mod.getAddress().getPort(), 1);
+
+        ClientLink.Discovery found = link.discover(WAIT);
+
+        assertEquals(1, found.clients().size());
+        assertFalse(Files.exists(ClientHandshake.fileFor(gone)));
+        assertTrue(Files.exists(ClientHandshake.fileFor(impostor)));
+        assertTrue(Files.exists(ClientHandshake.fileFor(ID)));
+    }
+
+    @Test
+    void keepsTheHandshakeOfAClientThatIsOnlySlow() throws IOException {
+        try (ServerSocket silent = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            handshake(ID, silent.getLocalPort(), 1);
+
+            ClientLink.Discovery found = link.discover(Duration.ofMillis(200));
+
+            assertTrue(found.clients().isEmpty());
+            assertEquals(1, found.problems().size());
+            assertTrue(Files.exists(ClientHandshake.fileFor(ID)));
+        }
+    }
+
+    @Test
+    void aTokenThatCannotBeSentDoesNotHideTheOtherClients() throws IOException {
+        new ClientHandshake(UUID.randomUUID().toString(), mod.getAddress().getPort(),
+                "broken\ntoken", 1, "0.1.0", "1.21.8").write();
+        handshake(ID, mod.getAddress().getPort(), 1);
+
+        assertEquals(1, link.discover(WAIT).clients().size());
+    }
+
+    @Test
+    void keepsTheHandshakeWhenTheTokenIsRefused() throws IOException {
+        status = 401;
+        hello = "{\"error\":\"unauthorized\",\"message\":\"Wrong token.\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+
+        assertTrue(link.discover(WAIT).clients().isEmpty());
+        ClientLink.ClientException refused = assertThrows(
+                ClientLink.ClientException.class, () -> link.hello(handshake));
+        assertEquals(ClientError.UNAUTHORIZED.wire(), refused.code());
+        assertTrue(Files.exists(ClientHandshake.fileFor(ID)));
+    }
+
+    @Test
+    void saysWhichSideToUpdateForAnotherWireVersion() throws IOException {
+        handshake(ID, mod.getAddress().getPort(), 2);
+        assertTrue(link.discover(WAIT).problems().get(0).contains("Update VitaminMCP"));
+
+        ObjectNode older = (ObjectNode) MAPPER.readTree(hello);
+        older.put("wire", 0);
+        hello = MAPPER.writeValueAsBytes(older);
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+        ClientLink.ClientException refused = assertThrows(
+                ClientLink.ClientException.class, () -> link.hello(handshake));
+        assertEquals(ClientLink.WIRE_MISMATCH, refused.code());
+        assertTrue(refused.getMessage().contains("Update the client mod"), refused.getMessage());
+    }
+
+    @Test
+    void carriesTheModsErrorCodeAndSentence() throws IOException {
+        status = 403;
+        screenshot = fixture("error-server-not-allowed.json");
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+
+        ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
+                () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none")));
+
+        assertEquals(ClientError.SERVER_NOT_ALLOWED.wire(), refused.code());
+        assertEquals(MAPPER.readTree(screenshot).path("message").asText(), refused.getMessage());
+
+        status = 409;
+        screenshot = fixture("error-timeout.json");
+        assertEquals(ClientError.TIMEOUT.wire(), assertThrows(ClientLink.ClientException.class,
+                () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none"))).code());
+    }
+
+    @Test
+    void cutsOffAnAnswerOverTheLimit() throws IOException {
+        screenshot = new byte[ClientWire.MAX_RESPONSE_BYTES + 1];
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+
+        ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
+                () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none")));
+
+        assertEquals(ClientError.IMAGE_TOO_LARGE.wire(), refused.code());
+    }
+
+    private static <T> void roundTrip(String name, Class<T> type) throws IOException {
+        T value = MAPPER.readValue(fixture(name), type);
+        assertEquals(MAPPER.readTree(fixture(name)),
+                MAPPER.readTree(MAPPER.writeValueAsBytes(value)), name);
+    }
+
+    private static byte[] fixture(String name) throws IOException {
+        return Files.readAllBytes(FIXTURES.resolve(name));
+    }
+
+    private static ClientHandshake handshake(String id, int port, int wire) throws IOException {
+        ClientHandshake handshake = new ClientHandshake(id, port, "secret", wire, "0.1.0",
+                "1.21.8");
+        handshake.write();
+        return handshake;
+    }
+
+    private void answer(HttpExchange exchange, byte[] body) throws IOException {
+        try (exchange) {
+            synchronized (seen) {
+                seen.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath()
+                        + " " + exchange.getRequestHeaders().getFirst("Authorization")
+                        + " " + exchange.getRequestHeaders().getFirst("Origin")
+                        + " " + new String(exchange.getRequestBody().readAllBytes(),
+                                StandardCharsets.UTF_8));
+            }
+            exchange.sendResponseHeaders(status, body.length);
+            exchange.getResponseBody().write(body);
+        }
+    }
+}

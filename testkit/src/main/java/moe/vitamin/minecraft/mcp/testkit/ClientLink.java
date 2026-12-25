@@ -1,0 +1,307 @@
+package moe.vitamin.minecraft.mcp.testkit;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+
+public final class ClientLink implements AutoCloseable {
+
+    public static final String WIRE_MISMATCH = "wire_mismatch";
+    public static final String NO_CLIENT = "no_client";
+
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+
+    private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration SCREENSHOT_MARGIN = Duration.ofSeconds(15);
+
+    private final HttpClient http = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .proxy(HttpClient.Builder.NO_PROXY)
+            .build();
+
+    public record Client(ClientHandshake handshake, ClientHello hello) {
+    }
+
+    public record Discovery(List<Client> clients, List<String> problems) {
+
+        public Discovery {
+            clients = List.copyOf(clients);
+            problems = List.copyOf(problems);
+        }
+    }
+
+    public Discovery discover(Duration wait) {
+        List<ClientHandshake> handshakes = ClientHandshake.readAll();
+        List<CompletableFuture<ClientHello>> probes = new ArrayList<>();
+        for (ClientHandshake handshake : handshakes) {
+            probes.add(probe(handshake));
+        }
+
+        List<Client> clients = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        long deadline = System.nanoTime() + wait.toNanos();
+        for (int i = 0; i < handshakes.size(); i++) {
+            ClientHandshake handshake = handshakes.get(i);
+            try {
+                ClientHello hello = probes.get(i)
+                        .get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                if (handshake.instanceId().equals(hello.instanceId())) {
+                    clients.add(new Client(handshake, hello));
+                }
+            } catch (TimeoutException e) {
+                problems.add(handshake.instanceId() + " did not answer within "
+                        + wait.toMillis() + " ms");
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof ClientException refused
+                        && WIRE_MISMATCH.equals(refused.code())) {
+                    problems.add(handshake.instanceId() + ": " + refused.getMessage());
+                } else if (cause instanceof HttpTimeoutException) {
+                    problems.add(handshake.instanceId() + " did not answer");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ClientException(ClientError.INTERNAL.wire(),
+                        "Interrupted looking for clients", e);
+            }
+        }
+        return new Discovery(clients, problems);
+    }
+
+    public ClientHello hello(ClientHandshake handshake) {
+        return await(probe(handshake), PROBE_TIMEOUT);
+    }
+
+    public Screenshot screenshot(ClientHandshake handshake, ScreenshotRequest request) {
+        requireWire(handshake.wire());
+        Duration timeout = Duration.ofMillis(request.timeoutMillis()).plus(SCREENSHOT_MARGIN);
+        String body;
+        try {
+            body = MAPPER.writeValueAsString(request);
+        } catch (IOException e) {
+            throw new ClientException(ClientError.INTERNAL.wire(), e.getMessage(), e);
+        }
+        HttpRequest post = request(handshake, ClientWire.SCREENSHOT, timeout)
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        CompletableFuture<Screenshot> sent = http.sendAsync(post, info -> new Capped())
+                .thenApply(response -> read(response, Screenshot.class));
+        return await(sent, timeout);
+    }
+
+    @Override
+    public void close() {
+        http.shutdownNow();
+    }
+
+    private CompletableFuture<ClientHello> probe(ClientHandshake handshake) {
+        HttpRequest get;
+        try {
+            get = request(handshake, ClientWire.HELLO, PROBE_TIMEOUT).GET().build();
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(new ClientException(
+                    ClientError.BAD_REQUEST.wire(), "The handshake's token cannot be sent", e));
+        }
+        return http.sendAsync(get, info -> new Capped())
+                .thenApply(response -> {
+                    if (response.statusCode() == 200) {
+                        requireWire(wireOf(response.body()));
+                    }
+                    requireWire(handshake.wire());
+                    return read(response, ClientHello.class);
+                })
+                .whenComplete((hello, failure) -> {
+                    if (refused(failure)) {
+                        forget(handshake);
+                    }
+                });
+    }
+
+    private static boolean refused(Throwable failure) {
+        Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
+        return cause instanceof ConnectException;
+    }
+
+    private static void forget(ClientHandshake handshake) {
+        try {
+            ClientHandshake.remove(handshake.instanceId());
+        } catch (IOException e) {
+            System.err.println("VitaminMCP could not remove a stale client handshake: " + e);
+        }
+    }
+
+    private static HttpRequest.Builder request(
+            ClientHandshake handshake, String path, Duration timeout) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + handshake.port() + path))
+                .header("Authorization", "Bearer " + handshake.token())
+                .timeout(timeout);
+    }
+
+    private static <T> T await(CompletableFuture<T> future, Duration timeout) {
+        try {
+            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new ClientException(ClientError.TIMEOUT.wire(), "The client did not answer "
+                    + "within " + timeout.toMillis() + " ms. Is the game frozen or loading?", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            while (cause instanceof CompletionException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            if (cause instanceof ClientException known) {
+                throw known;
+            }
+            if (cause instanceof IOException && cause.getCause() instanceof ClientException known) {
+                throw known;
+            }
+            if (cause instanceof HttpTimeoutException) {
+                throw new ClientException(ClientError.TIMEOUT.wire(), "The client did not answer "
+                        + "within " + timeout.toMillis() + " ms. Is the game frozen or loading?",
+                        cause);
+            }
+            throw new ClientException(NO_CLIENT, "Could not talk to the client (" + cause
+                    + "). Check that the game is still running.", cause);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ClientException(ClientError.INTERNAL.wire(), "Interrupted", e);
+        }
+    }
+
+    private static int wireOf(byte[] body) {
+        try {
+            return MAPPER.readTree(body).path("wire").asInt(0);
+        } catch (IOException e) {
+            return ClientWire.VERSION;
+        }
+    }
+
+    private static void requireWire(int wire) {
+        if (wire == ClientWire.VERSION) {
+            return;
+        }
+        throw new ClientException(WIRE_MISMATCH, "The client mod speaks wire " + wire
+                + " and this server speaks " + ClientWire.VERSION + ". Update "
+                + (wire > ClientWire.VERSION ? "VitaminMCP (this MCP server)" : "the client mod")
+                + ".");
+    }
+
+    private static <T> T read(HttpResponse<byte[]> response, Class<T> type) {
+        try {
+            if (response.statusCode() != 200) {
+                JsonNode error = MAPPER.readTree(response.body());
+                String code = error == null ? "" : error.path("error").asText("");
+                throw new ClientException(
+                        code.isEmpty() ? ClientError.INTERNAL.wire() : code,
+                        code.isEmpty()
+                                ? "The client returned HTTP " + response.statusCode()
+                                : error.path("message").asText(""));
+            }
+            T value = MAPPER.readValue(response.body(), type);
+            if (value == null) {
+                throw new ClientException(ClientError.INTERNAL.wire(),
+                        "The client answered nothing");
+            }
+            return value;
+        } catch (IOException e) {
+            throw new ClientException(ClientError.INTERNAL.wire(),
+                    "The client answered HTTP " + response.statusCode()
+                            + " with a body this server cannot read", e);
+        }
+    }
+
+    public static final class ClientException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final String code;
+
+        public ClientException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        ClientException(String code, String message, Throwable cause) {
+            super(message, cause);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
+    }
+
+    private static final class Capped implements HttpResponse.BodySubscriber<byte[]> {
+
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final CompletableFuture<byte[]> body = new CompletableFuture<>();
+        private Flow.Subscription subscription;
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return body;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription incoming) {
+            subscription = incoming;
+            incoming.request(Long.MAX_VALUE);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (body.isDone()) {
+                    return;
+                }
+                if (bytes.size() + (long) buffer.remaining() > ClientWire.MAX_RESPONSE_BYTES) {
+                    subscription.cancel();
+                    body.completeExceptionally(new ClientException(
+                            ClientError.IMAGE_TOO_LARGE.wire(), "The client's answer is over "
+                                    + ClientWire.MAX_RESPONSE_BYTES / (1024 * 1024)
+                                    + " MiB. Make the game window smaller."));
+                    return;
+                }
+                byte[] chunk = new byte[buffer.remaining()];
+                buffer.get(chunk);
+                bytes.write(chunk, 0, chunk.length);
+            }
+        }
+
+        @Override
+        public void onError(Throwable failure) {
+            body.completeExceptionally(failure);
+        }
+
+        @Override
+        public void onComplete() {
+            body.complete(bytes.toByteArray());
+        }
+    }
+}
