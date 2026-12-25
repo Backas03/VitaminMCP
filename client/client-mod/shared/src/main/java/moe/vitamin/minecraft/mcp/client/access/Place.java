@@ -31,7 +31,7 @@ public record Place(ClientPhase phase, String typed, String address, boolean all
         if (screen == ScreenKind.DISCONNECTED) {
             return ClientPhase.DISCONNECTED;
         }
-        if (screen == ScreenKind.MENU && !inWorld) {
+        if (screen == ScreenKind.MENU) {
             return ClientPhase.TITLE;
         }
         if (link == null && screen == ScreenKind.CONNECTING) {

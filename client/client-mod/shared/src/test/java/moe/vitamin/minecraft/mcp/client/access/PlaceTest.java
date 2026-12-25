@@ -73,6 +73,14 @@ class PlaceTest {
         assertRefused(ClientPhase.SINGLEPLAYER, Place.of(ScreenKind.OTHER, false, true, null));
     }
 
+    @Test
+    void refusesTheTitleAndTheServerListEvenInsideAWorld() {
+        Link playing = allowed(true, ClientPhase.PLAY);
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, true, false, playing));
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, true, true, null));
+        assertEquals(SERVER, Place.of(ScreenKind.OTHER, true, false, playing).server());
+    }
+
     private static void assertRefused(ClientPhase phase, Place place) {
         assertEquals(phase, place.phase());
         assertFalse(place.allowed());
