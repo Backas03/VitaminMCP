@@ -1,16 +1,21 @@
 package moe.vitamin.minecraft.mcp.client.control;
 
-import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
-import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 
 public interface GameControl {
 
-    GameState state();
+    void authenticated();
 
-    CompletableFuture<Capture> capture(Path file);
+    ClientHello hello();
+
+    Screenshot screenshot(ScreenshotRequest request);
+
+    GameState state();
 
     CompletableFuture<InputOutcome> input(InputScript script);
 

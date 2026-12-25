@@ -1,5 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.control;
 
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+
 public final class Refusal extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
@@ -7,14 +9,18 @@ public final class Refusal extends RuntimeException {
     private final int status;
     private final String code;
 
-    public Refusal(int status, String code, String message) {
+    public Refusal(ClientError error, String message) {
+        this(error.status(), error.wire(), message);
+    }
+
+    private Refusal(int status, String code, String message) {
         super(message);
         this.status = status;
         this.code = code;
     }
 
     public static Refusal badRequest(String message) {
-        return new Refusal(400, "bad_request", message);
+        return new Refusal(ClientError.BAD_REQUEST, message);
     }
 
     public static Refusal conflict(String code, String message) {

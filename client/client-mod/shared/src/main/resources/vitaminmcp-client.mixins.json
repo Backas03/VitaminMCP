@@ -3,12 +3,19 @@
   "package": "moe.vitamin.minecraft.mcp.client.mixin",
   "compatibilityLevel": "JAVA_${java}",
   "client": [
+    "ConfigurationProfileAccessor",
+    "ConnectScreenMixin",
+    "ConnectionMixin",
     "FrameMixin",
     "KeyStateMixin",
     "KeyboardHandlerInvoker",
+    "LightQueueAccessor",
     "LostFocusMixin",
     "MouseHandlerInvoker",
-    "MouseMoveMixin"
+    "MouseMoveMixin",
+    "NativeImageInvoker",
+    "PongMixin",
+    "TitleMixin"
   ],
   "injectors": {
     "defaultRequire": 1

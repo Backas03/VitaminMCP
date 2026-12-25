@@ -5,21 +5,29 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,15 +35,14 @@ import org.junit.jupiter.api.Test;
 class ControlServerTest {
 
     private static final String TOKEN = "correct-token";
-    private static final Path OUT = Path.of("shots").toAbsolutePath();
+    private static final Gson JSON = new Gson();
 
     private final FakeGame game = new FakeGame();
     private ControlServer server;
 
     @BeforeEach
     void start() throws IOException {
-        server = new ControlServer(new ControlSettings(0, TOKEN, OUT), game, Duration.ofMillis(300));
-        server.start();
+        restart(false);
     }
 
     @AfterEach
@@ -43,9 +50,164 @@ class ControlServerTest {
         server.stop();
     }
 
+    private void restart(boolean harness) throws IOException {
+        if (server != null) {
+            server.stop();
+        }
+        server = new ControlServer(TOKEN, harness, game, Duration.ofMillis(300));
+        server.start();
+    }
+
     @Test
-    void reportsTheStateWithEveryAgreedField() throws IOException {
-        Response response = authorized("GET", "/state", "");
+    void saysHelloExactlyAsAgreed() throws IOException {
+        for (String name : List.of("title", "configuration", "play", "disconnected", "not-allowed")) {
+            JsonElement fixture = WireFixturesTest.read("hello-" + name + ".json");
+            game.hello = JSON.fromJson(fixture, ClientHello.class);
+            Response response = authorized("GET", ClientWire.HELLO, "");
+            assertEquals(200, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+        }
+    }
+
+    @Test
+    void sendsAScreenshotExactlyAsAgreed() throws IOException {
+        for (String name : List.of("settled", "unsettled", "disconnected")) {
+            JsonElement fixture = WireFixturesTest.read("screenshot-" + name + ".json");
+            game.screenshot = JSON.fromJson(fixture, Screenshot.class);
+            Response response = authorized("POST", ClientWire.SCREENSHOT, "{\"timeoutMillis\":250}");
+            assertEquals(200, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+            assertEquals(new ScreenshotRequest(250, "none"), game.requested);
+        }
+    }
+
+    @Test
+    void usesTheDefaultsForAnEmptyScreenshotRequest() throws IOException {
+        for (String body : List.of("", " ", "{}")) {
+            game.requested = null;
+            assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, body).status);
+            assertEquals(new ScreenshotRequest(10_000, "none"), game.requested, body);
+        }
+    }
+
+    @Test
+    void refusesAScreenshotRequestItDoesNotUnderstand() throws IOException {
+        for (String body : List.of("{\"region\":1}", "{\"timeoutMillis\":0}", "{\"timeoutMillis\":60001}",
+                "{\"timeoutMillis\":-5}", "{\"timeoutMillis\":1.5}", "{\"timeoutMillis\":\"10\"}",
+                "{\"timeoutMillis\":null}", "{\"timeoutMillis\":4294967297}", "{\"annotate\":\"slots\"}",
+                "{\"annotate\":null}", "{\"annotate\":true}", "[]", "1", "null", "{", "not json")) {
+            Response response = authorized("POST", ClientWire.SCREENSHOT, body);
+            assertEquals(400, response.status, body);
+            assertEquals("bad_request", response.error(), body);
+        }
+        assertNull(game.requested);
+    }
+
+    @Test
+    void passesOnWhyThereIsNoScreenshot() throws IOException {
+        for (String name : List.of("error-server-not-allowed", "error-timeout")) {
+            JsonObject fixture = WireFixturesTest.read(name + ".json").getAsJsonObject();
+            ClientError error = ClientError.of(fixture.get("error").getAsString()).orElseThrow();
+            game.refusal = new Refusal(error, fixture.get("message").getAsString());
+            Response response = authorized("POST", ClientWire.SCREENSHOT, "");
+            assertEquals(error.status(), response.status);
+            assertEquals(fixture.toString(), response.json().toString());
+        }
+    }
+
+    @Test
+    void refusesAPictureTheResponseCannotHold() throws IOException {
+        game.screenshot = new Screenshot("A".repeat(ClientWire.MAX_RESPONSE_BYTES), 1, 1, 1, true, null, true,
+                List.of(), 3, 60, "play", null, true, "gpu");
+        Response response = authorized("POST", ClientWire.SCREENSHOT, "");
+        assertEquals(409, response.status);
+        assertEquals("image_too_large", response.error());
+    }
+
+    @Test
+    void refusesABodyOverTheLimitAndTakesOneAtTheLimit() throws IOException {
+        String atLimit = "{}" + " ".repeat(ClientWire.MAX_REQUEST_BYTES - 2);
+        assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, atLimit).status);
+        game.requested = null;
+        Response response = authorized("POST", ClientWire.SCREENSHOT, atLimit + " ");
+        assertEquals(413, response.status);
+        assertEquals("too_large", response.error());
+        assertNull(game.requested);
+    }
+
+    @Test
+    void refusesAMissingOrWrongToken() throws IOException {
+        for (String headers : List.of("", "Authorization: Bearer wrong\r\n", "Authorization: Bearer \r\n",
+                "Authorization: " + TOKEN + "\r\n")) {
+            Response response = send("GET", ClientWire.HELLO, host(), headers, "");
+            assertEquals(401, response.status, headers);
+            assertEquals("unauthorized", response.error(), headers);
+        }
+    }
+
+    @Test
+    void refusesAnythingABrowserPageSends() throws IOException {
+        Response response = send("GET", ClientWire.HELLO, host(), bearer() + "Origin: http://127.0.0.1\r\n", "");
+        assertEquals(403, response.status);
+        assertEquals("origin_not_allowed", response.error());
+    }
+
+    @Test
+    void refusesAHostThatIsNotThisPort() throws IOException {
+        for (String host : List.of("evil.example:" + server.port(), "127.0.0.1", "127.0.0.1:1")) {
+            Response response = send("GET", ClientWire.HELLO, host, bearer(), "");
+            assertEquals(403, response.status, host);
+            assertEquals("host_not_allowed", response.error(), host);
+        }
+        assertEquals(200, send("GET", ClientWire.HELLO, "localhost:" + server.port(), bearer(), "").status);
+    }
+
+    @Test
+    void doesNothingForARefusedRequest() throws IOException {
+        restart(true);
+        send("POST", "/harness/quit", host(), "", "");
+        send("POST", ClientWire.SCREENSHOT, host(), "Authorization: Bearer wrong\r\n", "");
+        assertEquals(1, game.quit.getCount());
+        assertNull(game.requested);
+        assertEquals(0, game.authenticated.get());
+        authorized("GET", ClientWire.HELLO, "");
+        assertEquals(1, game.authenticated.get());
+    }
+
+    @Test
+    void saysHelloWhileAScreenshotIsWaiting() throws Exception {
+        game.held = new CountDownLatch(1);
+        CompletableFuture<Response> waiting = CompletableFuture.supplyAsync(() -> {
+            try {
+                return authorized("POST", ClientWire.SCREENSHOT, "");
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        });
+        assertTrue(game.screenshotAsked.await(5, TimeUnit.SECONDS));
+        assertEquals(200, authorized("GET", ClientWire.HELLO, "").status);
+        assertFalse(waiting.isDone());
+        game.held.countDown();
+        assertEquals(200, waiting.get(5, TimeUnit.SECONDS).status);
+    }
+
+    @Test
+    void keepsTheHarnessClosedUnlessTheGameWasStartedWithIt() throws IOException {
+        String input = "{\"steps\":[{\"type\":\"wait\",\"ticks\":1}]}";
+        for (String[] route : new String[][] {{"GET", "/harness/state", ""}, {"POST", "/harness/input", input},
+                {"POST", "/harness/quit", ""}}) {
+            Response response = authorized(route[0], route[1], route[2]);
+            assertEquals(404, response.status, route[1]);
+            assertEquals("not_found", response.error(), route[1]);
+        }
+        assertEquals(1, game.quit.getCount());
+        assertEquals(0, game.inputs.get());
+    }
+
+    @Test
+    void reportsTheHarnessStateWithEveryAgreedField() throws IOException {
+        restart(true);
+        Response response = authorized("GET", "/harness/state", "");
         assertEquals(200, response.status);
         assertEquals("{\"inWorld\":true,\"screen\":null,\"focused\":false,\"minimized\":false,"
                 + "\"reloading\":false,\"terrainReady\":false,\"pointingAtBlock\":null,"
@@ -53,109 +215,30 @@ class ControlServerTest {
     }
 
     @Test
-    void refusesAMissingOrWrongToken() throws IOException {
-        assertEquals(401, send("GET", "/state", host(), "", "").status);
-        assertEquals(401, send("GET", "/state", host(), "Authorization: Bearer wrong\r\n", "").status);
-        assertEquals(401, send("GET", "/state", host(), "Authorization: Bearer \r\n", "").status);
-        assertEquals(401, send("GET", "/state", host(), "Authorization: " + TOKEN + "\r\n", "").status);
-    }
-
-    @Test
-    void refusesAnythingABrowserPageSends() throws IOException {
-        Response response = send("GET", "/state", host(), bearer() + "Origin: http://127.0.0.1\r\n", "");
-        assertEquals(403, response.status);
-        assertEquals("origin_not_allowed", response.error());
-    }
-
-    @Test
-    void refusesAHostThatIsNotThisPort() throws IOException {
-        assertEquals(403, send("GET", "/state", "evil.example:" + server.port(), bearer(), "").status);
-        assertEquals(403, send("GET", "/state", "127.0.0.1", bearer(), "").status);
-        assertEquals(200, send("GET", "/state", "localhost:" + server.port(), bearer(), "").status);
-    }
-
-    @Test
-    void doesNothingForARefusedRequest() throws IOException {
-        send("POST", "/quit", host(), "", "");
-        send("POST", "/capture?name=01-a", host(), "Authorization: Bearer wrong\r\n", "");
-        assertEquals(1, game.quit.getCount());
-        assertNull(game.requested);
-    }
-
-    @Test
-    void writesACaptureUnderItsNameInTheOutputDirectory() throws IOException {
-        game.capture = CompletableFuture.completedFuture(new Capture(OUT.resolve("01-a.png"), 7, 1280, 720));
-        Response response = authorized("POST", "/capture?name=01-a", "");
-        assertEquals(200, response.status);
-        assertEquals(OUT.resolve("01-a.png"), game.requested);
-        assertEquals(OUT.resolve("01-a.png").toString(), response.json().get("file").getAsString());
-        assertEquals(7, response.json().get("frame").getAsLong());
-        assertEquals(1280, response.json().get("width").getAsInt());
-        assertEquals(720, response.json().get("height").getAsInt());
-    }
-
-    @Test
-    void refusesACaptureNameThatCouldLeaveTheDirectory() throws IOException {
-        for (String name : new String[] {"..%2Fescape", "a%5Cb", "C:evil", "", ".hidden", "a/b"}) {
-            assertEquals(400, authorized("POST", "/capture?name=" + name, "").status, name);
-        }
-        assertEquals(400, authorized("POST", "/capture", "").status);
-        assertNull(game.requested);
-    }
-
-    @Test
-    void namesTheReasonACaptureWasRefused() throws IOException {
-        game.capture = CompletableFuture.failedFuture(Refusal.conflict("not_rendering", "minimized"));
-        Response response = authorized("POST", "/capture?name=01-a", "");
-        assertEquals(409, response.status);
-        assertEquals("not_rendering", response.error());
-    }
-
-    @Test
-    void cancelsACaptureThatTakesTooLong() throws IOException {
-        game.capture = new CompletableFuture<>();
-        Response response = authorized("POST", "/capture?name=01-a", "");
-        assertEquals(409, response.status);
-        assertEquals("timeout", response.error());
-        String message = response.json().get("message").getAsString();
-        assertTrue(message.endsWith("the game drew 1 frames and the terrain is still being drawn"), message);
-        assertTrue(game.capture.isCancelled());
-    }
-
-    @Test
-    void answersStateWhileACaptureIsWaiting() throws Exception {
-        game.capture = new CompletableFuture<>();
-        CompletableFuture<Response> waiting = CompletableFuture.supplyAsync(() -> {
-            try {
-                return authorized("POST", "/capture?name=01-a", "");
-            } catch (IOException failure) {
-                throw new IllegalStateException(failure);
-            }
-        });
-        assertTrue(game.captureAsked.await(5, TimeUnit.SECONDS));
-        assertEquals(200, authorized("GET", "/state", "").status);
-        assertFalse(waiting.isDone());
-        assertEquals(409, waiting.get(5, TimeUnit.SECONDS).status);
-    }
-
-    @Test
     void runsInputAndReportsHowItEnded() throws IOException {
-        Response response = authorized("POST", "/input",
+        restart(true);
+        Response response = authorized("POST", "/harness/input",
                 "{\"steps\":[{\"type\":\"press\",\"key\":\"key.keyboard.w\",\"ticks\":3}]}");
         assertEquals("{\"ticks\":3,\"screen\":\"Crafting\",\"mouseGrabbed\":false}", response.body);
-        assertEquals(400, authorized("POST", "/input", "not json").status);
+        assertEquals(400, authorized("POST", "/harness/input", "not json").status);
     }
 
     @Test
     void quitsOnlyAfterAnswering() throws Exception {
-        assertEquals(200, authorized("POST", "/quit", "").status);
+        restart(true);
+        assertEquals(200, authorized("POST", "/harness/quit", "").status);
         assertTrue(game.quit.await(5, TimeUnit.SECONDS));
     }
 
     @Test
     void doesNotKnowOtherRoutes() throws IOException {
-        assertEquals(404, authorized("GET", "/states", "").status);
-        assertEquals(404, authorized("GET", "/quit", "").status);
+        restart(true);
+        for (String path : List.of("/", "/state", "/input", "/quit", "/capture?name=01-a", "/v1/state", "/v1/act",
+                "/harness/capture", "/harness/quit/")) {
+            assertEquals(404, authorized("POST", path, "").status, path);
+        }
+        assertEquals(404, authorized("GET", "/harness/quit", "").status);
+        assertEquals(404, authorized("POST", ClientWire.HELLO, "").status);
         assertEquals(1, game.quit.getCount());
     }
 
@@ -199,10 +282,42 @@ class ControlServerTest {
 
     private static final class FakeGame implements GameControl {
         private final AtomicLong frame = new AtomicLong(42);
+        private final AtomicInteger authenticated = new AtomicInteger();
+        private final AtomicInteger inputs = new AtomicInteger();
         private final CountDownLatch quit = new CountDownLatch(1);
-        private final CountDownLatch captureAsked = new CountDownLatch(1);
-        private volatile CompletableFuture<Capture> capture;
-        private volatile Path requested;
+        private final CountDownLatch screenshotAsked = new CountDownLatch(1);
+        private volatile CountDownLatch held = new CountDownLatch(0);
+        private volatile ClientHello hello =
+                new ClientHello(1, "id", "0", "0", List.of(), "title", null, null, false);
+        private volatile Screenshot screenshot =
+                new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", null, true, "gpu");
+        private volatile ScreenshotRequest requested;
+        private volatile Refusal refusal;
+
+        @Override
+        public void authenticated() {
+            authenticated.incrementAndGet();
+        }
+
+        @Override
+        public ClientHello hello() {
+            return hello;
+        }
+
+        @Override
+        public Screenshot screenshot(ScreenshotRequest request) {
+            requested = request;
+            screenshotAsked.countDown();
+            try {
+                assertTrue(held.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException interrupted) {
+                throw new IllegalStateException(interrupted);
+            }
+            if (refusal != null) {
+                throw refusal;
+            }
+            return screenshot;
+        }
 
         @Override
         public GameState state() {
@@ -210,14 +325,8 @@ class ControlServerTest {
         }
 
         @Override
-        public CompletableFuture<Capture> capture(Path file) {
-            requested = file;
-            captureAsked.countDown();
-            return capture;
-        }
-
-        @Override
         public CompletableFuture<InputOutcome> input(InputScript script) {
+            inputs.incrementAndGet();
             return CompletableFuture.completedFuture(new InputOutcome(script.ticks(), "Crafting", false));
         }
 

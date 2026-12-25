@@ -2,37 +2,68 @@ package moe.vitamin.minecraft.mcp.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import moe.vitamin.minecraft.mcp.client.access.ModConfig;
+import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
-import moe.vitamin.minecraft.mcp.client.control.ControlSettings;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
+import moe.vitamin.minecraft.mcp.client.control.RecentUse;
+import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameInput;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
+import moe.vitamin.minecraft.mcp.client.game.Png;
+import moe.vitamin.minecraft.mcp.client.game.ServerLink;
+import moe.vitamin.minecraft.mcp.client.game.Terrain;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-public final class ClientControl implements GameControl {
+public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
-    private static final Duration LIMIT = Duration.ofSeconds(30);
+    private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
+    private static final Duration INPUT_LIMIT = Duration.ofSeconds(30);
+    private static final int TOKEN_BYTES = 32;
 
     private static volatile ClientControl active;
 
+    private final String instanceId = UUID.randomUUID().toString();
+    private final String modVersion = version("vitaminmcp-client");
+    private final String minecraftVersion = version("minecraft");
+    private final Path configFile = FabricLoader.getInstance().getConfigDir()
+            .resolve(ModConfig.FILE_NAME).toAbsolutePath().normalize();
+    private final ServerLink link = new ServerLink(configFile);
     private final GameInput keyboardAndMouse = new GameInput();
     private final InputRunner input = new InputRunner(keyboardAndMouse);
-    private final CaptureQueue captures = new CaptureQueue(this::grab);
+    private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
+    private final RecentUse use = new RecentUse(System::nanoTime);
+    private final Terrain terrain = new Terrain();
     private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "VitaminMCP-client-writer");
         thread.setDaemon(true);
@@ -41,14 +72,28 @@ public final class ClientControl implements GameControl {
 
     private long frame;
     private String renderer;
+    private boolean marksTitle;
     private volatile GameState state = GameState.STARTING;
+    private volatile Place place = Place.STARTING;
 
     private ClientControl() {
     }
 
-    static void start(ControlSettings settings) throws IOException {
+    static void start(boolean harness) throws IOException {
         ClientControl control = new ClientControl();
-        new ControlServer(settings, control, LIMIT).start();
+        byte[] secret = new byte[TOKEN_BYTES];
+        new SecureRandom().nextBytes(secret);
+        String token = HexFormat.of().formatHex(secret);
+        ControlServer server = new ControlServer(token, harness, control, INPUT_LIMIT);
+        server.start();
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(control::removeHandshake, "VitaminMCP-client-exit"));
+            new ClientHandshake(control.instanceId, server.port(), token, ClientWire.VERSION,
+                    control.modVersion, control.minecraftVersion).write();
+        } catch (IOException | RuntimeException failure) {
+            server.stop();
+            throw failure;
+        }
         active = control;
     }
 
@@ -56,8 +101,33 @@ public final class ClientControl implements GameControl {
         return active;
     }
 
+    public void connecting(String typed) {
+        link.connecting(typed);
+    }
+
+    public void opened(Connection connection) {
+        link.opened(connection);
+    }
+
+    public boolean onAllowedServer() {
+        return link.onAllowedServer();
+    }
+
+    public boolean marksTitle() {
+        return marksTitle;
+    }
+
+    public boolean ownsPing(long id) {
+        return captures.ownsPing(id);
+    }
+
+    public void answered(long ping) {
+        captures.answered(ping);
+    }
+
     public void frameStarted() {
-        frame = captures.frameStarted();
+        Place now = link.look();
+        frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
     }
 
     public void frameFinished() {
@@ -65,21 +135,22 @@ public final class ClientControl implements GameControl {
         if (renderer == null) {
             renderer = GameWindow.renderer();
         }
-        boolean inWorld = minecraft.level != null && minecraft.player != null;
-        boolean terrainReady = inWorld
-                && !GameWindow.loadingTerrain(minecraft.screen)
-                && minecraft.levelRenderer.hasRenderedAllSections();
         state = new GameState(
-                inWorld,
+                minecraft.level != null && minecraft.player != null,
                 GameWindow.describe(minecraft.screen),
                 GameWindow.focused(),
                 GameWindow.minimized(),
                 minecraft.getOverlay() != null,
-                terrainReady,
+                terrain.ready(),
                 Crosshair.block(),
                 frame,
                 renderer);
-        captures.frameFinished(state);
+        place = link.look();
+        captures.frameFinished(state, place);
+        if (marksTitle != use.recent()) {
+            marksTitle = !marksTitle;
+            minecraft.updateTitle();
+        }
     }
 
     public void tick() {
@@ -95,17 +166,42 @@ public final class ClientControl implements GameControl {
     }
 
     public boolean dropsMouseMove() {
-        return !keyboardAndMouse.dispatching() && (input.running() || !GameWindow.focused());
+        return !keyboardAndMouse.dispatching()
+                && (input.running() || link.onAllowedServer() && !GameWindow.focused());
+    }
+
+    @Override
+    public void authenticated() {
+        use.used();
+    }
+
+    @Override
+    public ClientHello hello() {
+        Place now = place;
+        return new ClientHello(
+                ClientWire.VERSION,
+                instanceId,
+                modVersion,
+                minecraftVersion,
+                List.of(ClientHello.FEATURE_SCREENSHOT),
+                now.phase().wire(),
+                now.player(),
+                now.server(),
+                link.config().control());
+    }
+
+    @Override
+    public Screenshot screenshot(ScreenshotRequest request) {
+        Place now = place;
+        if (!now.allowed()) {
+            throw refusal(now);
+        }
+        return captures.take(request.timeoutMillis());
     }
 
     @Override
     public GameState state() {
         return state;
-    }
-
-    @Override
-    public CompletableFuture<Capture> capture(Path file) {
-        return captures.request(file);
     }
 
     @Override
@@ -130,20 +226,50 @@ public final class ClientControl implements GameControl {
         minecraft.execute(minecraft::stop);
     }
 
-    private void grab(Path file, long capturedFrame, CompletableFuture<Capture> result) {
-        FrameGrabber.grab(image -> writer.execute(() -> write(image, file, capturedFrame, result)));
+    @Override
+    public void ping(long id) {
+        link.playing().send(new ServerboundPingRequestPacket(id));
     }
 
-    private static void write(
-            NativeImage image, Path file, long capturedFrame, CompletableFuture<Capture> result) {
+    @Override
+    public void grab(Capture capture, CompletableFuture<Screenshot> result) {
+        FrameGrabber.grab(image -> writer.execute(() -> encode(image, capture, result)));
+    }
+
+    @Override
+    public Refusal refusal(Place refused) {
+        if (refused.address() == null) {
+            return new Refusal(ClientError.SERVER_NOT_ALLOWED,
+                    "The game is not on a server. Join one that allowed-servers in " + configFile + " lists.");
+        }
+        LOGGER.warn("Refused a screenshot. To let VitaminMCP see this server, add {} to allowed-servers in {} "
+                + "and rejoin.", refused.address(), configFile);
+        return new Refusal(ClientError.SERVER_NOT_ALLOWED, "This server is not in allowed-servers. Add it in "
+                + configFile + " and rejoin; the game log names the address.");
+    }
+
+    private static void encode(NativeImage image, Capture capture, CompletableFuture<Screenshot> result) {
         try (image) {
-            Files.createDirectories(file.getParent());
-            Path partial = file.resolveSibling(file.getFileName() + ".part");
-            image.writeToFile(partial);
-            Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING);
-            result.complete(new Capture(file, capturedFrame, image.getWidth(), image.getHeight()));
+            Screenshot screenshot = capture.screenshot(Png.encode(image), image.getWidth(), image.getHeight());
+            if (result.complete(screenshot)) {
+                LOGGER.info("VitaminMCP took a screenshot: {}x{}, frame {}, {}", screenshot.width(),
+                        screenshot.height(), screenshot.frame(), screenshot.settled() ? "settled" : "not settled");
+            }
         } catch (IOException | RuntimeException failure) {
             result.completeExceptionally(failure);
         }
+    }
+
+    private void removeHandshake() {
+        try {
+            ClientHandshake.remove(instanceId);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static String version(String mod) {
+        return FabricLoader.getInstance().getModContainer(mod).orElseThrow()
+                .getMetadata().getVersion().getFriendlyString();
     }
 }

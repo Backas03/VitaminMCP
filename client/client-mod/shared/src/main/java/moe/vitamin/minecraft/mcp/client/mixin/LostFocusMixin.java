@@ -12,7 +12,8 @@ abstract class LostFocusMixin {
 
     @Inject(method = "isWindowActive()Z", at = @At("HEAD"), cancellable = true)
     private void vitaminmcp$staysActive(CallbackInfoReturnable<Boolean> callback) {
-        if (ClientControl.active() != null) {
+        ClientControl control = ClientControl.active();
+        if (control != null && control.onAllowedServer()) {
             callback.setReturnValue(true);
         }
     }
