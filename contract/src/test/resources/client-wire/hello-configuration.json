@@ -7,6 +7,7 @@
     "screenshot"
   ],
   "phase": "configuration",
+  "visit": 3,
   "player": {
     "name": "Backas",
     "uuid": "c5ef3347-4593-3f39-8bb1-2eaa40dd986e"

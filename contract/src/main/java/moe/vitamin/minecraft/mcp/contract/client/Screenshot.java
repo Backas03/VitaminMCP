@@ -16,6 +16,7 @@ public record Screenshot(
         long framesDrawn,
         long waitedMillis,
         String phase,
+        long visit,
         String screen,
         boolean focused,
         String renderer) {
