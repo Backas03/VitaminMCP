@@ -54,14 +54,19 @@ public final class VitaminMcpServer {
     }
 
     static VitaminMcpServer shared(String clientToolsSetting) {
-        return new VitaminMcpServer("true".equals(clientToolsSetting));
+        return new VitaminMcpServer(sharedClientTools(clientToolsSetting));
+    }
+
+    private static boolean sharedClientTools(String setting) {
+        return "true".equals(setting);
     }
 
     public static void main(String[] args) throws IOException {
         ShotImage.headless();
-        if (args.length == 0)
+        if (args.length == 0) {
+            new ShotStore().cleanUpInBackground();
             new VitaminMcpServer().run(System.in, System.out);
-        else
+        } else
             runHttp(args);
     }
 
@@ -70,6 +75,9 @@ public final class VitaminMcpServer {
         try (VitaminMcpHttpServer server = new VitaminMcpHttpServer(port)) {
             Runtime.getRuntime().addShutdownHook(new Thread(server::close, "VitaminMCP-http-shutdown"));
             server.start();
+            if (sharedClientTools(System.getenv("VITAMINMCP_CLIENT_TOOLS"))) {
+                new ShotStore().cleanUpInBackground();
+            }
             server.await();
         }
     }

@@ -8,11 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Assumptions;
@@ -47,16 +51,42 @@ class ShotStoreTest {
     }
 
     @Test
-    void createsEverythingForItsOwnerOnly() throws IOException {
-        Assumptions.assumeTrue(temp.getFileSystem().supportedFileAttributeViews()
-                .contains("posix"));
-        Path shot = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000)
-                .save(PNG, JSON);
+    void createsEverythingForItsOwnerOnlyAndNarrowsWhatWasThere() throws IOException {
+        Path shots = Files.createDirectory(temp.resolve("shots"));
+        if (posix()) {
+            Files.setPosixFilePermissions(shots, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
 
-        assertEquals("rwx------", permissions(temp.resolve("shots")));
-        assertEquals("rwx------", permissions(shot.getParent()));
-        assertEquals("rw-------", permissions(shot));
-        assertEquals("rw-------", permissions(shot.resolveSibling("000001.json")));
+        Path shot = new ShotStore(shots, Clock.systemUTC(), 1_000).save(PNG, JSON);
+
+        assertOwnerOnly(shots, "rwx------");
+        assertOwnerOnly(shot.getParent(), "rwx------");
+        assertOwnerOnly(shot, "rw-------");
+        assertOwnerOnly(shot.resolveSibling("000001.json"), "rw-------");
+    }
+
+    @Test
+    void cleansUpOnADaemonThreadBeforeAnythingIsSaved() throws Exception {
+        Path shots = temp.resolve("shots");
+        Path folder = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
+        Path expired = old(folder.resolve("000001.png"), 8);
+        Path someoneElses = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
+
+        Thread thread = new ShotStore(shots, Clock.systemUTC(), 1_000).cleanUpInBackground();
+        assertTrue(thread.isDaemon());
+        thread.join();
+
+        assertFalse(Files.exists(expired));
+        assertFalse(Files.exists(folder));
+        assertTrue(Files.exists(someoneElses));
+    }
+
+    @Test
+    void cleaningUpCreatesNothing() throws Exception {
+        new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000)
+                .cleanUpInBackground().join();
+
+        assertFalse(Files.exists(temp.resolve("shots")));
     }
 
     @Test
@@ -143,7 +173,20 @@ class ShotStoreTest {
         return file;
     }
 
-    private static String permissions(Path path) throws IOException {
-        return PosixFilePermissions.toString(Files.getPosixFilePermissions(path));
+    private boolean posix() {
+        return temp.getFileSystem().supportedFileAttributeViews().contains("posix");
+    }
+
+    private void assertOwnerOnly(Path path, String permissions) throws IOException {
+        if (posix()) {
+            assertEquals(permissions,
+                    PosixFilePermissions.toString(Files.getPosixFilePermissions(path)));
+            return;
+        }
+        List<AclEntry> acl = Files.getFileAttributeView(path, AclFileAttributeView.class).getAcl();
+        assertEquals(1, acl.size(), acl.toString());
+        assertTrue(acl.get(0).principal().getName().toLowerCase(Locale.ROOT)
+                .endsWith(System.getProperty("user.name").toLowerCase(Locale.ROOT)),
+                acl.toString());
     }
 }

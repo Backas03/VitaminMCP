@@ -2,25 +2,25 @@ package moe.vitamin.minecraft.mcp.server;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.OwnerOnly;
 
 final class ShotStore {
 
@@ -50,9 +50,8 @@ final class ShotStore {
 
     synchronized Path save(byte[] png, byte[] json) throws IOException {
         Path folder = root.resolve(id);
-        Files.createDirectories(root.getParent());
-        createOwnerOnly(root);
-        createOwnerOnly(folder);
+        OwnerOnly.createDirectory(root);
+        OwnerOnly.createDirectory(folder);
         String name = String.format(Locale.ROOT, "%06d", ++sequence);
         Path image = folder.resolve(name + ".png");
         write(folder, image, png);
@@ -65,22 +64,23 @@ final class ShotStore {
         return image;
     }
 
-    private static void createOwnerOnly(Path directory) throws IOException {
-        if (Files.isDirectory(directory)) {
-            return;
-        }
+    Thread cleanUpInBackground() {
+        Thread thread = new Thread(this::cleanUp, "VitaminMCP-shot-cleanup");
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    private synchronized void cleanUp() {
         try {
-            Files.createDirectory(directory, ownerOnly(directory, "rwx------"));
-        } catch (FileAlreadyExistsException e) {
-            if (!Files.isDirectory(directory)) {
-                throw e;
-            }
+            prune(null);
+        } catch (IOException | RuntimeException e) {
+            System.err.println("VitaminMCP could not clean up old screenshots: " + e);
         }
     }
 
     private static void write(Path folder, Path file, byte[] bytes) throws IOException {
-        Path unfinished = Files.createTempFile(
-                folder, "shot-", ".tmp", ownerOnly(folder, "rw-------"));
+        Path unfinished = OwnerOnly.createTempFile(folder, "shot-", ".tmp");
         try {
             try (OutputStream out = Files.newOutputStream(unfinished)) {
                 out.write(bytes);
@@ -90,13 +90,6 @@ final class ShotStore {
         } finally {
             Files.deleteIfExists(unfinished);
         }
-    }
-
-    private static FileAttribute<?>[] ownerOnly(Path path, String permissions) {
-        return path.getFileSystem().supportedFileAttributeViews().contains("posix")
-                ? new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(
-                        PosixFilePermissions.fromString(permissions))}
-                : new FileAttribute<?>[0];
     }
 
     private record Stored(Path path, long size, Instant modified) {
@@ -134,7 +127,8 @@ final class ShotStore {
                 .thenComparing(entry -> entry.path().toString()));
         long total = stored.stream().mapToLong(Stored::size).sum();
         Instant oldest = clock.instant().minus(MAX_AGE);
-        String keep = stem(justWritten);
+        String keep = justWritten == null ? null : stem(justWritten);
+        Set<Path> emptied = new LinkedHashSet<>();
         for (Stored entry : stored) {
             if (stem(entry.path()).equals(keep)) {
                 continue;
@@ -142,15 +136,14 @@ final class ShotStore {
             if (entry.modified().isBefore(oldest) || total > maxBytes) {
                 Files.deleteIfExists(entry.path());
                 total -= entry.size();
+                emptied.add(entry.path().getParent());
             }
         }
 
-        for (Path folder : folders) {
-            if (!folder.equals(justWritten.getParent())) {
-                try (Stream<Path> left = Files.list(folder)) {
-                    if (left.findAny().isEmpty()) {
-                        Files.deleteIfExists(folder);
-                    }
+        for (Path folder : emptied) {
+            try (Stream<Path> left = Files.list(folder)) {
+                if (left.findAny().isEmpty()) {
+                    Files.deleteIfExists(folder);
                 }
             }
         }
