@@ -510,16 +510,13 @@
       "forceload remove -16 -16 15 15"
     ]
   },
-  "spikeControl": {
-    "bind": "127.0.0.1 only",
-    "auth": "Authorization: Bearer <vitaminmcp.client.token>; refuse to start without one",
+  "harness": {
+    "handshake": "<marker.home>/clients/<instanceId>.properties, written by the client; the address, port and token come from there",
     "systemProperties": {
-      "vitaminmcp.client.port": "25596 unless set",
-      "vitaminmcp.client.token": "required",
-      "vitaminmcp.client.out": "directory for captures"
+      "vitaminmcp.client.harness": "true opens the endpoints below; without it they answer 404"
     },
     "endpoints": {
-      "GET /state": {
+      "GET /harness/state": {
         "inWorld": "boolean",
         "screen": "class or title of the open screen, null when none",
         "focused": "boolean",
@@ -530,15 +527,10 @@
         "frame": "number",
         "renderer": "GL_RENDERER"
       },
-      "POST /capture?name=<name>": {
-        "file": "absolute path of <out>/<name>.png",
-        "frame": "number of the captured frame, begun after the request arrived",
-        "width": "number",
-        "height": "number"
-      },
-      "POST /quit": "closes the client normally"
+      "POST /harness/input": "{\"steps\":[...]} as InputScript reads it",
+      "POST /harness/quit": "closes the client normally"
     },
-    "errors": "HTTP 409 with {\"error\":\"not_rendering\"|\"no_world\"|\"timeout\"}"
+    "pictures": "POST /v1/screenshot, the endpoint users get; the driver writes the files"
   },
   "run": {
     "client": {
@@ -546,12 +538,19 @@
       "task": ":<version>:markerClient",
       "properties": [
         "marker.server",
-        "marker.out",
-        "marker.port",
-        "marker.token",
-        "marker.pack"
+        "marker.home",
+        "marker.pack",
+        "marker.run",
+        "marker.username",
+        "marker.allowed"
       ],
-      "behaviour": "joins marker.server by itself, blocks until the client exits, exit code 0 after POST /quit"
+      "behaviour": "joins marker.server by itself with the harness open, blocks until the client exits, exit code 0 after POST /harness/quit",
+      "optional": {
+        "marker.pack": "no pack is enabled when absent",
+        "marker.run": "run directory name, default run; two clients at once need two names",
+        "marker.username": "default server.username",
+        "marker.allowed": "value of allowed-servers in the mod's config; the mod's default when absent"
+      }
     },
     "smoke": {
       "build": "client/smoke",
@@ -559,20 +558,20 @@
       "properties": [
         "mc",
         "shots",
-        "checks=capture|control",
+        "checks=capture|control|attach|refusals|pairing",
         "marker.server",
         "marker.out",
-        "marker.port",
-        "marker.token",
         "commands=stdin|agent",
         "server.jar",
         "server.dir",
         "server.java",
         "eula",
         "client.dir",
-        "client.java.home"
+        "client.java.home",
+        "mcp.jar",
+        "agent.jar"
       ],
-      "behaviour": "setup, then alternate a and b, one capture each, then judge; checks=control does it with another window over the game and then walks, breaks a block and clicks slots there"
+      "behaviour": "setup, then alternate a and b, one capture each, then judge; checks=control does it with another window over the game and then walks, breaks a block and clicks slots there; checks=attach takes the pictures through the MCP server's client_inspect; checks=refusals and checks=pairing are described in the workflow"
     },
     "judge": {
       "build": "client/smoke",
