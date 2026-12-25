@@ -19,6 +19,7 @@ final class FakeClient implements AutoCloseable {
 
     final List<String> captures = new ArrayList<>();
     private final HttpServer server;
+    boolean inWorld = true;
     private long frame;
 
     FakeClient(Path out, Function<String, BufferedImage> screen) throws IOException {
@@ -30,7 +31,7 @@ final class FakeClient implements AutoCloseable {
                 status = 401;
             } else if (exchange.getRequestURI().getPath().equals("/state")) {
                 frame += 7;
-                reply = Map.of("inWorld", true, "reloading", false, "frame", frame, "renderer", "fake renderer");
+                reply = Map.of("inWorld", inWorld, "reloading", false, "frame", frame, "renderer", "fake renderer");
             } else if (exchange.getRequestURI().getPath().equals("/capture")) {
                 String name = exchange.getRequestURI().getQuery().substring("name=".length());
                 captures.add(name);

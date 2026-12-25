@@ -42,7 +42,8 @@ final class SmokeMain {
                 Process launched = client;
                 run = new SmokeRun(spec, transport, control, settings.out(),
                         () -> launched == null || launched.isAlive(),
-                        new SmokeRun.Timeouts(Duration.ofMinutes(15), Duration.ofMinutes(3)));
+                        new SmokeRun.Timeouts(
+                                Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3)));
                 Judge.Verdict verdict = run.run(settings.shots());
                 verdict.messages().forEach(System.out::println);
                 Files.writeString(settings.out().resolve("judge.json"), Json.write(verdict.report()));

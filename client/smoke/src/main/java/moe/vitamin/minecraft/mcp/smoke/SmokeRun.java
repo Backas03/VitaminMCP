@@ -16,7 +16,7 @@ import javax.imageio.ImageIO;
 
 final class SmokeRun {
 
-    record Timeouts(Duration join, Duration warmup) {
+    record Timeouts(Duration start, Duration join, Duration warmup) {
     }
 
     private static final int SERVER_TICKS = 2;
@@ -61,6 +61,7 @@ final class SmokeRun {
         }
         requireNoCaptures(out);
         String username = spec.text("server", "username");
+        Await.until("the client to answer on its control port", timeouts.start(), this::state);
         Map<String, Object> state = Await.until("the client to be in the world", timeouts.join(), this::ready);
         report.put("renderer", state.get("renderer"));
         transport.awaitPlayer(username);
@@ -74,20 +75,24 @@ final class SmokeRun {
         return judge.judge(out);
     }
 
-    private Map<String, Object> ready() {
+    private Map<String, Object> state() {
         if (!clientAlive.getAsBoolean()) {
             throw new SmokeException("the client process exited before joining");
         }
-        Map<String, Object> state;
         try {
-            state = client.state();
+            return client.state();
         } catch (SmokeException e) {
             if (e.getMessage().contains("HTTP ")) {
                 throw e;
             }
             return null;
         }
-        return Boolean.TRUE.equals(state.get("inWorld"))
+    }
+
+    private Map<String, Object> ready() {
+        Map<String, Object> state = state();
+        return state != null
+                && Boolean.TRUE.equals(state.get("inWorld"))
                 && !Boolean.TRUE.equals(state.get("reloading"))
                 && state.get("screen") == null ? state : null;
     }

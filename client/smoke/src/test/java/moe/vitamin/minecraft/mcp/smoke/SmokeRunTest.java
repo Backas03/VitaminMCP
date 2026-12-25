@@ -68,7 +68,7 @@ class SmokeRunTest {
                 ClientControl control = new ClientControl(client.port(), FakeClient.TOKEN)) {
             seen[0] = client;
             created[0] = new SmokeRun(spec, transport, control, out, () -> true,
-                    new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(2)));
+                    new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(2)));
             return created[0].run(shots);
         }
     }
@@ -109,6 +109,18 @@ class SmokeRunTest {
         SmokeException failure = assertThrows(SmokeException.class, () -> run(
                 name -> Screens.titleScreen(), new FakeClient[1], new SmokeRun[1], 2));
         assertTrue(failure.getMessage().contains("gui region"), failure.getMessage());
+    }
+
+    @Test
+    void stopsWaitingForAClientThatAnswersButNeverJoins() throws IOException {
+        try (FakeClient client = new FakeClient(out, name -> Screens.titleScreen());
+                ClientControl control = new ClientControl(client.port(), FakeClient.TOKEN)) {
+            client.inWorld = false;
+            SmokeRun run = new SmokeRun(spec, transport, control, out, () -> true,
+                    new SmokeRun.Timeouts(Duration.ofHours(1), Duration.ofMillis(300), Duration.ofSeconds(2)));
+            SmokeException failure = assertThrows(SmokeException.class, () -> run.run(2));
+            assertTrue(failure.getMessage().contains("to be in the world"), failure.getMessage());
+        }
     }
 
     @Test
