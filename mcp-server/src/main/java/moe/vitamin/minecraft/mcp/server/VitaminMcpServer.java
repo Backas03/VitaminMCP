@@ -31,19 +31,34 @@ public final class VitaminMcpServer {
         return declared == null ? "dev" : declared;
     }
 
-    private final SessionTools tools = new SessionTools();
+    private final SessionTools tools;
     private final SetupPrompts prompts = new SetupPrompts(VERSION);
     private final BiFunction<String, JsonNode, ToolResult> invoker;
 
+    private final boolean clientTools;
+
     VitaminMcpServer() {
+        this(true);
+    }
+
+    VitaminMcpServer(boolean clientTools) {
+        this.clientTools = clientTools;
+        this.tools = new SessionTools(clientTools);
         this.invoker = tools::invoke;
     }
 
     VitaminMcpServer(BiFunction<String, JsonNode, ToolResult> invoker) {
+        this.clientTools = true;
+        this.tools = new SessionTools();
         this.invoker = invoker;
     }
 
+    static VitaminMcpServer shared(String clientToolsSetting) {
+        return new VitaminMcpServer("true".equals(clientToolsSetting));
+    }
+
     public static void main(String[] args) throws IOException {
+        ShotImage.headless();
         if (args.length == 0)
             new VitaminMcpServer().run(System.in, System.out);
         else
@@ -171,7 +186,11 @@ public final class VitaminMcpServer {
                         + "On this machine session_start needs no arguments — the agent leaves "
                         + "its host, ports and token where it reads them. If no agent answers, "
                         + "the server has not got the plugin yet: the 'setup' prompt installs "
-                        + "it.");
+                        + "it."
+                        + (clientTools
+                                ? " To see what a player's real client renders, use "
+                                        + "client_inspect."
+                                : ""));
         return result;
     }
 

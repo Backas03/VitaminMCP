@@ -60,6 +60,14 @@ final class Session {
         launchBots();
     }
 
+    String host() {
+        return host;
+    }
+
+    int port() {
+        return port;
+    }
+
     AgentClient agent() {
         return agent;
     }

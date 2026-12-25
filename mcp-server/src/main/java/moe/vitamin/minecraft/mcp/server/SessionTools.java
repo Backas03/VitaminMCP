@@ -28,6 +28,16 @@ final class SessionTools {
     /** Every open session, by name, in the order they were started. */
     private final java.util.Map<String, Session> sessions = new java.util.LinkedHashMap<>();
 
+    private final ClientTools clients;
+
+    SessionTools() {
+        this(true);
+    }
+
+    SessionTools(boolean clientTools) {
+        this.clients = clientTools ? new ClientTools() : null;
+    }
+
     ArrayNode listTools() {
         ArrayNode tools = MAPPER.createArrayNode();
 
@@ -41,7 +51,10 @@ final class SessionTools {
                         + "process has exited are removed from that roster. If bots cannot "
                         + "join this server — one newer than the bot runner supports, say — "
                         + "the session still opens for the agent tools, and 'bots' in the "
-                        + "response says why.",
+                        + "response says why."
+                        + (clients == null ? "" : " 'clients' lists the real game clients "
+                                + "running the VitaminMCP mod on this machine, for "
+                                + "client_inspect."),
                 properties -> {
                     string(properties, "session",
                             "Name for this session — 'lobby', 'survival'. Every other tool uses "
@@ -179,6 +192,10 @@ final class SessionTools {
                                     + "[{\"action\":\"spawn\",\"bot\":\"Tester1\"}]");
                 }));
 
+        if (clients != null) {
+            tools.add(tool(ClientTools.INSPECT, ClientTools.description(), ClientTools::describe));
+        }
+
         for (String name : PROXIED) {
             tools.add(passthroughTool(name,
                     "Forwarded to the agent on the connected server. Call session_start first — "
@@ -189,6 +206,9 @@ final class SessionTools {
     }
 
     ToolResult invoke(String name, JsonNode arguments) {
+        if (ClientTools.INSPECT.equals(name)) {
+            return inspectClient(arguments);
+        }
         return ToolResult.of(call(name, arguments));
     }
 
@@ -215,6 +235,18 @@ final class SessionTools {
                 throw new IllegalArgumentException("Unknown tool: " + name);
             }
         };
+    }
+
+    private ToolResult inspectClient(JsonNode arguments) {
+        if (clients == null) {
+            throw new IllegalStateException("client_inspect is off on the shared HTTP server, "
+                    + "where any local MCP client could read the screen. Restart it with the "
+                    + "environment variable VITAMINMCP_CLIENT_TOOLS=true, or use stdio.");
+        }
+        pruneDeadSessions();
+        return clients.inspect(
+                arguments == null || arguments.isNull() ? MAPPER.createObjectNode() : arguments,
+                sessions);
     }
 
     private JsonNode sessionStart(JsonNode args) {
@@ -282,6 +314,9 @@ final class SessionTools {
 
         result.set("agentTools", started.agent().listTools());
         result.set("sessions", roster());
+        if (clients != null) {
+            result.set("clients", clients.roster());
+        }
         return result;
     }
 
@@ -873,6 +908,9 @@ final class SessionTools {
     void close() {
         sessions.values().forEach(Session::close);
         sessions.clear();
+        if (clients != null) {
+            clients.close();
+        }
     }
 
     private static ObjectNode tool(

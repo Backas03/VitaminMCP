@@ -51,7 +51,8 @@ final class VitaminMcpHttpServer implements AutoCloseable {
     }
 
     VitaminMcpHttpServer(int port, Duration idleTimeout, LongSupplier clock) {
-        this(port, idleTimeout, clock, VitaminMcpServer::new);
+        this(port, idleTimeout, clock,
+                () -> VitaminMcpServer.shared(System.getenv("VITAMINMCP_CLIENT_TOOLS")));
     }
 
     VitaminMcpHttpServer(int port, Duration idleTimeout, LongSupplier clock,

@@ -1,0 +1,458 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Stream;
+import javax.imageio.ImageIO;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ClientToolsTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Path FIXTURES = Path.of("..", "contract", "src", "test", "resources",
+            "client-wire");
+    private static final String FIRST = "6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11";
+    private static final String SECOND = "6f1a0000-0000-4000-8000-000000000002";
+    private static final String UUID_ON_SERVER = "c5ef3347-4593-3f39-8bb1-2eaa40dd986e";
+
+    @TempDir
+    Path home;
+
+    private final List<HttpServer> servers = new ArrayList<>();
+    private final List<VitaminMcpServer> mcp = new ArrayList<>();
+    private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+    private String realHome;
+    private volatile boolean tickFails;
+    private volatile boolean online = true;
+
+    @BeforeEach
+    void isolate() {
+        assumeTrue(System.getenv("VITAMINMCP_HOME") == null);
+        realHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
+    }
+
+    @AfterEach
+    void stop() {
+        mcp.forEach(VitaminMcpServer::close);
+        servers.forEach(server -> server.stop(0));
+        if (realHome != null) {
+            System.setProperty("user.home", realHome);
+        }
+    }
+
+    @Test
+    void sessionStartListsClientsAndClientInspectReturnsTheScreen() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 1920, 1080);
+
+        JsonNode started = startSession(server, "lobby", agent(), 25565);
+        assertEquals(FIRST, started.path("clients").path(0).path("client").asText());
+        assertEquals("Backas", started.path("clients").path(0).path("player").asText());
+        calls.clear();
+
+        JsonNode result = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertFalse(result.path("isError").asBoolean(), result.toString());
+        JsonNode text = text(result);
+        System.out.println("client_inspect example: " + text);
+        List<String> fields = new ArrayList<>();
+        text.fieldNames().forEachRemaining(fields::add);
+        assertEquals(List.of("client", "session", "pairedBy", "minecraftVersion", "phase",
+                "screen", "width", "height", "frame", "settled", "waitingFor", "synced",
+                "syncSkipped", "focused", "renderer", "file", "shown"), fields);
+        assertEquals("lobby", text.path("session").asText());
+        assertEquals("uuid", text.path("pairedBy").asText());
+        assertEquals(1920, text.path("width").asInt());
+        assertTrue(text.path("synced").asBoolean());
+        assertTrue(text.path("syncSkipped").isNull());
+        assertEquals(1280, text.path("shown").path("width").asInt());
+        assertEquals(1920, text.path("shown").path("region").path("width").asInt());
+
+        Path file = Path.of(text.path("file").asText());
+        assertTrue(file.isAbsolute());
+        assertTrue(file.startsWith(home.resolve(".vitaminmcp").resolve("shots")));
+        assertEquals(1920, ImageIO.read(file.toFile()).getWidth());
+        assertFalse(file.toString().contains("lobby"));
+        JsonNode record = MAPPER.readTree(Files.readAllBytes(
+                file.resolveSibling("000001.json")));
+        assertEquals("lobby", record.path("session").asText());
+
+        JsonNode image = result.path("content").path(1);
+        assertEquals("image", image.path("type").asText());
+        assertEquals("image/png", image.path("mimeType").asText());
+        BufferedImage sent = ImageIO.read(new ByteArrayInputStream(
+                Base64.getDecoder().decode(image.path("data").asText())));
+        assertEquals(1280, sent.getWidth());
+        assertEquals(720, sent.getHeight());
+
+        assertTrue(calls.indexOf("wait_for {\"condition\":\"ticks\",\"count\":2,"
+                + "\"timeoutMillis\":5000}") >= 0, calls.toString());
+        assertTrue(indexOf("wait_for") < indexOf("screenshot"), calls.toString());
+    }
+
+    @Test
+    void regionIsCroppedFromTheOriginalAndCheckedAgainstIt() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 1920, 1080);
+        startSession(server, "lobby", agent(), 25565);
+
+        ObjectNode arguments = MAPPER.createObjectNode();
+        arguments.putObject("region").put("x", 10).put("y", 20).put("width", 100)
+                .put("height", 50);
+        JsonNode shown = text(call(server, "client_inspect", arguments)).path("shown");
+        assertEquals(100, shown.path("width").asInt());
+        assertEquals(10, shown.path("region").path("x").asInt());
+
+        ((ObjectNode) arguments.path("region")).put("width", 1911);
+        assertRefused(call(server, "client_inspect", arguments), "bad_request", "outside");
+    }
+
+    @Test
+    void aFailedTickWaitIsReportedAndTheShotStillTaken() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+        tickFails = true;
+
+        JsonNode text = text(call(server, "client_inspect", MAPPER.createObjectNode()));
+
+        assertFalse(text.path("synced").asBoolean());
+        assertEquals("agent_wait_failed", text.path("syncSkipped").asText());
+    }
+
+    @Test
+    void aClientChosenByPrefixIsExplicitAndNeedsNoSession() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        mod(SECOND, hello(SECOND), 4, 4);
+
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("client", "6f")),
+                "ambiguous_client", SECOND);
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("client", "zz")),
+                "no_client", FIRST);
+        JsonNode text = text(call(server, "client_inspect",
+                MAPPER.createObjectNode().put("client", "6f1")));
+
+        assertEquals(SECOND, text.path("client").asText());
+        assertEquals("explicit", text.path("pairedBy").asText());
+        assertTrue(text.path("session").isNull());
+        assertEquals("no_session", text.path("syncSkipped").asText());
+    }
+
+    @Test
+    void twoPairedClientsAreNotChosenBetween() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        mod(SECOND, hello(SECOND), 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode()),
+                "ambiguous_client", FIRST);
+    }
+
+    @Test
+    void anUnpairedClientIsListedRatherThanPicked() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+        online = false;
+
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode()), "no_client",
+                FIRST);
+    }
+
+    @Test
+    void aClientKickedAfterPairingKeepsItsLastPair() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+        assertEquals("uuid", text(call(server, "client_inspect", MAPPER.createObjectNode()))
+                .path("pairedBy").asText());
+
+        hello.put("phase", "disconnected");
+        online = false;
+
+        assertEquals("last_pair", text(call(server, "client_inspect", MAPPER.createObjectNode()))
+                .path("pairedBy").asText());
+    }
+
+    @Test
+    void aClientOnAServerItDoesNotAllowIsListedWithOnlyThatFact() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hidden = (ObjectNode) MAPPER.readTree(
+                FIXTURES.resolve("hello-not-allowed.json").toFile());
+        mod(FIRST, hidden, 4, 4);
+
+        JsonNode started = startSession(server, "lobby", agent(), 25565);
+
+        assertEquals(MAPPER.createObjectNode().put("client", FIRST).put("allowed", false),
+                started.path("clients").path(0));
+    }
+
+    @Test
+    void theModsRefusalReachesTheCallerWithoutAnImage() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 0, 0);
+
+        JsonNode result = call(server, "client_inspect",
+                MAPPER.createObjectNode().put("client", FIRST));
+
+        assertRefused(result, "server_not_allowed", "allowed-servers");
+        assertEquals(1, result.path("content").size());
+    }
+
+    @Test
+    void refusesWhatItCannotRead() throws IOException {
+        VitaminMcpServer server = server(true);
+
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("what", "state")),
+                "bad_request", "screenshot");
+        assertRefused(call(server, "client_inspect",
+                MAPPER.createObjectNode().put("timeoutMillis", 60_001)), "bad_request", "60000");
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("region", "a")),
+                "bad_request", "region");
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode()), "no_client",
+                "running");
+    }
+
+    @Test
+    void sessionStartIsOtherwiseWhatItWasWithoutClients() throws IOException {
+        int agent = agent();
+        mod(FIRST, hello(FIRST), 4, 4);
+
+        ObjectNode with = (ObjectNode) startSession(server(true), "lobby", agent, 25565);
+        JsonNode without = startSession(server(false), "lobby", agent, 25565);
+
+        assertNotNull(with.remove("clients"));
+        assertEquals(without.toString(), with.toString());
+    }
+
+    @Test
+    void theSharedHttpServerKeepsClientsOffUnlessAskedTo() throws Exception {
+        assertTrue(tools(VitaminMcpServer.shared("true")).contains("client_inspect"));
+        for (String setting : new String[] {null, "", "1", "false"}) {
+            assertFalse(tools(VitaminMcpServer.shared(setting)).contains("client_inspect"));
+        }
+        assumeTrue(System.getenv("VITAMINMCP_CLIENT_TOOLS") == null);
+        mod(FIRST, hello(FIRST), 4, 4);
+        int agent = agent();
+
+        try (VitaminMcpHttpServer http = new VitaminMcpHttpServer(0)) {
+            http.start();
+            URI endpoint = URI.create("http://127.0.0.1:" + http.port() + "/mcp");
+            HttpClient client = HttpClient.newHttpClient();
+            HttpResponse<String> initialized = post(client, endpoint,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null);
+            String session = initialized.headers()
+                    .firstValue(VitaminMcpHttpServer.SESSION_HEADER).orElseThrow();
+            assertFalse(initialized.body().contains("client_inspect"));
+
+            String list = post(client, endpoint,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", session).body();
+            assertFalse(list.contains("client_inspect"), list);
+            String refused = post(client, endpoint,
+                    request("client_inspect", MAPPER.createObjectNode()), session).body();
+            assertTrue(refused.contains("VITAMINMCP_CLIENT_TOOLS"), refused);
+            JsonNode started = text(MAPPER.readTree(post(client, endpoint,
+                    request("session_start", startArguments("lobby", agent, 25565)), session)
+                    .body()).path("result"));
+            assertEquals("lobby", started.path("session").asText());
+            assertFalse(started.has("clients"));
+            assertFalse(calls.contains("hello"), calls.toString());
+        }
+    }
+
+    private int indexOf(String prefix) {
+        for (int i = 0; i < calls.size(); i++) {
+            if (calls.get(i).startsWith(prefix)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private VitaminMcpServer server(boolean clientTools) {
+        VitaminMcpServer server = new VitaminMcpServer(clientTools);
+        mcp.add(server);
+        return server;
+    }
+
+    private static List<String> tools(VitaminMcpServer server) {
+        List<String> names = new ArrayList<>();
+        server.handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+                .path("result").path("tools")
+                .forEach(tool -> names.add(tool.path("name").asText()));
+        server.close();
+        return names;
+    }
+
+    private static String request(String tool, JsonNode arguments) {
+        ObjectNode request = MAPPER.createObjectNode();
+        request.put("jsonrpc", "2.0").put("id", 3).put("method", "tools/call");
+        request.putObject("params").put("name", tool).set("arguments", arguments);
+        return request.toString();
+    }
+
+    private static JsonNode call(VitaminMcpServer server, String tool, JsonNode arguments) {
+        return server.handle(request(tool, arguments)).path("result");
+    }
+
+    private static JsonNode text(JsonNode result) throws IOException {
+        assertFalse(result.path("isError").asBoolean(), result.toString());
+        return MAPPER.readTree(result.path("content").path(0).path("text").asText());
+    }
+
+    private static void assertRefused(JsonNode result, String code, String mentions) {
+        String said = result.path("content").path(0).path("text").asText();
+        assertTrue(result.path("isError").asBoolean(), said);
+        assertTrue(said.startsWith(code + ":"), said);
+        assertTrue(said.contains(mentions), said);
+    }
+
+    private ObjectNode startArguments(String session, int agentPort, int port) {
+        return MAPPER.createObjectNode()
+                .put("session", session)
+                .put("host", "127.0.0.1")
+                .put("port", port)
+                .put("mcpPort", agentPort)
+                .put("token", "agent-token")
+                .put("runnerJar", home.resolve("no-runner").toString());
+    }
+
+    private JsonNode startSession(VitaminMcpServer server, String name, int agentPort, int port)
+            throws IOException {
+        return text(call(server, "session_start", startArguments(name, agentPort, port)));
+    }
+
+    private static ObjectNode hello(String id) throws IOException {
+        ObjectNode hello = (ObjectNode) MAPPER.readTree(
+                FIXTURES.resolve("hello-play.json").toFile());
+        hello.put("instanceId", id);
+        return hello;
+    }
+
+    private void mod(String id, ObjectNode hello, int width, int height) throws IOException {
+        byte[] screenshot;
+        int status;
+        if (width == 0) {
+            status = 403;
+            screenshot = Files.readAllBytes(FIXTURES.resolve("error-server-not-allowed.json"));
+        } else {
+            status = 200;
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png",
+                    png);
+            ObjectNode body = (ObjectNode) MAPPER.readTree(
+                    FIXTURES.resolve("screenshot-settled.json").toFile());
+            body.put("png", Base64.getEncoder().encodeToString(png.toByteArray()));
+            body.put("width", width).put("height", height);
+            screenshot = MAPPER.writeValueAsBytes(body);
+        }
+        HttpServer server = serve();
+        server.createContext(ClientWire.HELLO, exchange -> {
+            calls.add("hello");
+            respond(exchange, 200, MAPPER.writeValueAsBytes(hello));
+        });
+        server.createContext(ClientWire.SCREENSHOT, exchange -> {
+            calls.add("screenshot");
+            respond(exchange, status, screenshot);
+        });
+        server.start();
+        new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
+                "0.1.0", "1.21.8").write();
+    }
+
+    private int agent() throws IOException {
+        HttpServer server = serve();
+        server.createContext("/mcp", exchange -> {
+            JsonNode request = MAPPER.readTree(exchange.getRequestBody());
+            JsonNode params = request.path("params");
+            ObjectNode response = MAPPER.createObjectNode();
+            response.put("jsonrpc", "2.0").put("id", 1);
+            ObjectNode result = response.putObject("result");
+            if ("tools/list".equals(request.path("method").asText())) {
+                result.putArray("tools");
+            } else {
+                String tool = params.path("name").asText();
+                calls.add(tool + " " + params.path("arguments"));
+                ObjectNode payload = MAPPER.createObjectNode();
+                switch (tool) {
+                    case "server_info" -> payload.put("readOnly", true)
+                            .put("version", "1.21.8 (MC: 1.21.8)");
+                    case "state_query" -> payload.put("online", online)
+                            .put("uuid", UUID_ON_SERVER);
+                    case "wait_for" -> payload.put("matched", !tickFails);
+                    default -> {
+                    }
+                }
+                result.putArray("content").addObject().put("type", "text")
+                        .put("text", payload.toString());
+                result.put("isError", false);
+            }
+            respond(exchange, 200, response.toString().getBytes(StandardCharsets.UTF_8));
+        });
+        server.start();
+        return server.getAddress().getPort();
+    }
+
+    private HttpServer serve() throws IOException {
+        HttpServer server = HttpServer.create(
+                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        servers.add(server);
+        return server;
+    }
+
+    private static void respond(HttpExchange exchange, int status, byte[] body)
+            throws IOException {
+        try (exchange) {
+            exchange.sendResponseHeaders(status, body.length);
+            exchange.getResponseBody().write(body);
+        }
+    }
+
+    private static HttpResponse<String> post(
+            HttpClient client, URI endpoint, String body, String session) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(endpoint)
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (session != null) {
+            request.header(VitaminMcpHttpServer.SESSION_HEADER, session);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+}
