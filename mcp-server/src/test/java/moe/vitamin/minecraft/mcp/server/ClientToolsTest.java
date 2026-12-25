@@ -224,6 +224,57 @@ class ClientToolsTest {
     }
 
     @Test
+    void theOnlyClientBeingOnADisallowedServerIsSaidAsThat() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, notAllowed(FIRST), 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+
+        JsonNode unnamed = call(server, "client_inspect", MAPPER.createObjectNode());
+        JsonNode named = call(server, "client_inspect",
+                MAPPER.createObjectNode().put("session", "lobby"));
+
+        assertRefused(unnamed, "server_not_allowed", "allowed-servers");
+        assertRefused(named, "server_not_allowed", "may be the one");
+        for (JsonNode result : List.of(unnamed, named)) {
+            String said = result.path("content").path(0).path("text").asText();
+            assertTrue(said.contains("{\"client\":\"" + FIRST + "\",\"allowed\":false}"), said);
+            assertFalse(said.contains("Backas"), said);
+            assertFalse(said.contains("127.0.0.1"), said);
+            assertFalse(said.contains(UUID_ON_SERVER), said);
+            assertEquals(1, result.path("content").size());
+        }
+        assertFalse(calls.contains("screenshot"), calls.toString());
+    }
+
+    @Test
+    void aDisallowedClientBesideAnUnpairedOneIsStillTheReason() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, notAllowed(FIRST), 4, 4);
+        mod(SECOND, hello(SECOND), 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+        online = false;
+
+        JsonNode result = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertRefused(result, "server_not_allowed", SECOND);
+        assertRefused(result, "server_not_allowed", "\"allowed\":false");
+    }
+
+    @Test
+    void aPairedClientIsCapturedDespiteADisallowedOne() throws IOException {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, notAllowed(FIRST), 4, 4);
+        mod(SECOND, hello(SECOND), 4, 4);
+        startSession(server, "lobby", agent(), 25565);
+
+        for (ObjectNode arguments : List.of(MAPPER.createObjectNode(),
+                MAPPER.createObjectNode().put("session", "lobby"))) {
+            assertEquals(SECOND, text(call(server, "client_inspect", arguments))
+                    .path("client").asText());
+        }
+    }
+
+    @Test
     void theModsRefusalReachesTheCallerWithoutAnImage() throws IOException {
         VitaminMcpServer server = server(true);
         mod(FIRST, hello(FIRST), 0, 0);
@@ -356,6 +407,13 @@ class ClientToolsTest {
     private JsonNode startSession(VitaminMcpServer server, String name, int agentPort, int port)
             throws IOException {
         return text(call(server, "session_start", startArguments(name, agentPort, port)));
+    }
+
+    private static ObjectNode notAllowed(String id) throws IOException {
+        ObjectNode hello = (ObjectNode) MAPPER.readTree(
+                FIXTURES.resolve("hello-not-allowed.json").toFile());
+        hello.put("instanceId", id);
+        return hello;
     }
 
     private static ObjectNode hello(String id) throws IOException {

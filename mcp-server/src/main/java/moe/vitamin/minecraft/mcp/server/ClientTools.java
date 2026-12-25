@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
@@ -199,6 +200,16 @@ final class ClientTools {
             return paired.get(0);
         }
         if (paired.isEmpty() && undecided.isEmpty()) {
+            if (found.clients().stream().anyMatch(client -> disallowed(client.hello()))) {
+                throw refusal(ClientError.SERVER_NOT_ALLOWED.wire(), (wanted.isEmpty()
+                        ? "A running client is on a server its mod does not allow, so it cannot "
+                                + "be paired or captured. "
+                        : "No client could be paired with session '" + wanted + "'. One is on a "
+                                + "server its mod does not allow, and it may be the one on this "
+                                + "session; that cannot be told. ")
+                        + "The user has to add the server to allowed-servers in the mod's config "
+                        + "file, config/vitaminmcp-client.properties in the game folder.", found);
+            }
             throw refusal("no_client", found.clients().isEmpty()
                     ? "No Minecraft client with the VitaminMCP mod is running on this machine. "
                             + "Ask the user to start the game with the mod."
@@ -244,7 +255,7 @@ final class ClientTools {
     private static ObjectNode summary(ClientHello hello) {
         ObjectNode entry = MAPPER.createObjectNode();
         entry.put("client", hello.instanceId());
-        if (hello.server() != null && !hello.server().allowed()) {
+        if (disallowed(hello)) {
             entry.put("allowed", false);
             return entry;
         }
@@ -257,6 +268,10 @@ final class ClientTools {
             entry.put("server", hello.server().connected());
         }
         return entry;
+    }
+
+    private static boolean disallowed(ClientHello hello) {
+        return hello.server() != null && !hello.server().allowed();
     }
 
     private ClientPairing.Decision pair(ClientHello hello, Map<String, Session> sessions) {
