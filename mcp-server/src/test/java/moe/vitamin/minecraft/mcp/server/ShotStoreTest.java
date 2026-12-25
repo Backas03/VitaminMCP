@@ -1,0 +1,149 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ShotStoreTest {
+
+    private static final byte[] PNG = {1, 2, 3, 4};
+    private static final byte[] JSON = {'{', '}'};
+
+    @TempDir
+    Path temp;
+
+    @Test
+    void savesNumberedPairsUnderAFolderItNamedItself() throws IOException {
+        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000);
+
+        Path first = store.save(PNG, JSON);
+        Path second = store.save(PNG, JSON);
+
+        assertTrue(first.isAbsolute());
+        assertEquals("000001.png", first.getFileName().toString());
+        assertEquals("000002.png", second.getFileName().toString());
+        assertEquals(first.getParent(), second.getParent());
+        UUID.fromString(first.getParent().getFileName().toString());
+        assertArrayEquals(PNG, Files.readAllBytes(first));
+        assertArrayEquals(JSON, Files.readAllBytes(first.resolveSibling("000001.json")));
+        try (Stream<Path> files = Files.list(first.getParent())) {
+            assertEquals(4, files.count());
+        }
+    }
+
+    @Test
+    void createsEverythingForItsOwnerOnly() throws IOException {
+        Assumptions.assumeTrue(temp.getFileSystem().supportedFileAttributeViews()
+                .contains("posix"));
+        Path shot = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000)
+                .save(PNG, JSON);
+
+        assertEquals("rwx------", permissions(temp.resolve("shots")));
+        assertEquals("rwx------", permissions(shot.getParent()));
+        assertEquals("rw-------", permissions(shot));
+        assertEquals("rw-------", permissions(shot.resolveSibling("000001.json")));
+    }
+
+    @Test
+    void removesOnlyItsOwnKindOfFileOnceItIsOld() throws IOException {
+        Path shots = temp.resolve("shots");
+        Path old = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
+        Path expired = old(old.resolve("000001.png"), 8);
+        Path expiredRecord = old(old.resolve("000001.json"), 8);
+        Path recent = old(old.resolve("000002.png"), 6);
+        Path foreign = old(old.resolve("notes.txt"), 30);
+        Path elsewhere = old(Files.createDirectories(shots.resolve("mine"))
+                .resolve("000001.png"), 30);
+        Path loose = old(shots.resolve("000001.png"), 30);
+        Path emptied = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
+        old(emptied.resolve("000001.png"), 9);
+
+        new ShotStore(shots, Clock.systemUTC(), 1_000_000).save(PNG, JSON);
+
+        assertFalse(Files.exists(expired));
+        assertFalse(Files.exists(expiredRecord));
+        assertFalse(Files.exists(emptied));
+        assertTrue(Files.exists(recent));
+        assertTrue(Files.exists(foreign));
+        assertTrue(Files.exists(elsewhere));
+        assertTrue(Files.exists(loose));
+    }
+
+    @Test
+    void removesTheOldestFirstWhenOverTheSizeLimit() throws IOException {
+        Path shots = temp.resolve("shots");
+        Path folder = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
+        Path older = old(folder.resolve("000001.png"), 2);
+        Path newer = old(folder.resolve("000002.png"), 1);
+
+        Path saved = new ShotStore(shots, Clock.systemUTC(), 12).save(PNG, JSON);
+
+        assertFalse(Files.exists(older));
+        assertTrue(Files.exists(newer));
+        assertTrue(Files.exists(saved));
+    }
+
+    @Test
+    void keepsTheShotJustWrittenEvenWhenItAloneIsTooBig() throws IOException {
+        Path saved = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1).save(PNG, JSON);
+
+        assertTrue(Files.exists(saved));
+        assertTrue(Files.exists(saved.resolveSibling("000001.json")));
+    }
+
+    @Test
+    void doesNotFollowALinkOutOfTheShotsFolder() throws Exception {
+        Path shots = Files.createDirectories(temp.resolve("shots"));
+        Path outside = Files.createDirectories(temp.resolve("outside"));
+        Path precious = old(outside.resolve("000001.png"), 30);
+        Path link = shots.resolve(UUID.randomUUID().toString());
+        link(link, outside);
+
+        try {
+            new ShotStore(shots, Clock.systemUTC(), 1).save(PNG, JSON);
+
+            assertTrue(Files.exists(precious));
+        } finally {
+            Files.delete(link);
+        }
+    }
+
+    private static void link(Path link, Path target) throws Exception {
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            Process junction = new ProcessBuilder(
+                    "cmd", "/c", "mklink", "/J", link.toString(), target.toString())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            assertEquals(0, junction.waitFor());
+        } else {
+            Files.createSymbolicLink(link, target);
+        }
+    }
+
+    private static Path old(Path file, int days) throws IOException {
+        Files.write(file, PNG);
+        Files.setLastModifiedTime(file,
+                FileTime.from(Instant.now().minus(Duration.ofDays(days))));
+        return file;
+    }
+
+    private static String permissions(Path path) throws IOException {
+        return PosixFilePermissions.toString(Files.getPosixFilePermissions(path));
+    }
+}
