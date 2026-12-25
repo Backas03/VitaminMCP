@@ -1,0 +1,582 @@
+{
+  "schema": 1,
+  "purpose": "One contract between the client mod, the test pack and the judge. Changing a value here changes all three.",
+  "versions": [
+    "1.21.1",
+    "1.21.8",
+    "26.1.2"
+  ],
+  "image": {
+    "width": 1280,
+    "height": 720,
+    "format": "png",
+    "source": "original capture, never the downscaled copy",
+    "sizeMismatch": "fail"
+  },
+  "clientOptions": {
+    "file": "options.txt in the run directory, written before the client starts",
+    "values": {
+      "guiScale": "2",
+      "fov": "0.0",
+      "fullscreen": "false",
+      "overrideWidth": "1280",
+      "overrideHeight": "720",
+      "mipmapLevels": "0",
+      "gamma": "0.5",
+      "renderDistance": "4",
+      "enableVsync": "false",
+      "tutorialStep": "none",
+      "joinedFirstServer": "true",
+      "skipMultiplayerWarning": "true",
+      "onboardAccessibility": "false",
+      "soundCategory_master": "0.0"
+    },
+    "untouched": {
+      "pauseOnLostFocus": "left at the game default of true; the mod has to cope with it"
+    }
+  },
+  "pack": {
+    "name": "vitaminmcp-marker",
+    "file": "vitaminmcp-marker.zip",
+    "applied": "copied into the run directory's resourcepacks and enabled in options.txt as file/vitaminmcp-marker.zip",
+    "mustLoadWithoutIncompatibleWarningOn": [
+      "1.21.1",
+      "1.21.8",
+      "26.1.2"
+    ]
+  },
+  "colorSets": [
+    "a",
+    "b"
+  ],
+  "guiMarker": {
+    "font": "vitaminmcp:marker",
+    "fontFile": "assets/vitaminmcp/font/marker.json",
+    "provider": {
+      "type": "bitmap",
+      "file": "vitaminmcp:font/marker.png",
+      "height": 16,
+      "ascent": 7,
+      "chars": [
+        "AB"
+      ]
+    },
+    "texture": {
+      "file": "assets/vitaminmcp/textures/font/marker.png",
+      "width": 32,
+      "height": 16,
+      "layout": "left 16x16 is glyph A, right 16x16 is glyph B, both fully opaque and one flat colour"
+    },
+    "glyphs": {
+      "a": {
+        "char": "A",
+        "rgb": [
+          230,
+          0,
+          126
+        ]
+      },
+      "b": {
+        "char": "B",
+        "rgb": [
+          0,
+          158,
+          224
+        ]
+      }
+    },
+    "glyphOnScreen": {
+      "x": 576,
+      "y": 280,
+      "width": 128,
+      "height": 128
+    },
+    "judge": {
+      "region": {
+        "x": 592,
+        "y": 296,
+        "width": 96,
+        "height": 96
+      },
+      "channelTolerance": 3,
+      "minimumMatchingShare": 0.95
+    }
+  },
+  "worldMarker": {
+    "blocks": {
+      "a": "minecraft:pink_concrete",
+      "b": "minecraft:cyan_concrete"
+    },
+    "models": {
+      "a": "assets/minecraft/models/block/pink_concrete.json",
+      "b": "assets/minecraft/models/block/cyan_concrete.json"
+    },
+    "model": "full cube, every face the marker texture with default UV, shade false, ambientocclusion false",
+    "textures": {
+      "a": "assets/vitaminmcp/textures/block/marker_a.png",
+      "b": "assets/vitaminmcp/textures/block/marker_b.png"
+    },
+    "texture": {
+      "width": 16,
+      "height": 16,
+      "layout": "four flat 8x8 quadrants in the order top-left, top-right, bottom-left, bottom-right"
+    },
+    "palette": {
+      "red": [
+        224,
+        48,
+        48
+      ],
+      "green": [
+        48,
+        192,
+        72
+      ],
+      "blue": [
+        56,
+        88,
+        224
+      ],
+      "yellow": [
+        224,
+        200,
+        48
+      ]
+    },
+    "paletteHue": {
+      "red": 0.0,
+      "green": 130.0,
+      "blue": 228.6,
+      "yellow": 51.8
+    },
+    "quadrants": {
+      "a": [
+        "red",
+        "green",
+        "blue",
+        "yellow"
+      ],
+      "b": [
+        "blue",
+        "yellow",
+        "red",
+        "green"
+      ]
+    },
+    "camera": {
+      "eye": [
+        0.0,
+        200.0,
+        0.0
+      ],
+      "yaw": 0,
+      "pitch": 0,
+      "distanceToWall": 4.0,
+      "verticalFov": 70.0,
+      "pixelsPerBlock": 128.533,
+      "screenRightIs": "negative X"
+    },
+    "judge": {
+      "patch": 9,
+      "statistic": "per-channel median",
+      "hueToleranceDegrees": 10,
+      "minimumSaturation": 0.3,
+      "minimumValue": 0.3,
+      "required": "every sample",
+      "samples": [
+        {
+          "x": 158,
+          "y": 135,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 222,
+          "y": 135,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 158,
+          "y": 199,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 222,
+          "y": 199,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 287,
+          "y": 135,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 351,
+          "y": 135,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 287,
+          "y": 199,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 351,
+          "y": 199,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 415,
+          "y": 135,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 479,
+          "y": 135,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 415,
+          "y": 199,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 479,
+          "y": 199,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 801,
+          "y": 135,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 865,
+          "y": 135,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 801,
+          "y": 199,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 865,
+          "y": 199,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 929,
+          "y": 135,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 993,
+          "y": 135,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 929,
+          "y": 199,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 993,
+          "y": 199,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 1058,
+          "y": 135,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 1122,
+          "y": 135,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 1058,
+          "y": 199,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 1122,
+          "y": 199,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 158,
+          "y": 264,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 222,
+          "y": 264,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 158,
+          "y": 328,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 222,
+          "y": 328,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 287,
+          "y": 264,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 351,
+          "y": 264,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 287,
+          "y": 328,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 351,
+          "y": 328,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 415,
+          "y": 264,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 479,
+          "y": 264,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 415,
+          "y": 328,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 479,
+          "y": 328,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 801,
+          "y": 264,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 865,
+          "y": 264,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 801,
+          "y": 328,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 865,
+          "y": 328,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 929,
+          "y": 264,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 993,
+          "y": 264,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 929,
+          "y": 328,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 993,
+          "y": 328,
+          "a": "yellow",
+          "b": "green"
+        },
+        {
+          "x": 1058,
+          "y": 264,
+          "a": "red",
+          "b": "blue"
+        },
+        {
+          "x": 1122,
+          "y": 264,
+          "a": "green",
+          "b": "yellow"
+        },
+        {
+          "x": 1058,
+          "y": 328,
+          "a": "blue",
+          "b": "red"
+        },
+        {
+          "x": 1122,
+          "y": 328,
+          "a": "yellow",
+          "b": "green"
+        }
+      ]
+    }
+  },
+  "server": {
+    "address": "127.0.0.1:25565",
+    "username": "MarkerClient",
+    "commandTransport": {
+      "local": "VitaminMCP command_exec on mcpPort 25595",
+      "ci": "standard input of the server process the driver started"
+    },
+    "setup": [
+      "forceload add -16 -16 15 15",
+      "gamemode spectator @a",
+      "tp @a 0.0 198.38 0.0 0 0",
+      "effect give @a minecraft:night_vision infinite 0 true",
+      "time set noon",
+      "weather clear",
+      "fill -8 195 -2 8 205 3 minecraft:air",
+      "title @a times 0 72000 0"
+    ],
+    "show": {
+      "a": [
+        "fill -7 196 4 6 203 4 minecraft:pink_concrete",
+        "title @a title {\"text\":\"A\",\"font\":\"vitaminmcp:marker\",\"color\":\"white\"}"
+      ],
+      "b": [
+        "fill -7 196 4 6 203 4 minecraft:cyan_concrete",
+        "title @a title {\"text\":\"B\",\"font\":\"vitaminmcp:marker\",\"color\":\"white\"}"
+      ]
+    },
+    "reset": [
+      "title @a clear",
+      "fill -7 196 4 6 203 4 minecraft:air",
+      "forceload remove -16 -16 15 15"
+    ]
+  },
+  "spikeControl": {
+    "bind": "127.0.0.1 only",
+    "auth": "Authorization: Bearer <vitaminmcp.client.token>; refuse to start without one",
+    "systemProperties": {
+      "vitaminmcp.client.port": "25596 unless set",
+      "vitaminmcp.client.token": "required",
+      "vitaminmcp.client.out": "directory for captures"
+    },
+    "endpoints": {
+      "GET /state": {
+        "inWorld": "boolean",
+        "screen": "class or title of the open screen, null when none",
+        "focused": "boolean",
+        "minimized": "boolean",
+        "reloading": "boolean",
+        "frame": "number",
+        "renderer": "GL_RENDERER"
+      },
+      "POST /capture?name=<name>": {
+        "file": "absolute path of <out>/<name>.png",
+        "frame": "number of the captured frame, begun after the request arrived",
+        "width": "number",
+        "height": "number"
+      },
+      "POST /quit": "closes the client normally"
+    },
+    "errors": "HTTP 409 with {\"error\":\"not_rendering\"|\"no_world\"|\"timeout\"}"
+  },
+  "run": {
+    "client": {
+      "build": "client/client-mod",
+      "task": ":<version>:markerClient",
+      "properties": [
+        "marker.server",
+        "marker.out",
+        "marker.port",
+        "marker.token",
+        "marker.pack"
+      ],
+      "behaviour": "joins marker.server by itself, blocks until the client exits, exit code 0 after POST /quit"
+    },
+    "smoke": {
+      "build": "client/smoke",
+      "task": "smoke",
+      "properties": [
+        "mc",
+        "shots",
+        "marker.server",
+        "marker.out",
+        "commands=stdin|agent"
+      ],
+      "behaviour": "setup, then alternate a and b, one capture each, then judge"
+    },
+    "judge": {
+      "build": "client/smoke",
+      "task": "judge",
+      "properties": [
+        "dir"
+      ],
+      "fileNames": "<two-digit index>-<a|b>.png",
+      "exitCodes": {
+        "0": "every image matched",
+        "1": "at least one image did not match",
+        "2": "bad arguments, unreadable image or no image"
+      }
+    },
+    "agentTransport": {
+      "mcpPort": 25595,
+      "never": 25585
+    }
+  }
+}
