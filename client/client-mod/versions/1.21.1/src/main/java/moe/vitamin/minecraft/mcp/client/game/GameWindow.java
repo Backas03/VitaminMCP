@@ -20,7 +20,8 @@ public final class GameWindow {
     }
 
     public static boolean focused() {
-        return GLFW.glfwGetWindowAttrib(handle(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE;
+        return GLFW.glfwGetWindowAttrib(handle(), GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE
+                && Foreground.allows(handle());
     }
 
     public static boolean minimized() {
