@@ -11,7 +11,6 @@ import java.util.function.Function;
 final class ControlRun implements SmokeRun.Stage {
 
     static final int ATTEMPTS = 20;
-    private static final int FOCUS_ATTEMPTS = 4;
 
     private interface Check {
         String failure();
@@ -93,20 +92,12 @@ final class ControlRun implements SmokeRun.Stage {
     }
 
     private void takeFocus() {
-        List<String> holders = new ArrayList<>(List.of(desktop.focusHolder()));
-        report.put("focusHolders", holders);
-        for (int attempt = 1; attempt <= FOCUS_ATTEMPTS; attempt++) {
-            report.put("focusAttempts", attempt);
-            desktop.takeFocus();
-            try {
-                Await.until("the game to lose focus", patience.dividedBy(FOCUS_ATTEMPTS), () -> focused() ? null : true);
-                return;
-            } catch (SmokeException stillFocused) {
-                holders.add(desktop.focusHolder());
-                if (attempt == FOCUS_ATTEMPTS) {
-                    throw stillFocused;
-                }
-            }
+        report.put("focusHolderBefore", desktop.focusHolder());
+        desktop.takeFocus();
+        try {
+            Await.until("the game to lose focus", patience, () -> focused() ? null : true);
+        } finally {
+            report.put("focusHolderAfter", desktop.focusHolder());
         }
     }
 
