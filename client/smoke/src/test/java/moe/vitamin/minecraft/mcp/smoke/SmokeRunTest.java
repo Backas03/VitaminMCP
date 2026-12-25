@@ -50,6 +50,7 @@ class SmokeRunTest {
         }
         assertEquals("fake renderer", run[0].report().get("renderer"));
         assertEquals(List.of(), run[0].report().get("lateMatches"));
+        assertEquals(4, ((List<?>) Json.object(run[0].report().get("captureMillis")).get("each")).size());
     }
 
     @Test

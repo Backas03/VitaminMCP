@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 final class DirectCamera implements Camera {
@@ -25,7 +26,11 @@ final class DirectCamera implements Camera {
     }
 
     @Override
-    public List<String> take(Path file) {
-        return client.capture(file).unready();
+    public Taken take(Path file) {
+        long asked = System.nanoTime();
+        Screenshot shot = client.screenshot();
+        Duration took = Duration.ofNanos(System.nanoTime() - asked);
+        ClientControl.save(shot, file);
+        return new Taken(took, shot.unready());
     }
 }

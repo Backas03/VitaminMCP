@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -39,9 +40,11 @@ final class McpCamera implements Camera {
     }
 
     @Override
-    public List<String> take(Path file) {
+    public Taken take(Path file) {
+        long asked = System.nanoTime();
         Inspection inspection = Inspection.take(mcp, session);
+        Duration took = Duration.ofNanos(System.nanoTime() - asked);
         inspection.copyTo(file);
-        return inspection.problems(client, "uuid", "play", shots);
+        return new Taken(took, inspection.problems(client, "uuid", "play", shots));
     }
 }

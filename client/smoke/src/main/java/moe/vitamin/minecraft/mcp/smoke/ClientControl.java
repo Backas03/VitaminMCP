@@ -46,7 +46,10 @@ final class ClientControl implements AutoCloseable {
     }
 
     Screenshot capture(Path file) {
-        Screenshot shot = screenshot();
+        return save(screenshot(), file);
+    }
+
+    static Screenshot save(Screenshot shot, Path file) {
         try {
             Files.createDirectories(file.getParent());
             Files.write(file, shot.png());

@@ -170,13 +170,18 @@ final class SmokeRun {
 
     private void capture(int shots) throws IOException {
         List<Object> late = new ArrayList<>();
+        List<Duration> took = new ArrayList<>();
         report.put("lateMatches", late);
+        report.put("captureMillis", Timings.summary(took));
         for (int shot = 0; shot < shots; shot++) {
             String set = shot % 2 == 0 ? "a" : "b";
             camera.change(set);
             String name = String.format("%02d-%s", shot, set);
             Path file = out.resolve(name + ".png");
-            List<String> problems = camera.take(file);
+            Camera.Taken taken = camera.take(file);
+            took.add(taken.took());
+            report.put("captureMillis", Timings.summary(took));
+            List<String> problems = taken.problems();
             if (!problems.isEmpty()) {
                 unready.put(name + ".png", problems);
             }
