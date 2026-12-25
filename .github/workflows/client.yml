@@ -30,9 +30,9 @@ on:
         default: '["1.21.1", "1.21.8", "26.1.2"]'
         type: string
       check:
-        description: JSON list of checks, capture or control
+        description: JSON list of checks, capture, control, attach or refusals; refusals runs on Linux with 1.21.8 only
         required: false
-        default: '["capture", "control"]'
+        default: '["capture", "control", "attach", "refusals"]'
         type: string
 
 permissions:
@@ -65,7 +65,7 @@ jobs:
           client=true
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git diff --name-only "${BASE}...HEAD" > changed.txt
-            if ! grep -qE '^(client|contract|testkit|mcp-server)/|^\.github/workflows/client\.yml$' changed.txt; then
+            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|build-logic)/|^\.github/workflows/client\.yml$' changed.txt; then
               client=false
             fi
           fi
@@ -87,6 +87,26 @@ jobs:
       - name: Test the judge, the pack and the driver
         run: ./gradlew -p client/smoke test pack --no-daemon
 
+      - name: Test the contract, with the file permission tests that only run here
+        run: |
+          set -euo pipefail
+          ./gradlew :contract:test --no-daemon
+          if grep -l '<skipped' contract/build/test-results/test/*.xml; then
+            echo "a contract test was skipped on Linux" >&2
+            exit 1
+          fi
+
+      - name: Build the MCP server and the agent plugin
+        run: ./gradlew dist --no-daemon
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: client-jars
+          path: |
+            build/dist/mcp-server.jar
+            build/dist/VitaminMCP.jar
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -95,6 +115,59 @@ jobs:
             client/smoke/build/reports/tests
             client/smoke/build/samples
             client/test-pack/build/vitaminmcp-marker.zip
+          if-no-files-found: warn
+
+  mod:
+    name: Mod tests ${{ matrix.mc }}
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mc: ['1.21.1', '1.21.8', '26.1.2']
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+
+      - name: Restore the downloaded game and libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/fabric-loom/*
+            !~/.gradle/caches/fabric-loom/assets
+            ~/.gradle/wrapper
+          key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+
+      - name: Test the mod
+        working-directory: client/client-mod
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          for wait in 20 60 120; do
+            if ./gradlew ":${MC}:test" --no-daemon; then exit 0; fi
+            echo "::warning::the mod tests failed, trying again in ${wait}s in case a download did"
+            sleep "$wait"
+          done
+          ./gradlew ":${MC}:test" --no-daemon
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: client-mod-tests-${{ matrix.mc }}
+          path: client/client-mod/versions/${{ matrix.mc }}/build/reports/tests
           if-no-files-found: warn
 
   smoke:
@@ -108,12 +181,18 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]') }}
         mc: ${{ fromJSON(inputs.mc || '["1.21.1", "1.21.8", "26.1.2"]') }}
-        check: ${{ fromJSON(inputs.check || '["capture", "control"]') }}
+        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals"]') }}
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         exclude:
           - { os: windows-2025, mc: '1.21.1' }
           - { os: macos-15, mc: '1.21.1' }
           - { os: macos-15-intel, mc: '1.21.1' }
+          - { check: refusals, os: windows-2025 }
+          - { check: refusals, os: macos-15 }
+          - { check: refusals, os: macos-15-intel }
+          - { check: refusals, os: macos-26 }
+          - { check: refusals, mc: '1.21.1' }
+          - { check: refusals, mc: '26.1.2' }
 
     steps:
       - uses: actions/checkout@v5
@@ -190,6 +269,13 @@ jobs:
             echo "${PAPER_SHA256}  paper.jar" | shasum -a 256 -c -
           fi
 
+      - name: Fetch the MCP server and the agent plugin
+        if: matrix.check == 'attach'
+        uses: actions/download-artifact@v5
+        with:
+          name: client-jars
+          path: jars
+
       - name: Restore the downloaded game and libraries
         id: downloads
         uses: actions/cache/restore@v6
@@ -265,11 +351,12 @@ jobs:
             export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
             wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
           fi
+          jars=()
+          if [ "$CHECK" = "attach" ]; then
+            jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")")
+          fi
           status=0
           for run in $(seq 1 "$REPEAT"); do
-            MARKER_TOKEN=$(openssl rand -hex 24)
-            export MARKER_TOKEN
-            echo "::add-mask::${MARKER_TOKEN}"
             out="$(path "$PWD")/smoke-out/run-${run}"
             if ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke smoke --no-daemon \
               "-Pmc=${MC}" "-Pchecks=${CHECK}" -Pcommands=stdin -Peula=true \
@@ -278,7 +365,8 @@ jobs:
               "-Pserver.dir=$(path "$RUNNER_TEMP")/server-${run}" \
               "-Pserver.java=$(path "${!server_home}")/bin/java" \
               "-Pclient.dir=$(path "$PWD/client/client-mod")" \
-              "-Pclient.java.home=$(path "$client_home")"; then
+              "-Pclient.java.home=$(path "$client_home")" \
+              ${jars[@]+"${jars[@]}"}; then
               echo "run ${run} of ${REPEAT}: passed" | tee -a "$GITHUB_STEP_SUMMARY"
             else
               echo "run ${run} of ${REPEAT}: failed" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -299,12 +387,15 @@ jobs:
         if: always()
         with:
           name: ${{ matrix.check }}-${{ matrix.os }}-${{ matrix.mc }}-${{ matrix.shard }}
-          path: smoke-out
+          path: |
+            smoke-out
+            !smoke-out/**/home/agents/**
+            !smoke-out/**/home/clients/**
           if-no-files-found: warn
 
   client:
     name: Client gate
-    needs: [changes, unit, smoke]
+    needs: [changes, unit, mod, smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
