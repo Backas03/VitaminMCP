@@ -65,8 +65,15 @@ final class RealDesktop implements Desktop {
             return;
         }
         if (SYSTEM.startsWith("linux")) {
-            run(List.of("xdotool", "search", "--sync", "--onlyvisible", "--name", TITLE, "windowactivate"),
-                    "could not switch to another window");
+            String window = run(List.of("xdotool", "search", "--sync", "--onlyvisible", "--name", TITLE),
+                    "could not find the covering window").lines().findFirst().orElseThrow();
+            System.out.println("focus before switching: " + focusHolder());
+            xdotool("windowactivate", window);
+            robot.delay(1000);
+            System.out.println("focus after asking the window manager: " + focusHolder());
+            xdotool("windowfocus", window);
+            robot.delay(1000);
+            System.out.println("focus after setting it directly: " + focusHolder());
             return;
         }
         robot.mouseMove((int) screen.getCenterX(), (int) screen.getCenterY());
@@ -137,16 +144,25 @@ final class RealDesktop implements Desktop {
                 "could not find the game window to minimize");
     }
 
-    private static void run(List<String> command, String failure) {
+    private static void xdotool(String action, String window) {
+        run(List.of("xdotool", action, window), "could not switch to another window");
+    }
+
+    private static String focusHolder() {
+        return run(List.of("xdotool", "getwindowfocus", "-f", "getwindowname", "getwindowgeometry"),
+                "could not tell which window has the focus").replace('\n', ' ');
+    }
+
+    private static String run(List<String> command, String failure) {
         try {
             Process process = new ProcessBuilder(command)
                     .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .start();
             if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) {
                 process.destroyForcibly();
                 throw new SmokeException(failure);
             }
+            return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
         } catch (IOException e) {
             throw new SmokeException("cannot run " + command.getFirst() + ": " + e);
         } catch (InterruptedException e) {

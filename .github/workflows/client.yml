@@ -19,12 +19,27 @@ on:
         required: false
         default: '[1]'
         type: string
+      os:
+        description: JSON list of runner images
+        required: false
+        default: '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]'
+        type: string
+      mc:
+        description: JSON list of Minecraft versions; 1.21.1 runs on Linux only
+        required: false
+        default: '["1.21.1", "1.21.8", "26.1.2"]'
+        type: string
+      check:
+        description: JSON list of checks, capture or control
+        required: false
+        default: '["capture", "control"]'
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: client-${{ github.ref }}
+  group: client-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -91,27 +106,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
-        mc: ['1.21.1', '1.21.8', '26.1.2']
-        check: [capture, control]
+        os: ${{ fromJSON(inputs.os || '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]') }}
+        mc: ${{ fromJSON(inputs.mc || '["1.21.1", "1.21.8", "26.1.2"]') }}
+        check: ${{ fromJSON(inputs.check || '["capture", "control"]') }}
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         exclude:
           - { os: windows-2025, mc: '1.21.1' }
           - { os: macos-15, mc: '1.21.1' }
           - { os: macos-15-intel, mc: '1.21.1' }
-        include:
-          - mc: '1.21.1'
-            server_java: '21'
-            paper_sha256: 39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9
-            paper_file: paper-1.21.1-133.jar
-          - mc: '1.21.8'
-            server_java: '21'
-            paper_sha256: 8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e
-            paper_file: paper-1.21.8-60.jar
-          - mc: '26.1.2'
-            server_java: '25'
-            paper_sha256: 1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7
-            paper_file: paper-26.1.2-74.jar
 
     steps:
       - uses: actions/checkout@v5
@@ -165,10 +167,21 @@ jobs:
       - name: Download the pinned Paper server
         shell: bash
         env:
-          PAPER_SHA256: ${{ matrix.paper_sha256 }}
-          PAPER_FILE: ${{ matrix.paper_file }}
+          MC: ${{ matrix.mc }}
         run: |
           set -euo pipefail
+          case "$MC" in
+            1.21.1)
+              PAPER_FILE=paper-1.21.1-133.jar
+              PAPER_SHA256=39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9 ;;
+            1.21.8)
+              PAPER_FILE=paper-1.21.8-60.jar
+              PAPER_SHA256=8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e ;;
+            26.1.2)
+              PAPER_FILE=paper-26.1.2-74.jar
+              PAPER_SHA256=1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7 ;;
+            *) echo "no pinned Paper server for $MC" >&2; exit 1 ;;
+          esac
           curl -fsSL -A vitaminmcp-ci -o paper.jar \
             "https://fill-data.papermc.io/v1/objects/${PAPER_SHA256}/${PAPER_FILE}"
           if command -v sha256sum > /dev/null; then
@@ -212,7 +225,7 @@ jobs:
           fetch
 
       - name: Keep the downloads for the next run
-        if: steps.downloads.outputs.cache-hit != 'true' && matrix.check == 'capture' && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
+        if: steps.downloads.outputs.cache-hit != 'true' && matrix.check == fromJSON(inputs.check || '["capture"]')[0] && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
         uses: actions/cache/save@v6
         with:
           path: |
@@ -234,7 +247,7 @@ jobs:
         env:
           MC: ${{ matrix.mc }}
           CHECK: ${{ matrix.check }}
-          SERVER_JAVA: ${{ matrix.server_java }}
+          SERVER_JAVA: ${{ startsWith(matrix.mc, '1.21') && '21' || '25' }}
         run: |
           set -euo pipefail
           path() {
