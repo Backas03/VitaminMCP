@@ -249,6 +249,35 @@ class ClientLinkTest {
     }
 
     @Test
+    void saysWhyAClientThatAnswersBadlyIsNotUsable() throws IOException {
+        handshake(ID, mod.getAddress().getPort(), 1);
+        status = 401;
+        hello = "{\"error\":\"unauthorized\",\"message\":\"Wrong token.\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals(List.of(ID + ": unauthorized, Wrong token."),
+                link.discover(WAIT).problems());
+
+        status = 500;
+        hello = "{}".getBytes(StandardCharsets.UTF_8);
+        assertTrue(link.discover(WAIT).problems().get(0).contains("HTTP 500"));
+
+        status = 200;
+        hello = "nonsense".getBytes(StandardCharsets.UTF_8);
+        assertTrue(link.discover(WAIT).problems().get(0).contains("cannot read"));
+    }
+
+    @Test
+    void runningOutOfMemoryIsReportedAsTooLargeAnImage() {
+        for (Throwable failure : List.of(new OutOfMemoryError(),
+                new IOException("wrapped", new OutOfMemoryError()))) {
+            assertEquals(ClientError.IMAGE_TOO_LARGE.wire(),
+                    ClientLink.failure(failure, WAIT).code());
+        }
+        assertEquals(ClientLink.NO_CLIENT,
+                ClientLink.failure(new IOException("reset"), WAIT).code());
+    }
+
+    @Test
     void cutsOffAnAnswerOverTheLimit() throws IOException {
         screenshot = new byte[ClientWire.MAX_RESPONSE_BYTES + 1];
         ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);

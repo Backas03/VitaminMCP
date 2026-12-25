@@ -15,6 +15,7 @@ import java.util.Objects;
 public final class AgentClient {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Duration CALL_TIMEOUT = Duration.ofSeconds(90);
 
     private final HttpClient http;
     private final URI endpoint;
@@ -146,11 +147,15 @@ public final class AgentClient {
 
     /** Calls a tool and returns its parsed result. */
     public JsonNode call(String tool, ObjectNode arguments) {
+        return call(tool, arguments, CALL_TIMEOUT);
+    }
+
+    public JsonNode call(String tool, ObjectNode arguments, Duration timeout) {
         ObjectNode params = MAPPER.createObjectNode();
         params.put("name", tool);
         params.set("arguments", arguments == null ? MAPPER.createObjectNode() : arguments);
 
-        JsonNode result = rpc("tools/call", params, tool);
+        JsonNode result = rpc("tools/call", params, tool, timeout);
 
         if (result.path("isError").asBoolean()) {
             throw new AgentException(tool + ": " + textContent(result));
@@ -160,11 +165,12 @@ public final class AgentClient {
 
     /** The agent's own tool definitions, schemas and all. */
     public JsonNode listTools() {
-        return rpc("tools/list", MAPPER.createObjectNode(), "tools/list").path("tools");
+        return rpc("tools/list", MAPPER.createObjectNode(), "tools/list", CALL_TIMEOUT)
+                .path("tools");
     }
 
     /** One JSON-RPC round trip. */
-    private JsonNode rpc(String method, ObjectNode params, String label) {
+    private JsonNode rpc(String method, ObjectNode params, String label, Duration timeout) {
         ObjectNode request = MAPPER.createObjectNode();
         request.put("jsonrpc", "2.0");
         request.put("id", 1);
@@ -174,7 +180,7 @@ public final class AgentClient {
         HttpRequest httpRequest = HttpRequest.newBuilder(endpoint)
                 .header("Authorization", "Bearer " + token)
                 .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(90))
+                .timeout(timeout)
                 .POST(HttpRequest.BodyPublishers.ofString(request.toString()))
                 .build();
 

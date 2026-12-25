@@ -17,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +50,7 @@ public final class ClientLink implements AutoCloseable {
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration HELLO_WAIT = Duration.ofSeconds(2);
     private static final Duration SCREENSHOT_MARGIN = Duration.ofSeconds(15);
     private static final int CONFIRM_MILLIS = 3_000;
 
@@ -90,12 +92,12 @@ public final class ClientLink implements AutoCloseable {
                 problems.add(handshake.instanceId() + " did not answer within "
                         + wait.toMillis() + " ms");
             } catch (ExecutionException e) {
-                Throwable cause = e.getCause();
-                if (cause instanceof ClientException refused
-                        && WIRE_MISMATCH.equals(refused.code())) {
-                    problems.add(handshake.instanceId() + ": " + refused.getMessage());
-                } else if (cause instanceof HttpTimeoutException) {
-                    problems.add(handshake.instanceId() + " did not answer");
+                if (Files.exists(ClientHandshake.fileFor(handshake.instanceId()))) {
+                    ClientException failure = failure(e.getCause(), PROBE_TIMEOUT);
+                    problems.add(handshake.instanceId() + ": "
+                            + (WIRE_MISMATCH.equals(failure.code())
+                                    ? "" : failure.code() + ", ")
+                            + failure.getMessage());
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -107,7 +109,11 @@ public final class ClientLink implements AutoCloseable {
     }
 
     public ClientHello hello(ClientHandshake handshake) {
-        return await(probe(handshake), PROBE_TIMEOUT);
+        ClientHello hello = await(probe(handshake), HELLO_WAIT);
+        if (!handshake.instanceId().equals(hello.instanceId())) {
+            throw new ClientException(NO_CLIENT, "Another client now answers on that port.");
+        }
+        return hello;
     }
 
     public Screenshot screenshot(ClientHandshake handshake, ScreenshotRequest request) {
@@ -201,27 +207,38 @@ public final class ClientLink implements AutoCloseable {
             throw new ClientException(ClientError.TIMEOUT.wire(), "The client did not answer "
                     + "within " + timeout.toMillis() + " ms. Is the game frozen or loading?", e);
         } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            while (cause instanceof CompletionException && cause.getCause() != null) {
-                cause = cause.getCause();
-            }
-            if (cause instanceof ClientException known) {
-                throw known;
-            }
-            if (cause instanceof IOException && cause.getCause() instanceof ClientException known) {
-                throw known;
-            }
-            if (cause instanceof HttpTimeoutException) {
-                throw new ClientException(ClientError.TIMEOUT.wire(), "The client did not answer "
-                        + "within " + timeout.toMillis() + " ms. Is the game frozen or loading?",
-                        cause);
-            }
-            throw new ClientException(NO_CLIENT, "Could not talk to the client (" + cause
-                    + "). Check that the game is still running.", cause);
+            throw failure(e.getCause(), timeout);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ClientException(ClientError.INTERNAL.wire(), "Interrupted", e);
         }
+    }
+
+    static ClientException failure(Throwable thrown, Duration timeout) {
+        for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ClientException known) {
+                return known;
+            }
+            if (cause instanceof OutOfMemoryError) {
+                return outOfMemory(cause);
+            }
+        }
+        Throwable cause = thrown;
+        while (cause instanceof CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        if (cause instanceof HttpTimeoutException) {
+            return new ClientException(ClientError.TIMEOUT.wire(), "The client did not answer "
+                    + "within " + timeout.toMillis() + " ms. Is the game frozen or loading?",
+                    cause);
+        }
+        return new ClientException(NO_CLIENT, "Could not talk to the client (" + cause
+                + "). Check that the game is still running.", cause);
+    }
+
+    private static ClientException outOfMemory(Throwable cause) {
+        return new ClientException(ClientError.IMAGE_TOO_LARGE.wire(), "This MCP server ran out "
+                + "of memory reading the screenshot. Make the game window smaller.", cause);
     }
 
     private static int wireOf(byte[] body) {
@@ -324,9 +341,15 @@ public final class ClientLink implements AutoCloseable {
                             "The client's answer is over " + limit / 1024 + " KiB. " + advice));
                     return;
                 }
-                byte[] chunk = new byte[buffer.remaining()];
-                buffer.get(chunk);
-                bytes.write(chunk, 0, chunk.length);
+                try {
+                    byte[] chunk = new byte[buffer.remaining()];
+                    buffer.get(chunk);
+                    bytes.write(chunk, 0, chunk.length);
+                } catch (OutOfMemoryError e) {
+                    subscription.cancel();
+                    body.completeExceptionally(outOfMemory(e));
+                    return;
+                }
             }
         }
 
@@ -337,7 +360,11 @@ public final class ClientLink implements AutoCloseable {
 
         @Override
         public void onComplete() {
-            body.complete(bytes.toByteArray());
+            try {
+                body.complete(bytes.toByteArray());
+            } catch (OutOfMemoryError e) {
+                body.completeExceptionally(outOfMemory(e));
+            }
         }
     }
 }
