@@ -11,6 +11,7 @@ import java.util.function.Function;
 final class ControlRun implements SmokeRun.Stage {
 
     static final int ATTEMPTS = 20;
+    private static final int FOCUS_ATTEMPTS = 4;
 
     private interface Check {
         String failure();
@@ -59,7 +60,7 @@ final class ControlRun implements SmokeRun.Stage {
         try {
             Await.until("the cover to hide the game", patience, () -> desktop.covered() ? true : null);
             report.put("stateWhenCovered", client.state());
-            Await.until("the game to lose focus", patience, () -> focused() ? null : true);
+            takeFocus();
         } catch (SmokeException failure) {
             report.put("stateAfterWaiting", client.state());
             desktop.dumpGameThreads();
@@ -89,6 +90,21 @@ final class ControlRun implements SmokeRun.Stage {
         passed = all && minimizes
                 && Boolean.TRUE.equals(report.get("hiddenDuringCaptures"))
                 && Boolean.TRUE.equals(report.get("hiddenDuringControl"));
+    }
+
+    private void takeFocus() {
+        for (int attempt = 1; attempt <= FOCUS_ATTEMPTS; attempt++) {
+            report.put("focusAttempts", attempt);
+            desktop.takeFocus();
+            try {
+                Await.until("the game to lose focus", patience.dividedBy(FOCUS_ATTEMPTS), () -> focused() ? null : true);
+                return;
+            } catch (SmokeException stillFocused) {
+                if (attempt == FOCUS_ATTEMPTS) {
+                    throw stillFocused;
+                }
+            }
+        }
     }
 
     private boolean count(String name, Check check) {

@@ -21,7 +21,8 @@ class ControlRunTest {
 
     private Predicate<String> server = condition -> true;
     private boolean covers = true;
-    private boolean takesFocus = true;
+    private int focusLostOnRequest = 1;
+    private int focusRequests;
     private boolean uncoversLater;
     private boolean canMinimize;
     private boolean dumped;
@@ -75,7 +76,12 @@ class ControlRunTest {
         @Override
         public void cover() {
             covered = covers;
-            client.focused = !takesFocus;
+        }
+
+        @Override
+        public void takeFocus() {
+            focusRequests++;
+            client.focused = focusRequests < focusLostOnRequest;
         }
 
         @Override
@@ -173,9 +179,17 @@ class ControlRunTest {
         covers = false;
         assertTrue(assertThrows(SmokeException.class, this::check).getMessage().contains("cover"));
         covers = true;
-        takesFocus = false;
+        focusLostOnRequest = Integer.MAX_VALUE;
         assertTrue(assertThrows(SmokeException.class, this::check).getMessage().contains("focus"));
         assertTrue(dumped);
+    }
+
+    @Test
+    void asksForTheFocusAgainWhenTheGameKeepsIt() throws IOException {
+        focusLostOnRequest = 3;
+        ControlRun run = check();
+        assertTrue(run.passed(), run.report().toString());
+        assertEquals(3, run.report().get("focusAttempts"));
     }
 
     @Test

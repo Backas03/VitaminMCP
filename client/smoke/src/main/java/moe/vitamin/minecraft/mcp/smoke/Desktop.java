@@ -6,6 +6,8 @@ interface Desktop extends AutoCloseable {
 
     void cover();
 
+    void takeFocus();
+
     boolean covered();
 
     void photograph(Path file);

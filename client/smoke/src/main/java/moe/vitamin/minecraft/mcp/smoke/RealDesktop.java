@@ -61,6 +61,10 @@ final class RealDesktop implements Desktop {
             cover.requestFocus();
         });
         robot.waitForIdle();
+    }
+
+    @Override
+    public void takeFocus() {
         if (SYSTEM.startsWith("mac")) {
             run(List.of("open", "-a", "Finder"), "could not bring another application to the front");
             return;
