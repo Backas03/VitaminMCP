@@ -7,6 +7,8 @@ public record Place(ClientPhase phase, String typed, String address, boolean all
 
     public static final Place STARTING = new Place(ClientPhase.TITLE, null, null, false, null);
 
+    private static final int DEFAULT_PORT = 25565;
+
     public enum ScreenKind { MENU, CONNECTING, DISCONNECTED, OTHER }
 
     public record Link(
@@ -25,6 +27,11 @@ public record Place(ClientPhase phase, String typed, String address, boolean all
             return new Place(phase, null, null, false, null);
         }
         return new Place(phase, link.typed(), link.address(), link.allowed(), link.profile());
+    }
+
+    public static String typed(String host, int port) {
+        String bracketed = host.indexOf(':') < 0 ? host : "[" + host + "]";
+        return port == DEFAULT_PORT ? bracketed : bracketed + ":" + port;
     }
 
     private static ClientPhase phase(ScreenKind screen, boolean inWorld, boolean integratedServer, Link link) {

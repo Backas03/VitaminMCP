@@ -110,8 +110,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         return active;
     }
 
-    public void connecting(String typed) {
-        link.connecting(typed);
+    public void connecting(String host, int port) {
+        link.connecting(host, port);
     }
 
     public void opened(Connection connection) {

@@ -40,8 +40,8 @@ public final class ServerLink {
         return config;
     }
 
-    public void connecting(String address) {
-        typed = address;
+    public void connecting(String host, int port) {
+        typed = Place.typed(host, port);
         current = null;
     }
 

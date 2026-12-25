@@ -81,6 +81,14 @@ class PlaceTest {
         assertEquals(SERVER, Place.of(ScreenKind.OTHER, true, false, playing).server());
     }
 
+    @Test
+    void writesWhereThePlayerWentTheWayPlayersTypeIt() {
+        assertEquals("localhost", Place.typed("localhost", 25565));
+        assertEquals("play.example.com:25566", Place.typed("play.example.com", 25566));
+        assertEquals("[::1]", Place.typed("::1", 25565));
+        assertEquals("[::1]:25566", Place.typed("::1", 25566));
+    }
+
     private static void assertRefused(ClientPhase phase, Place place) {
         assertEquals(phase, place.phase());
         assertFalse(place.allowed());
