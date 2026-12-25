@@ -99,6 +99,31 @@ jobs:
       - name: Build the MCP server and the agent plugin
         run: ./gradlew dist --no-daemon
 
+      - name: Test the MCP server and the testkit
+        run: |
+          set -euo pipefail
+          ./gradlew :mcp-server:test :testkit:test --no-daemon
+          needs_a_server=(
+            mcp-server/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.server.SessionLiveTest.xml
+            testkit/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.testkit.ScenarioRunnerLiveTest.xml
+            testkit/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.testkit.MatrixRunnerLiveTest.xml
+            testkit/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.testkit.CompatibilityLiveTest.xml
+          )
+          failed=0
+          for result in mcp-server/build/test-results/test/*.xml testkit/build/test-results/test/*.xml; do
+            case " ${needs_a_server[*]} " in
+              *" ${result} "*) continue ;;
+            esac
+            if grep -q '<skipped' "$result"; then
+              echo "a test was skipped: ${result}" >&2
+              failed=1
+            elif [ ! -f "$result" ]; then
+              echo "no test results: ${result}" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       - uses: actions/upload-artifact@v5
         with:
           name: client-jars
@@ -378,7 +403,7 @@ jobs:
             wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
           fi
           jars=()
-          if [ "$CHECK" = "attach" ] || [ "$CHECK" = "pairing" ]; then
+          if [ "$CHECK" = "attach" ] || [ "$CHECK" = "pairing" ] || [ "$CHECK" = "refusals" ]; then
             jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")")
           fi
           if [ "$CHECK" = "pairing" ]; then
