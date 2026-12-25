@@ -43,7 +43,7 @@ public record Place(ClientPhase phase, String typed, Visit visit, ClientHello.Pl
         if (link == null && screen == ScreenKind.CONNECTING) {
             return ClientPhase.CONNECTING;
         }
-        if (link == null || link.memory()) {
+        if (link == null || link.memory() || integratedServer) {
             return inWorld || integratedServer ? ClientPhase.SINGLEPLAYER : ClientPhase.TITLE;
         }
         return link.open() || inWorld || screen == ScreenKind.CONNECTING ? link.phase() : ClientPhase.TITLE;

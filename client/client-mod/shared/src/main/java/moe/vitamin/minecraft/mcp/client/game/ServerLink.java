@@ -2,12 +2,13 @@ package moe.vitamin.minecraft.mcp.client.game;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
-import moe.vitamin.minecraft.mcp.client.access.Visit;
+import moe.vitamin.minecraft.mcp.client.access.Whereabouts;
 import moe.vitamin.minecraft.mcp.client.mixin.ConfigurationProfileAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
@@ -26,13 +27,12 @@ import net.minecraft.network.PacketListener;
 public final class ServerLink {
 
     private final ServerAccess access;
-
-    private volatile String typed;
-    private volatile Link current;
+    private final Whereabouts<GameConnection> whereabouts;
 
     public ServerLink(Path configFile) {
         this.access = new ServerAccess(configFile, ServerLink::lookUp,
                 task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-names").start(task));
+        this.whereabouts = new Whereabouts<>(access);
     }
 
     public ServerAccess access() {
@@ -40,57 +40,27 @@ public final class ServerLink {
     }
 
     public void connecting(String host, int port) {
-        typed = Place.typed(host, port);
-        current = null;
+        whereabouts.connecting(host, port);
     }
 
     public void opened(Connection connection) {
-        current = new Link(connection, typed);
-        typed = null;
+        whereabouts.opened(new GameConnection(connection));
     }
 
     public boolean onAllowedServer() {
-        Link link = current;
-        return link != null && link.visit != null && link.visit.access() == Visit.Access.ALLOWED
-                && link.connection.isConnected();
+        return whereabouts.onAllowedServer();
     }
 
     public ClientPacketListener playing() {
-        Link link = current;
-        return link != null && link.connection.getPacketListener() instanceof ClientPacketListener listener
+        GameConnection wire = whereabouts.wire();
+        return wire != null && wire.connection.getPacketListener() instanceof ClientPacketListener listener
                 ? listener
                 : null;
     }
 
     public Place look() {
         Minecraft minecraft = Minecraft.getInstance();
-        Place.ScreenKind screen = kind(minecraft.screen);
-        Link link = current;
-        if (link != null) {
-            follow(link);
-        }
-        if (link != null && screen == Place.ScreenKind.MENU && !link.connection.isConnected()) {
-            current = null;
-            link = null;
-        }
-        return Place.of(screen, minecraft.level != null, minecraft.hasSingleplayerServer(),
-                link == null ? null : link.describe());
-    }
-
-    private void follow(Link link) {
-        PacketListener listener = link.connection.getPacketListener();
-        if (listener != link.listener) {
-            link.listener = listener;
-            if (listener instanceof ClientPacketListener play) {
-                link.profile = PlayProtocol.player(play.getLocalGameProfile());
-            } else if (listener instanceof ClientConfigurationPacketListenerImpl configuration) {
-                link.profile = PlayProtocol.player(
-                        ((ConfigurationProfileAccessor) configuration).vitaminmcp$localGameProfile());
-            }
-        }
-        if (link.visit == null && link.connection.getRemoteAddress() instanceof InetSocketAddress remote) {
-            link.visit = access.enter(((DialedConnection) link.connection).vitaminmcp$dialed(), remote);
-        }
+        return whereabouts.look(kind(minecraft.screen), minecraft.level != null, minecraft.hasSingleplayerServer());
     }
 
     private static List<InetAddress> lookUp(String host) {
@@ -112,35 +82,58 @@ public final class ServerLink {
         };
     }
 
-    private static final class Link {
+    private static final class GameConnection implements Whereabouts.Wire {
         private final Connection connection;
-        private final String typed;
-        private volatile Visit visit;
         private PacketListener listener;
         private ClientHello.Player profile;
 
-        private Link(Connection connection, String typed) {
+        private GameConnection(Connection connection) {
             this.connection = connection;
-            this.typed = typed;
         }
 
-        private Place.Link describe() {
-            return new Place.Link(
-                    connection.isMemoryConnection(),
-                    connection.isConnected(),
-                    phase(),
-                    typed,
-                    visit,
-                    profile);
+        @Override
+        public boolean memory() {
+            return connection.isMemoryConnection();
         }
 
-        private ClientPhase phase() {
-            PacketListener listener = connection.getPacketListener();
-            return listener == null ? ClientPhase.CONNECTING : switch (listener.protocol()) {
+        @Override
+        public boolean open() {
+            return connection.isConnected();
+        }
+
+        @Override
+        public ClientPhase phase() {
+            PacketListener now = connection.getPacketListener();
+            return now == null ? ClientPhase.CONNECTING : switch (now.protocol()) {
                 case PLAY -> ClientPhase.PLAY;
                 case CONFIGURATION -> ClientPhase.CONFIGURATION;
                 default -> ClientPhase.CONNECTING;
             };
+        }
+
+        @Override
+        public InetSocketAddress dialed() {
+            return ((DialedConnection) connection).vitaminmcp$dialed();
+        }
+
+        @Override
+        public SocketAddress remote() {
+            return connection.getRemoteAddress();
+        }
+
+        @Override
+        public ClientHello.Player profile() {
+            PacketListener now = connection.getPacketListener();
+            if (now != listener) {
+                listener = now;
+                if (now instanceof ClientPacketListener play) {
+                    profile = PlayProtocol.player(play.getLocalGameProfile());
+                } else if (now instanceof ClientConfigurationPacketListenerImpl configuration) {
+                    profile = PlayProtocol.player(
+                            ((ConfigurationProfileAccessor) configuration).vitaminmcp$localGameProfile());
+                }
+            }
+            return profile;
         }
     }
 }

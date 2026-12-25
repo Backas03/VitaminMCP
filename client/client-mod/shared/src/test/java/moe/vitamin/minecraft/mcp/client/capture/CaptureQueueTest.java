@@ -20,9 +20,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import moe.vitamin.minecraft.mcp.client.access.FakeWire;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
+import moe.vitamin.minecraft.mcp.client.access.Whereabouts;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
@@ -214,6 +216,23 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         now = 1000;
         frames(1, SESSION, world(false), ELSEWHERE);
         assertEquals(ClientError.SERVER_NOT_ALLOWED.wire(), refusal(late).code());
+        assertEquals(List.of(), grabbed);
+    }
+
+    @Test
+    void refusesWhenTheServerHandsThePlayerOverWhileItWaits() {
+        Whereabouts<FakeWire> whereabouts =
+                new Whereabouts<>(new ServerAccess(CONFIG, name -> List.of(), Runnable::run));
+        whereabouts.connecting("localhost", 25565);
+        whereabouts.opened(new FakeWire(SERVER, SERVER));
+        CompletableFuture<Screenshot> shot = answeredRequest(10_000);
+        frames(2, SESSION, world(true), whereabouts.look(Place.ScreenKind.OTHER, true, false));
+        assertFalse(shot.isDone());
+
+        whereabouts.connecting("play.example.com", 25565);
+        whereabouts.opened(new FakeWire(OTHER_SERVER, OTHER_SERVER));
+        frames(1, new Object(), world(true), whereabouts.look(Place.ScreenKind.OTHER, true, false));
+        assertEquals(ClientError.SERVER_NOT_ALLOWED.wire(), refusal(shot).code());
         assertEquals(List.of(), grabbed);
     }
 

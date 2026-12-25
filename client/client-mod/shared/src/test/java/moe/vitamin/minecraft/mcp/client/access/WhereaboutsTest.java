@@ -1,0 +1,156 @@
+package moe.vitamin.minecraft.mcp.client.access;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.common.net.InetAddresses;
+import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.util.List;
+import moe.vitamin.minecraft.mcp.client.access.Place.ScreenKind;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class WhereaboutsTest {
+
+    private static final InetSocketAddress HERE = server("127.0.0.1", 25565);
+    private static final InetSocketAddress ELSEWHERE = server("192.0.2.7", 25565);
+    private static final ClientHello.Player PLAYER =
+            new ClientHello.Player("Backas", "c5ef3347-4593-3f39-8bb1-2eaa40dd986e");
+
+    @TempDir
+    Path game;
+
+    private Whereabouts<FakeWire> whereabouts;
+
+    @BeforeEach
+    void startGame() {
+        whereabouts = new Whereabouts<>(new ServerAccess(
+                game.resolve(ModConfig.FILE_NAME), name -> List.of(), Runnable::run));
+    }
+
+    @Test
+    void followsAPlayerOntoAServerAndOffItAgain() {
+        assertRefused(ClientPhase.TITLE, look(ScreenKind.MENU, false));
+        whereabouts.connecting("localhost", 25565);
+        assertRefused(ClientPhase.CONNECTING, look(ScreenKind.CONNECTING, false));
+
+        FakeWire wire = join(HERE, HERE);
+        wire.phase = ClientPhase.CONFIGURATION;
+        assertOn("localhost", "127.0.0.1:25565", ClientPhase.CONFIGURATION, look(ScreenKind.OTHER, false));
+        wire.phase = ClientPhase.PLAY;
+        assertOn("localhost", "127.0.0.1:25565", ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+        assertTrue(whereabouts.onAllowedServer());
+        assertSame(wire, whereabouts.wire());
+
+        wire.open = false;
+        assertOn("localhost", "127.0.0.1:25565", ClientPhase.DISCONNECTED, look(ScreenKind.DISCONNECTED, false));
+        assertFalse(whereabouts.onAllowedServer());
+        assertRefused(ClientPhase.TITLE, look(ScreenKind.MENU, false));
+        assertNull(whereabouts.wire());
+    }
+
+    @Test
+    void leavesTheOldServerBehindWhenItHandsThePlayerOver() {
+        whereabouts.connecting("localhost", 25565);
+        FakeWire first = join(HERE, HERE);
+        assertTrue(look(ScreenKind.OTHER, true).allowed());
+
+        first.open = false;
+        whereabouts.connecting("play.example.com", 25566);
+        assertFalse(whereabouts.onAllowedServer());
+        assertRefused(ClientPhase.CONNECTING, look(ScreenKind.CONNECTING, false));
+        join(ELSEWHERE, ELSEWHERE);
+        Place away = look(ScreenKind.OTHER, true);
+        assertEquals(ClientPhase.PLAY, away.phase());
+        assertFalse(away.allowed());
+        assertEquals(ClientHello.Server.notAllowed(), away.server());
+        assertNull(away.player());
+        assertFalse(whereabouts.onAllowedServer());
+
+        whereabouts.connecting("127.0.0.1", 25566);
+        InetSocketAddress second = server("127.0.0.1", 25566);
+        join(second, second);
+        assertOn("127.0.0.1:25566", "127.0.0.1:25566", ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+    }
+
+    @Test
+    void refusesASingleplayerWorldOpenedAfterLeavingLocalhost() {
+        whereabouts.connecting("localhost", 25565);
+        FakeWire server = join(HERE, HERE);
+        assertTrue(look(ScreenKind.OTHER, true).allowed());
+        server.open = false;
+        assertRefused(ClientPhase.SINGLEPLAYER, whereabouts.look(ScreenKind.OTHER, false, true));
+        assertRefused(ClientPhase.SINGLEPLAYER, whereabouts.look(ScreenKind.OTHER, true, true));
+
+        whereabouts.opened(FakeWire.inMemory());
+        assertRefused(ClientPhase.SINGLEPLAYER, whereabouts.look(ScreenKind.OTHER, true, true));
+        assertRefused(ClientPhase.SINGLEPLAYER, whereabouts.look(ScreenKind.OTHER, true, false));
+        assertFalse(whereabouts.onAllowedServer());
+    }
+
+    @Test
+    void refusesAServerThatAProxyMakesLookLocal() {
+        for (InetSocketAddress dialed : new InetSocketAddress[] {ELSEWHERE, server("127.0.0.1", 25566), null}) {
+            whereabouts.connecting("localhost", 25565);
+            join(dialed, HERE);
+            Place place = look(ScreenKind.OTHER, true);
+            assertFalse(place.allowed());
+            assertEquals(Visit.Access.RELAYED, place.visit().access());
+            assertEquals(ClientHello.Server.notAllowed(), place.server());
+            assertNull(place.player());
+            assertFalse(whereabouts.onAllowedServer());
+        }
+    }
+
+    @Test
+    void doesNotNameTheLastServerWhenTheNextOneCannotBeReached() {
+        whereabouts.connecting("localhost", 25565);
+        join(HERE, HERE).open = false;
+        assertTrue(look(ScreenKind.DISCONNECTED, false).allowed());
+        whereabouts.connecting("localhost", 25566);
+        assertRefused(ClientPhase.DISCONNECTED, look(ScreenKind.DISCONNECTED, false));
+    }
+
+    @Test
+    void saysOnlyWhereAConnectionTheGameMadeByItselfLeads() {
+        whereabouts.connecting("localhost", 25565);
+        join(HERE, HERE);
+        join(HERE, HERE);
+        assertEquals(new ClientHello.Server(null, "127.0.0.1:25565", true), look(ScreenKind.OTHER, true).server());
+    }
+
+    private FakeWire join(InetSocketAddress dialed, InetSocketAddress remote) {
+        FakeWire wire = new FakeWire(dialed, remote);
+        wire.profile = PLAYER;
+        whereabouts.opened(wire);
+        return wire;
+    }
+
+    private Place look(ScreenKind screen, boolean inWorld) {
+        return whereabouts.look(screen, inWorld, false);
+    }
+
+    private static void assertOn(String typed, String connected, ClientPhase phase, Place place) {
+        assertEquals(phase, place.phase());
+        assertEquals(new ClientHello.Server(typed, connected, true), place.server());
+        assertEquals(PLAYER, place.player());
+    }
+
+    private static void assertRefused(ClientPhase phase, Place place) {
+        assertEquals(phase, place.phase());
+        assertFalse(place.allowed());
+        assertNull(place.server());
+        assertNull(place.player());
+    }
+
+    private static InetSocketAddress server(String address, int port) {
+        return new InetSocketAddress(InetAddresses.forString(address), port);
+    }
+}
