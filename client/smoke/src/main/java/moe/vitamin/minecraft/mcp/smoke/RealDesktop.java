@@ -68,13 +68,7 @@ final class RealDesktop implements Desktop {
         if (SYSTEM.startsWith("linux")) {
             String window = run(List.of("xdotool", "search", "--sync", "--onlyvisible", "--name", TITLE),
                     "could not find the covering window").lines().findFirst().orElseThrow();
-            System.out.println("focus before switching: " + focusHolder());
-            xdotool("windowactivate", window);
-            robot.delay(1000);
-            System.out.println("focus after asking the window manager: " + focusHolder());
-            xdotool("windowfocus", window);
-            robot.delay(1000);
-            System.out.println("focus after setting it directly: " + focusHolder());
+            run(List.of("xdotool", "windowactivate", window), "could not switch to another window");
             return;
         }
         robot.mouseMove((int) screen.getCenterX(), (int) screen.getCenterY());
@@ -158,15 +152,6 @@ final class RealDesktop implements Desktop {
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         run(List.of("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
                 "could not find the game window to minimize");
-    }
-
-    private static void xdotool(String action, String window) {
-        run(List.of("xdotool", action, window), "could not switch to another window");
-    }
-
-    private static String focusHolder() {
-        return run(List.of("xdotool", "getwindowfocus", "-f", "getwindowname", "getwindowgeometry"),
-                "could not tell which window has the focus").replace('\n', ' ');
     }
 
     private static String run(List<String> command, String failure) {

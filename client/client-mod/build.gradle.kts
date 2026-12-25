@@ -118,6 +118,7 @@ subprojects {
         description = "Starts a client that joins marker.server and serves the control port until it is told to quit."
         dependsOn(prepareMarkerClient)
         runDir = runDirectory
+        useXVFB = false
         jvmArgs.add("-Xmx2G")
         jvmArgs.add(markerPort.map { "-Dvitaminmcp.client.port=$it" })
         jvmArgs.add(marker("token").map { "-Dvitaminmcp.client.token=$it" })
