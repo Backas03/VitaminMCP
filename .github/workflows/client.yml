@@ -1,0 +1,233 @@
+name: Client
+
+on:
+  pull_request:
+
+  push:
+    branches:
+      - feat/real-client
+
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: How many times each OS and version runs the smoke test
+        required: false
+        default: '1'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REPEAT: ${{ inputs.repeat || '1' }}
+
+jobs:
+  changes:
+    name: Look for client changes
+    runs-on: ubuntu-latest
+    outputs:
+      client: ${{ steps.diff.outputs.client }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Compare with the base
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          client=true
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            git diff --name-only "${BASE}...HEAD" > changed.txt
+            if ! grep -qE '^(client|contract|testkit|mcp-server)/|^\.github/workflows/client\.yml$' changed.txt; then
+              client=false
+            fi
+          fi
+          echo "client=${client}" >> "$GITHUB_OUTPUT"
+
+  unit:
+    name: Judge and driver tests
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Test the judge, the pack and the driver
+        run: ./gradlew -p client/smoke test pack --no-daemon
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: client-unit
+          path: |
+            client/smoke/build/reports/tests
+            client/smoke/build/samples
+            client/test-pack/build/vitaminmcp-marker.zip
+          if-no-files-found: warn
+
+  smoke:
+    name: Smoke ${{ matrix.mc }} on ${{ matrix.os }}
+    needs: [changes, unit]
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos-') }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        mc: ['1.21.8', '26.1.2']
+        include:
+          - mc: '1.21.8'
+            server_java: '21'
+            paper_sha256: 8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e
+            paper_file: paper-1.21.8-60.jar
+          - mc: '26.1.2'
+            server_java: '25'
+            paper_sha256: 1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7
+            paper_file: paper-26.1.2-74.jar
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            25
+            21
+
+      - name: Install Xvfb and llvmpipe
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 libgl1
+          dpkg-query -W libgl1-mesa-dri libglx-mesa0 xvfb
+
+      - name: Put Mesa beside a private copy of each JDK
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          curl -fsSL -o "$temp/mesa.7z" "$MESA_URL"
+          echo "$MESA_SHA256  $temp/mesa.7z" | sha256sum -c -
+          7z x -y -o"$(cygpath -w "$temp/mesa")" "$(cygpath -w "$temp/mesa.7z")" 'x64\*' > /dev/null
+          for version in 21 25; do
+            home="JAVA_HOME_${version}_X64"
+            cp -r "$(cygpath -u "${!home}")" "$temp/mesa-jdk${version}"
+            cp "$temp"/mesa/x64/*.dll "$temp/mesa-jdk${version}/bin/"
+          done
+          mkdir -p "$HOME/.gradle"
+          {
+            echo "org.gradle.java.installations.auto-detect=false"
+            echo "org.gradle.java.installations.auto-download=false"
+            echo "org.gradle.java.installations.paths=$(cygpath -m "$temp/mesa-jdk21"),$(cygpath -m "$temp/mesa-jdk25")"
+          } >> "$HOME/.gradle/gradle.properties"
+          echo "CLIENT_JAVA_HOME=$(cygpath -m "$temp/mesa-jdk25")" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+
+      - name: Download the pinned Paper server
+        shell: bash
+        env:
+          PAPER_SHA256: ${{ matrix.paper_sha256 }}
+          PAPER_FILE: ${{ matrix.paper_file }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -A vitaminmcp-ci -o paper.jar \
+            "https://fill-data.papermc.io/v1/objects/${PAPER_SHA256}/${PAPER_FILE}"
+          if command -v sha256sum > /dev/null; then
+            echo "${PAPER_SHA256}  paper.jar" | sha256sum -c -
+          else
+            echo "${PAPER_SHA256}  paper.jar" | shasum -a 256 -c -
+          fi
+
+      - name: Run the smoke test
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+          SERVER_JAVA: ${{ matrix.server_java }}
+        run: |
+          set -euo pipefail
+          path() {
+            if [ "$RUNNER_OS" = "Windows" ]; then cygpath -m "$1"; else echo "$1"; fi
+          }
+          arch="${RUNNER_ARCH}"
+          if [ "$arch" = "ARM64" ]; then arch=arm64; fi
+          java21="JAVA_HOME_21_${arch}"
+          java25="JAVA_HOME_25_${arch}"
+          server_home="JAVA_HOME_${SERVER_JAVA}_${arch}"
+          export JAVA_HOME="${!java21}"
+          client_home="${CLIENT_JAVA_HOME:-${!java25}}"
+          wrap=()
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+            wrap=(xvfb-run -a -s "-screen 0 1920x1080x24")
+          fi
+          status=0
+          for run in $(seq 1 "$REPEAT"); do
+            MARKER_TOKEN=$(openssl rand -hex 24)
+            export MARKER_TOKEN
+            echo "::add-mask::${MARKER_TOKEN}"
+            out="$(path "$PWD")/smoke-out/run-${run}"
+            if ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke smoke --no-daemon \
+              "-Pmc=${MC}" -Pcommands=stdin -Peula=true \
+              "-Pmarker.out=${out}" \
+              "-Pserver.jar=$(path "$PWD/paper.jar")" \
+              "-Pserver.dir=$(path "$RUNNER_TEMP")/server-${run}" \
+              "-Pserver.java=$(path "${!server_home}")/bin/java" \
+              "-Pclient.dir=$(path "$PWD/client/client-mod")" \
+              "-Pclient.java.home=$(path "$client_home")"; then
+              echo "run ${run} of ${REPEAT}: passed" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "run ${run} of ${REPEAT}: failed" | tee -a "$GITHUB_STEP_SUMMARY"
+              status=1
+            fi
+            if [ -f "smoke-out/run-${run}/smoke.json" ]; then
+              {
+                echo '```json'
+                cat "smoke-out/run-${run}/smoke.json"
+                echo
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          exit "$status"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}-${{ matrix.mc }}
+          path: smoke-out
+          if-no-files-found: warn
+
+  client:
+    name: Client gate
+    needs: [changes, unit, smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when a required job did not pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac
