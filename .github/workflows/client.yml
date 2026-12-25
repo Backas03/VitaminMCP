@@ -147,7 +147,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -164,6 +164,7 @@ jobs:
             25
 
       - name: Restore the downloaded game and libraries
+        id: downloads
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -171,8 +172,10 @@ jobs:
             ~/.gradle/caches/fabric-loom/*
             !~/.gradle/caches/fabric-loom/assets
             ~/.gradle/wrapper
-          key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
-          restore-keys: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+          key: client-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            client-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
 
       - name: Download everything the mod tests need and compile them
         working-directory: client/client-mod
@@ -181,12 +184,23 @@ jobs:
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_25_X64"
-          for wait in 20 60 120; do
+          for wait in 60 180 480; do
             if ./gradlew ":${MC}:test" --test-dry-run --no-daemon; then exit 0; fi
             echo "::warning::the download failed, trying again in ${wait}s"
             sleep "$wait"
           done
           ./gradlew ":${MC}:test" --test-dry-run --no-daemon
+
+      - name: Keep the downloads, with the test dependencies, for the next run
+        if: steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/fabric-loom/*
+            !~/.gradle/caches/fabric-loom/assets
+            ~/.gradle/wrapper
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
 
       - name: Test the mod
         working-directory: client/client-mod
