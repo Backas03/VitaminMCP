@@ -3,6 +3,8 @@ package moe.vitamin.minecraft.mcp.smoke;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 
 final class ServerDirectory {
@@ -11,6 +13,11 @@ final class ServerDirectory {
     }
 
     static void prepare(Path directory, String address, boolean acceptEula) throws IOException {
+        prepare(directory, address, acceptEula, List.of());
+    }
+
+    static void prepare(Path directory, String address, boolean acceptEula, List<String> extra)
+            throws IOException {
         Files.createDirectories(directory);
         Path eula = directory.resolve("eula.txt");
         if (acceptEula) {
@@ -21,7 +28,7 @@ final class ServerDirectory {
         }
         Path properties = directory.resolve("server.properties");
         if (!Files.exists(properties)) {
-            Files.write(properties, List.of(
+            List<String> lines = new ArrayList<>(List.of(
                     "server-ip=127.0.0.1",
                     "server-port=" + address.substring(address.lastIndexOf(':') + 1),
                     "online-mode=false",
@@ -31,6 +38,19 @@ final class ServerDirectory {
                     "allow-flight=true",
                     "view-distance=6",
                     "simulation-distance=4"));
+            lines.addAll(extra);
+            Files.write(properties, lines);
         }
+    }
+
+    static void installAgent(Path directory, Path jar, int port, String token) throws IOException {
+        Path plugins = Files.createDirectories(directory.resolve("plugins"));
+        Files.copy(jar, plugins.resolve("VitaminMCP.jar"), StandardCopyOption.REPLACE_EXISTING);
+        Files.write(Files.createDirectories(plugins.resolve("VitaminMCP")).resolve("config.yml"), List.of(
+                "bind-address: \"127.0.0.1\"",
+                "port: " + Guard.port(port),
+                "auth-token: \"" + token + "\"",
+                "local-handshake: true",
+                "read-only: false"));
     }
 }

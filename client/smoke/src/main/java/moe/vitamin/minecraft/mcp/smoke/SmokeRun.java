@@ -4,7 +4,6 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,20 +27,25 @@ final class SmokeRun {
         }
     }
 
-    private static final int SERVER_TICKS = 2;
-    private static final int CLIENT_FRAMES = 10;
-
     private final Spec spec;
     private final Transport transport;
     private final ClientControl client;
+    private final Camera camera;
     private final Path out;
     private final BooleanSupplier clientAlive;
     private final Timeouts timeouts;
     private final Judge judge;
     private final Map<String, Object> report = new LinkedHashMap<>();
+    private final Map<String, Object> unready = new LinkedHashMap<>();
 
     SmokeRun(Spec spec, Transport transport, ClientControl client, Path out,
             BooleanSupplier clientAlive, Timeouts timeouts) {
+        this(spec, transport, client, new DirectCamera(spec, transport, client), out, clientAlive, timeouts);
+    }
+
+    SmokeRun(Spec spec, Transport transport, ClientControl client, Camera camera, Path out,
+            BooleanSupplier clientAlive, Timeouts timeouts) {
+        this.camera = camera;
         this.spec = spec;
         this.transport = transport;
         this.client = client;
@@ -74,13 +78,9 @@ final class SmokeRun {
             throw new IllegalArgumentException("shots must be between 2 and 100");
         }
         requireNoCaptures(out);
-        String username = spec.text("server", "username");
-        Await.until("the client to answer on its control port", timeouts.start(), this::state);
-        Map<String, Object> state = Await.until("the client to be in the world", timeouts.join(), this::ready);
-        report.put("renderer", state.get("renderer"));
-        transport.awaitPlayer(username);
+        join(spec.text("server", "username"));
         try {
-            prepare(username);
+            prepare(spec.text("server", "username"));
             warmUp();
             stage.beforeCaptures();
             capture(shots);
@@ -88,19 +88,49 @@ final class SmokeRun {
         } finally {
             transport.run(spec.texts("server", "reset"));
         }
-        return judge.judge(out);
+        return verdict();
     }
 
-    private Map<String, Object> state() {
+    void join(String username) {
+        Await.until("the client to answer on its control port", timeouts.start(), () -> {
+            alive();
+            return client.hello();
+        });
+        Map<String, Object> state = Await.until("the client to be in the world", timeouts.join(), this::ready);
+        report.put("renderer", state.get("renderer"));
+        transport.awaitPlayer(username);
+    }
+
+    private Judge.Verdict verdict() {
+        Judge.Verdict judged = judge.judge(out);
+        if (unready.isEmpty()) {
+            return judged;
+        }
+        List<String> messages = new ArrayList<>(judged.messages());
+        unready.forEach((file, problems) -> messages.add(file + ": " + problems));
+        int exit = Math.max(judged.exitCode(), Judge.MISMATCHED);
+        Map<String, Object> verdict = new LinkedHashMap<>(judged.report());
+        verdict.put("exitCode", exit);
+        verdict.put("unready", unready);
+        return new Judge.Verdict(exit, messages, verdict);
+    }
+
+    private void alive() {
         if (!clientAlive.getAsBoolean()) {
             throw new SmokeException("the client process exited before joining");
         }
+    }
+
+    private Map<String, Object> state() {
+        alive();
         try {
             return client.state();
-        } catch (SmokeException e) {
-            if (e.getMessage().contains("HTTP ")) {
-                throw e;
+        } catch (Refused refused) {
+            if (refused.code().equals("server_not_allowed")) {
+                return null;
             }
+            throw refused;
+        } catch (SmokeException unreachable) {
             return null;
         }
     }
@@ -113,33 +143,22 @@ final class SmokeRun {
                 && state.get("screen") == null ? state : null;
     }
 
-    private void prepare(String username) {
+    void prepare(String username) {
         transport.run(spec.texts("server", "setup"));
         transport.awaitPlayerAt(username, 0.0, 198.38, 0.0);
     }
 
-    private void show(String set) {
-        transport.run(spec.texts("server", "show", set));
-        transport.awaitBlock(-7, 196, 4, spec.text("worldMarker", "blocks", set));
-        transport.awaitTicks(SERVER_TICKS);
-        long from = frame();
-        Await.until(CLIENT_FRAMES + " client frames", Duration.ofSeconds(60),
-                () -> frame() - from >= CLIENT_FRAMES ? true : null);
-    }
-
-    private long frame() {
-        return ((Number) client.state().get("frame")).longValue();
-    }
-
-    private void warmUp() throws IOException {
-        show("b");
+    void warmUp() throws IOException {
+        camera.change("b");
         int[] attempts = {0};
         List<String> last = new ArrayList<>();
         try {
             Await.until("the first frame showing set b", timeouts.warmup(), () -> {
                 attempts[0]++;
                 last.clear();
-                last.addAll(mismatches(setAside(take("warmup-b"), "warmup-b"), "b"));
+                Path file = aside("warmup-b");
+                camera.take(file);
+                last.addAll(mismatches(file, "b"));
                 return last.isEmpty() ? true : null;
             });
         } catch (SmokeException e) {
@@ -154,37 +173,30 @@ final class SmokeRun {
         report.put("lateMatches", late);
         for (int shot = 0; shot < shots; shot++) {
             String set = shot % 2 == 0 ? "a" : "b";
-            show(set);
+            camera.change(set);
             String name = String.format("%02d-%s", shot, set);
-            if (!mismatches(take(name), set).isEmpty()) {
+            Path file = out.resolve(name + ".png");
+            List<String> problems = camera.take(file);
+            if (!problems.isEmpty()) {
+                unready.put(name + ".png", problems);
+            }
+            if (!mismatches(file, set).isEmpty()) {
                 Map<String, Object> entry = new LinkedHashMap<>();
                 entry.put("file", name + ".png");
-                entry.put("laterCaptureMatched",
-                        mismatches(setAside(take("late-" + name), "late-" + name), set).isEmpty());
+                entry.put("laterCaptureMatched", mismatches(takeAside("late-" + name), set).isEmpty());
                 late.add(entry);
             }
         }
     }
 
     Path takeAside(String name) {
-        return setAside(take(name), name);
-    }
-
-    private Path take(String name) {
-        Path file = client.capture(name).toAbsolutePath().normalize();
-        if (!file.equals(out.resolve(name + ".png"))) {
-            throw new SmokeException("the client wrote " + file + " instead of " + out.resolve(name + ".png"));
-        }
+        Path file = aside(name);
+        camera.take(file);
         return file;
     }
 
-    private Path setAside(Path file, String name) {
-        try {
-            Path extra = Files.createDirectories(out.resolve("extra"));
-            return Files.move(file, extra.resolve(name + ".png"), StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            throw new SmokeException("cannot move " + file + ": " + e);
-        }
+    private Path aside(String name) {
+        return out.resolve("extra").resolve(name + ".png");
     }
 
     private List<String> mismatches(Path file, String set) {

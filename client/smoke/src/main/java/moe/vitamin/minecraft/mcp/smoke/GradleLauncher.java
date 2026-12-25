@@ -1,0 +1,81 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+final class GradleLauncher implements Launcher {
+
+    private final Settings settings;
+    private final Duration start;
+    private final Set<String> known = new HashSet<>();
+
+    GradleLauncher(Settings settings, Duration start) {
+        this.settings = settings;
+        this.start = start;
+    }
+
+    @Override
+    public RunningClient start(Launch launch) {
+        Process process = settings.clientDirectory() == null ? null : run(launch);
+        try {
+            RunningClient client = Handshakes.await(settings.home(), known, start, process);
+            known.add(client.instanceId());
+            return client;
+        } catch (RuntimeException e) {
+            if (process != null) {
+                RunningClient.stop(process, 0);
+            }
+            throw e;
+        }
+    }
+
+    static List<String> command(Settings settings, Launch launch, boolean windows) {
+        List<String> command = new ArrayList<>();
+        command.add(settings.clientDirectory().resolve(windows ? "gradlew.bat" : "gradlew").toString());
+        command.add("--no-daemon");
+        command.add(":" + settings.mc() + ":markerClient");
+        Map<String, String> properties = new LinkedHashMap<>();
+        properties.put("marker.server", launch.server());
+        properties.put("marker.home", settings.home().toString());
+        put(properties, "marker.pack", launch.pack());
+        put(properties, "marker.run", launch.run());
+        put(properties, "marker.username", launch.username());
+        put(properties, "marker.allowed", launch.allowed());
+        properties.forEach((name, value) -> command.add("-P" + name + "=" + value));
+        return command;
+    }
+
+    private static void put(Map<String, String> properties, String name, Object value) {
+        if (value != null) {
+            properties.put(name, value.toString());
+        }
+    }
+
+    private Process run(Launch launch) {
+        boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
+        String log = launch.run() == null ? "client.log" : "client-" + launch.run() + ".log";
+        File output = settings.out().resolve(log).toFile();
+        Path directory = settings.clientDirectory();
+        ProcessBuilder builder = new ProcessBuilder(command(settings, launch, windows))
+                .directory(directory.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(output);
+        if (settings.clientJavaHome() != null) {
+            builder.environment().put("JAVA_HOME", settings.clientJavaHome().toString());
+        }
+        try {
+            return builder.start();
+        } catch (IOException e) {
+            throw new SmokeException("cannot start the client: " + e);
+        }
+    }
+}

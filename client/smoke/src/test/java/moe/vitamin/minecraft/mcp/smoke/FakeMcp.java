@@ -1,0 +1,90 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import javax.imageio.ImageIO;
+
+final class FakeMcp implements Mcp {
+
+    record Seen(String instanceId, String pairedBy, String phase, BufferedImage picture) {
+    }
+
+    final List<String> calls = new ArrayList<>();
+    final List<String> commands = new ArrayList<>();
+    private final Path shots;
+    private final Function<String, Seen> pairing;
+    Function<String, Object> clients = session -> List.of();
+    Function<String, Boolean> command = line -> true;
+    List<String> tools = List.of("session_start", "client_inspect", "command_exec");
+    int longestSide = 1280;
+    boolean synced = true;
+    private int sequence;
+
+    FakeMcp(Path shots, Function<String, Seen> pairing) {
+        this.shots = shots;
+        this.pairing = pairing;
+    }
+
+    @Override
+    public List<String> tools() {
+        return tools;
+    }
+
+    @Override
+    public Reply call(String tool, Map<String, Object> arguments) {
+        calls.add(tool);
+        String session = (String) arguments.get("session");
+        return switch (tool) {
+            case "session_start" -> text(Map.of("session", session, "clients", clients.apply(session),
+                    "bots", Map.of("available", false)));
+            case "command_exec" -> {
+                commands.add((String) arguments.get("command"));
+                yield text(Map.of("dispatched", command.apply((String) arguments.get("command")),
+                        "output", List.of()));
+            }
+            case "client_inspect" -> inspect(session);
+            default -> throw new AssertionError(tool);
+        };
+    }
+
+    private static Reply text(Map<String, Object> payload) {
+        return new Reply(false, Json.write(payload), List.of());
+    }
+
+    private Reply inspect(String session) {
+        Seen seen = pairing.apply(session);
+        if (seen == null) {
+            return new Reply(true, "no_client: nothing to pair with " + session, List.of());
+        }
+        try {
+            Path file = Files.createDirectories(shots.resolve("id")).resolve(++sequence + ".png");
+            Screens.save(seen.picture(), file);
+            Map<String, Object> facts = new LinkedHashMap<>();
+            facts.put("client", seen.instanceId());
+            facts.put("session", session);
+            facts.put("pairedBy", seen.pairedBy());
+            facts.put("phase", seen.phase());
+            facts.put("synced", seen.phase().equals("play") && synced);
+            facts.put("settled", true);
+            facts.put("file", file.toString());
+            facts.put("shown", Map.of());
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            ImageIO.write(new BufferedImage(longestSide, 2, BufferedImage.TYPE_INT_RGB), "png", png);
+            return new Reply(false, Json.write(facts), List.of(new Image("image/png", png.toByteArray())));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Override
+    public void close() {
+    }
+}

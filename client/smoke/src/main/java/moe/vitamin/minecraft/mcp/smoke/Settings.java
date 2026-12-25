@@ -2,7 +2,7 @@ package moe.vitamin.minecraft.mcp.smoke;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.function.Function;
 
 record Settings(
@@ -11,8 +11,6 @@ record Settings(
         String commands,
         String server,
         Path out,
-        int clientPort,
-        String clientToken,
         Path pack,
         Path serverJar,
         Path serverDirectory,
@@ -20,9 +18,23 @@ record Settings(
         boolean eula,
         Path clientDirectory,
         Path clientJavaHome,
-        boolean control) {
+        Check check,
+        Path mcpJar,
+        Path agentJar) {
 
-    static Settings from(Spec spec, Function<String, String> property, Map<String, String> environment) {
+    enum Check {
+        CAPTURE, CONTROL, ATTACH, REFUSALS
+    }
+
+    Path home() {
+        return out.resolve("home");
+    }
+
+    int serverPort() {
+        return Integer.parseInt(server.substring(server.lastIndexOf(':') + 1));
+    }
+
+    static Settings from(Spec spec, Function<String, String> property) {
         String mc = required(property, "mc");
         List<String> versions = spec.texts("versions");
         if (!versions.contains(mc)) {
@@ -34,17 +46,22 @@ record Settings(
         }
         String server = Guard.loopbackAddress(
                 or(property.apply("marker.server"), spec.text("server", "address")));
-        int clientPort = Guard.port(Integer.parseInt(or(property.apply("marker.port"), "25596")));
-        String token = or(property.apply("marker.token"), environment.get("MARKER_TOKEN"));
         boolean stdin = commands.equals("stdin");
+        Check check = check(or(property.apply("checks"), "capture"));
+        boolean agent = check == Check.ATTACH;
+        boolean launches = check == Check.REFUSALS;
+        if ((agent || launches) && !stdin) {
+            throw new IllegalArgumentException("checks=" + name(check) + " needs commands=stdin");
+        }
+        if (launches) {
+            required(property, "client.dir");
+        }
         return new Settings(
                 mc,
                 Integer.parseInt(or(property.apply("shots"), "20")),
                 commands,
                 server,
                 Path.of(required(property, "marker.out")).toAbsolutePath().normalize(),
-                clientPort,
-                token,
                 path(property.apply("marker.pack")),
                 stdin ? path(required(property, "server.jar")) : null,
                 stdin ? path(required(property, "server.dir")) : null,
@@ -52,15 +69,22 @@ record Settings(
                 "true".equals(property.apply("eula")),
                 path(property.apply("client.dir")),
                 path(property.apply("client.java.home")),
-                control(or(property.apply("checks"), "capture")));
+                check,
+                agent ? path(required(property, "mcp.jar")) : null,
+                agent ? path(required(property, "agent.jar")) : null);
     }
 
-    private static boolean control(String checks) {
-        return switch (checks) {
-            case "capture" -> false;
-            case "control" -> true;
-            default -> throw new IllegalArgumentException("checks must be capture or control");
-        };
+    private static Check check(String checks) {
+        for (Check check : Check.values()) {
+            if (name(check).equals(checks)) {
+                return check;
+            }
+        }
+        throw new IllegalArgumentException("checks must be capture, control, attach or refusals");
+    }
+
+    private static String name(Check check) {
+        return check.name().toLowerCase(Locale.ROOT);
     }
 
     private static String required(Function<String, String> property, String name) {

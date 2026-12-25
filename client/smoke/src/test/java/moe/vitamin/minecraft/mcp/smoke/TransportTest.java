@@ -117,6 +117,24 @@ class TransportTest {
     }
 
     @Test
+    void theAgentIsInstalledOnItsOwnPortAndMayWrite() throws IOException {
+        Path jar = Files.writeString(directory.resolve("agent.jar"), "jar");
+        Path server = directory.resolve("server");
+        ServerDirectory.installAgent(server, jar, 25595, "abc");
+        String config = Files.readString(server.resolve("plugins/VitaminMCP/config.yml"));
+        assertTrue(config.contains("port: 25595") && config.contains("read-only: false"), config);
+        assertTrue(Files.exists(server.resolve("plugins/VitaminMCP.jar")));
+        assertThrows(IllegalArgumentException.class,
+                () -> ServerDirectory.installAgent(server, jar, 25585, "abc"));
+    }
+
+    @Test
+    void aPackServerCarriesItsExtraProperties() throws IOException {
+        ServerDirectory.prepare(directory, "127.0.0.1:25565", true, List.of("require-resource-pack=true"));
+        assertTrue(Files.readString(directory.resolve("server.properties")).contains("require-resource-pack=true"));
+    }
+
+    @Test
     void refusesAServerThatIsNotLoopback() {
         assertThrows(IllegalArgumentException.class, () -> Guard.loopbackAddress("192.0.2.1:25565"));
     }

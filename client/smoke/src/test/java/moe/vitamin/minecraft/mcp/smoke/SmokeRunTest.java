@@ -9,9 +9,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
+import java.util.function.IntFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,56 +21,16 @@ class SmokeRunTest {
 
     private final Spec spec = Screens.spec();
     private final FakeTransport transport = new FakeTransport();
+    private boolean synced = true;
+    private boolean settled = true;
 
-    private final class FakeTransport implements Transport {
-        final List<String> log = new ArrayList<>();
-        String shown = "none";
-
-        @Override
-        public void run(List<String> commands) {
-            log.addAll(commands);
-            for (String set : List.of("a", "b")) {
-                if (commands.equals(spec.texts("server", "show", set))) {
-                    shown = set;
-                }
-            }
-        }
-
-        @Override
-        public void awaitPlayer(String name) {
-            log.add("await player " + name);
-        }
-
-        @Override
-        public void awaitPlayerAt(String name, double x, double y, double z) {
-            log.add("await position");
-        }
-
-        @Override
-        public void awaitBlock(int x, int y, int z, String block) {
-            log.add("await " + block);
-        }
-
-        @Override
-        public void awaitTicks(int ticks) {
-            log.add("await ticks");
-        }
-
-        @Override
-        public boolean reaches(String condition, Duration within) {
-            return true;
-        }
-
-        @Override
-        public void close() {
-        }
-    }
-
-    private Judge.Verdict run(Function<String, BufferedImage> screen, FakeClient[] seen,
+    private Judge.Verdict run(IntFunction<BufferedImage> screen, FakeClient[] seen,
             SmokeRun[] created, int shots) throws IOException {
-        try (FakeClient client = new FakeClient(out, screen);
-                ClientControl control = new ClientControl(client.port(), FakeClient.TOKEN)) {
+        try (FakeClient client = new FakeClient(screen);
+                ClientControl control = client.control()) {
             seen[0] = client;
+            client.synced = synced;
+            client.settled = settled;
             created[0] = new SmokeRun(spec, transport, control, out, () -> true,
                     new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(2)));
             return created[0].run(shots);
@@ -82,16 +41,29 @@ class SmokeRunTest {
     void alternatesTheSetsOneCaptureEachAfterAWarmUp() throws IOException {
         FakeClient[] client = new FakeClient[1];
         SmokeRun[] run = new SmokeRun[1];
-        Judge.Verdict verdict = run(name -> Screens.normal(transport.shown), client, run, 4);
+        Judge.Verdict verdict = run(number -> Screens.normal(transport.shown), client, run, 4);
         assertEquals(0, verdict.exitCode(), verdict.messages().toString());
-        assertEquals(List.of("warmup-b", "00-a", "01-b", "02-a", "03-b"), client[0].captures);
+        assertEquals(5, client[0].screenshots);
+        assertTrue(Files.exists(out.resolve("extra/warmup-b.png")));
+        for (String name : List.of("00-a", "01-b", "02-a", "03-b")) {
+            assertTrue(Files.exists(out.resolve(name + ".png")), name);
+        }
         assertEquals("fake renderer", run[0].report().get("renderer"));
         assertEquals(List.of(), run[0].report().get("lateMatches"));
     }
 
     @Test
+    void waitsTwoServerTicksAfterAChangeAndNoClientFrames() throws IOException {
+        run(number -> Screens.normal(transport.shown), new FakeClient[1], new SmokeRun[1], 2);
+        List<String> show = spec.texts("server", "show", "a");
+        int at = transport.log.indexOf(show.get(0));
+        assertEquals(List.of("await " + spec.text("worldMarker", "blocks", "a"), "await 2 ticks"),
+                transport.log.subList(at + show.size(), at + show.size() + 2));
+    }
+
+    @Test
     void preparesBeforeShowingAndResetsAtTheEnd() throws IOException {
-        run(name -> Screens.normal(transport.shown), new FakeClient[1], new SmokeRun[1], 2);
+        run(number -> Screens.normal(transport.shown), new FakeClient[1], new SmokeRun[1], 2);
         List<String> setup = spec.texts("server", "setup");
         assertEquals("await player MarkerClient", transport.log.get(0));
         assertEquals(setup, transport.log.subList(1, 1 + setup.size()));
@@ -103,26 +75,54 @@ class SmokeRunTest {
     void failsAStaleCaptureEvenWhenALaterOneMatches() throws IOException {
         SmokeRun[] run = new SmokeRun[1];
         Judge.Verdict verdict = run(
-                name -> Screens.normal(name.equals("01-b") ? "a" : transport.shown),
+                number -> Screens.normal(number == 3 ? "a" : transport.shown),
                 new FakeClient[1], run, 2);
         assertEquals(1, verdict.exitCode());
         assertEquals("[{file=01-b.png, laterCaptureMatched=true}]", run[0].report().get("lateMatches").toString());
     }
 
     @Test
+    void failsAMatchingCaptureThatWasNotSynced() throws IOException {
+        synced = false;
+        Judge.Verdict verdict = run(number -> Screens.normal(transport.shown), new FakeClient[1], new SmokeRun[1], 2);
+        assertEquals(1, verdict.exitCode());
+        assertTrue(verdict.messages().toString().contains("synced is false"), verdict.messages().toString());
+    }
+
+    @Test
+    void failsAMatchingCaptureThatNeverSettled() throws IOException {
+        settled = false;
+        Judge.Verdict verdict = run(number -> Screens.normal(transport.shown), new FakeClient[1], new SmokeRun[1], 2);
+        assertEquals(1, verdict.exitCode());
+        assertTrue(verdict.messages().toString().contains("settled is false"), verdict.messages().toString());
+    }
+
+    @Test
     void failsWhenTheScreenNeverShowsTheMarkers() {
         SmokeException failure = assertThrows(SmokeException.class, () -> run(
-                name -> Screens.titleScreen(), new FakeClient[1], new SmokeRun[1], 2));
+                number -> Screens.titleScreen(), new FakeClient[1], new SmokeRun[1], 2));
         assertTrue(failure.getMessage().contains("gui region"), failure.getMessage());
     }
 
     @Test
     void stopsWaitingForAClientThatAnswersButNeverJoins() throws IOException {
-        try (FakeClient client = new FakeClient(out, name -> Screens.titleScreen());
-                ClientControl control = new ClientControl(client.port(), FakeClient.TOKEN)) {
+        try (FakeClient client = new FakeClient(number -> Screens.titleScreen());
+                ClientControl control = client.control()) {
             client.inWorld = false;
             SmokeRun run = new SmokeRun(spec, transport, control, out, () -> true,
                     new SmokeRun.Timeouts(Duration.ofHours(1), Duration.ofMillis(300), Duration.ofSeconds(2)));
+            SmokeException failure = assertThrows(SmokeException.class, () -> run.run(2));
+            assertTrue(failure.getMessage().contains("to be in the world"), failure.getMessage());
+        }
+    }
+
+    @Test
+    void keepsWaitingWhileTheTitleScreenRefusesTheHarness() throws IOException {
+        try (FakeClient client = new FakeClient(number -> Screens.titleScreen());
+                ClientControl control = client.control()) {
+            client.allowed = false;
+            SmokeRun run = new SmokeRun(spec, transport, control, out, () -> true,
+                    new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofMillis(300), Duration.ofSeconds(2)));
             SmokeException failure = assertThrows(SmokeException.class, () -> run.run(2));
             assertTrue(failure.getMessage().contains("to be in the world"), failure.getMessage());
         }

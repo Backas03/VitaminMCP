@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -52,10 +53,16 @@ final class StdinTransport implements Transport {
     }
 
     static StdinTransport start(List<String> command, Path directory, Path log, Duration boot) throws IOException {
-        Process process = new ProcessBuilder(command)
+        return start(command, directory, log, boot, Map.of());
+    }
+
+    static StdinTransport start(List<String> command, Path directory, Path log, Duration boot,
+            Map<String, String> environment) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(directory.toFile())
-                .redirectErrorStream(true)
-                .start();
+                .redirectErrorStream(true);
+        builder.environment().putAll(environment);
+        Process process = builder.start();
         StdinTransport transport = new StdinTransport(process, log);
         try {
             transport.readUntil("Done (", boot);

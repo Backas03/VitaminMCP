@@ -1,18 +1,24 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 final class SmokeMain {
+
+    private static final SmokeRun.Timeouts TIMEOUTS = new SmokeRun.Timeouts(
+            Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3));
+    private static final Duration PATIENCE = Duration.ofSeconds(8);
+    private static final Duration BOOT = Duration.ofMinutes(10);
+    private static final Duration MCP_REPLY = Duration.ofMinutes(3);
 
     private SmokeMain() {
     }
@@ -24,7 +30,7 @@ final class SmokeMain {
     private static int run() {
         try {
             Spec spec = Spec.load(Path.of(System.getProperty("smoke.spec")));
-            Settings settings = Settings.from(spec, System::getProperty, System.getenv());
+            Settings settings = Settings.from(spec, System::getProperty);
             return smoke(spec, settings);
         } catch (IOException | SmokeException | IllegalArgumentException e) {
             System.err.println("smoke: " + e.getMessage());
@@ -34,36 +40,114 @@ final class SmokeMain {
 
     static int smoke(Spec spec, Settings settings) throws IOException {
         SmokeRun.requireNoCaptures(settings.out());
-        Process client = null;
-        SmokeRun run = null;
-        try (ClientControl control = new ClientControl(settings.clientPort(), settings.clientToken());
-                Transport transport = transport(spec, settings)) {
+        return switch (settings.check()) {
+            case CAPTURE, CONTROL, ATTACH -> pictures(spec, settings);
+            case REFUSALS -> refusals(spec, settings);
+        };
+    }
+
+    private static int pictures(Spec spec, Settings settings) throws IOException {
+        boolean attach = settings.check() == Settings.Check.ATTACH;
+        Launcher launcher = new GradleLauncher(settings, TIMEOUTS.start());
+        try (Transport transport = attach
+                ? paper(spec, settings, settings.serverDirectory(), settings.serverPort(), agentPort(spec),
+                        "server.log", List.of())
+                : transport(spec, settings)) {
+            Map<String, Object> report = new LinkedHashMap<>();
+            SmokeRun run = null;
+            RunningClient client = null;
+            Mcp mcp = null;
             try {
-                client = settings.clientDirectory() == null ? null : launch(settings);
-                Process launched = client;
-                run = new SmokeRun(spec, transport, control, settings.out(),
-                        () -> launched == null || launched.isAlive(),
-                        new SmokeRun.Timeouts(
-                                Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3)));
-                return settings.control()
-                        ? controlled(spec, settings, transport, control, run, client)
+                client = launcher.start(new Launch(
+                        null, null, settings.server(), settings.pack(), null));
+                RunningClient launched = client;
+                Camera camera;
+                if (attach) {
+                    mcp = mcpServer(settings);
+                    camera = attached(spec, settings, mcp, client, report);
+                } else {
+                    camera = new DirectCamera(spec, transport, client.control());
+                }
+                run = new SmokeRun(spec, transport, client.control(), camera, settings.out(),
+                        launched::alive, TIMEOUTS);
+                run.report().putAll(report);
+                return settings.check() == Settings.Check.CONTROL
+                        ? controlled(spec, settings, transport, run, client)
                         : judged(settings, run.run(settings.shots()));
             } finally {
-                finish(settings, control, client, run);
+                if (mcp != null) {
+                    mcp.close();
+                }
+                finish(settings, client, run == null ? report : run.report());
             }
         }
     }
 
-    private static int controlled(Spec spec, Settings settings, Transport transport, ClientControl control,
-            SmokeRun run, Process client) throws IOException {
-        try (Desktop desktop = new RealDesktop(
-                () -> client == null ? Stream.empty() : client.toHandle().descendants())) {
-            ControlRun checks = new ControlRun(spec, transport, control, desktop,
-                    settings.out().resolve("extra"), run::takeAside, Duration.ofSeconds(8));
+    static Camera attached(Spec spec, Settings settings, Mcp mcp, RunningClient client,
+            Map<String, Object> report) {
+        Map<String, Object> started = Sessions.open(
+                mcp, "marker", agentPort(spec), settings.out().resolve("no-bot-runner"));
+        report.put("sessionClients", started.get("clients"));
+        report.put("sessionBots", started.get("bots"));
+        if (!Json.write(started.get("clients")).contains(client.instanceId())) {
+            throw new SmokeException("session_start does not list the client " + client.instanceId()
+                    + " in 'clients': " + Json.write(started.get("clients")));
+        }
+        return new McpCamera(spec, mcp, "marker", client, settings.home().resolve("shots"));
+    }
+
+    private static int controlled(Spec spec, Settings settings, Transport transport, SmokeRun run,
+            RunningClient client) throws IOException {
+        try (Desktop desktop = new RealDesktop(() -> client.process() == null
+                ? Stream.empty()
+                : client.process().toHandle().descendants())) {
+            ControlRun checks = new ControlRun(spec, transport, client.control(), desktop,
+                    settings.out().resolve("extra"), run::takeAside, PATIENCE);
             run.report().put("control", checks.report());
             int exit = judged(settings, run.run(settings.shots(), checks));
             return exit == 0 && !checks.passed() ? 1 : exit;
         }
+    }
+
+    private static int refusals(Spec spec, Settings settings) throws IOException {
+        List<RunningClient> started = new ArrayList<>();
+        Launcher gradle = new GradleLauncher(settings, TIMEOUTS.start());
+        Launcher launcher = launch -> {
+            RunningClient client = gradle.start(launch);
+            started.add(client);
+            return client;
+        };
+        RefusalsRun run = new RefusalsRun(spec, launcher, settings.out(), settings.pack(), settings.server(),
+                TIMEOUTS, PATIENCE);
+        try {
+            try (Transport transport = transport(spec, settings)) {
+                run.coveredAndKicked(transport, () -> new RealDesktop(() -> {
+                    Process process = started.getLast().process();
+                    return process == null ? Stream.empty() : process.toHandle().descendants();
+                }));
+                run.withoutPack(transport);
+                run.elsewhere(transport);
+            }
+            try (PackHost host = new PackHost(settings.pack());
+                    Transport transport = StdinTransport.start(
+                            paperCommand(settings, "-Xmx2G"),
+                            packServer(settings, host),
+                            settings.out().resolve("server-pack.log"),
+                            BOOT)) {
+                run.declinedPack(transport);
+            }
+        } finally {
+            summarize(settings, run.checks());
+        }
+        return run.checks().exitCode();
+    }
+
+    private static Path packServer(Settings settings, PackHost host) throws IOException {
+        Path directory = settings.serverDirectory().resolveSibling(
+                settings.serverDirectory().getFileName() + "-pack");
+        ServerDirectory.prepare(directory, settings.server(), settings.eula(),
+                List.of("require-resource-pack=true", "resource-pack=" + host.url()));
+        return directory;
     }
 
     private static int judged(Settings settings, Judge.Verdict verdict) throws IOException {
@@ -72,25 +156,40 @@ final class SmokeMain {
         return verdict.exitCode();
     }
 
-    private static void finish(Settings settings, ClientControl control, Process client, SmokeRun run)
+    private static void finish(Settings settings, RunningClient client, Map<String, Object> report)
             throws IOException {
-        if (client != null && run != null) {
-            run.report().put("memory", ProcessMemory.of(client.toHandle()));
-        }
-        if (run != null) {
-            run.report().put("mc", settings.mc());
-            String report = Json.write(run.report());
-            Files.writeString(settings.out().resolve("smoke.json"), report);
-            System.out.println("smoke: " + report);
-        }
-        try {
-            control.quit();
-        } catch (SmokeException e) {
-            System.err.println("smoke: " + e.getMessage());
+        if (client != null && client.process() != null) {
+            report.put("memory", ProcessMemory.of(client.process().toHandle()));
         }
         if (client != null) {
-            stop(client);
+            report.put("mc", settings.mc());
+            write(settings, report);
+            client.close();
         }
+    }
+
+    private static void summarize(Settings settings, Checks checks) throws IOException {
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("mc", settings.mc());
+        report.put("checks", checks.results());
+        report.put("failed", checks.failed());
+        write(settings, report);
+    }
+
+    private static void write(Settings settings, Map<String, Object> report) throws IOException {
+        String text = Json.write(report);
+        Files.writeString(settings.out().resolve("smoke.json"), text);
+        System.out.println("smoke: " + text);
+    }
+
+    private static int agentPort(Spec spec) {
+        return Guard.port(spec.integer("run", "agentTransport", "mcpPort"));
+    }
+
+    private static Mcp mcpServer(Settings settings) {
+        return McpClient.start(
+                List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
+                settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY);
     }
 
     private static Transport transport(Spec spec, Settings settings) throws IOException {
@@ -99,50 +198,31 @@ final class SmokeMain {
             Path root = home == null || home.isBlank()
                     ? Path.of(System.getProperty("user.home"), ".vitaminmcp")
                     : Path.of(home);
-            return AgentTransport.fromHandshake(root, spec.integer("run", "agentTransport", "mcpPort"));
+            return AgentTransport.fromHandshake(root, agentPort(spec));
         }
         ServerDirectory.prepare(settings.serverDirectory(), settings.server(), settings.eula());
         return StdinTransport.start(
-                List.of(settings.serverJava(), "-Xmx2G", "-jar", settings.serverJar().toString(), "nogui"),
+                paperCommand(settings, "-Xmx2G"),
                 settings.serverDirectory(),
                 settings.out().resolve("server.log"),
-                Duration.ofMinutes(10));
+                BOOT);
     }
 
-    private static Process launch(Settings settings) throws IOException {
-        boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
-        List<String> command = new ArrayList<>();
-        command.add(settings.clientDirectory().resolve(windows ? "gradlew.bat" : "gradlew").toString());
-        command.add("--no-daemon");
-        command.add(":" + settings.mc() + ":markerClient");
-        Map<String, String> properties = Map.of(
-                "marker.server", settings.server(),
-                "marker.out", settings.out().toString(),
-                "marker.port", Integer.toString(settings.clientPort()),
-                "marker.token", settings.clientToken(),
-                "marker.pack", String.valueOf(settings.pack()));
-        properties.forEach((name, value) -> command.add("-P" + name + "=" + value));
-        File log = settings.out().resolve("client.log").toFile();
-        ProcessBuilder builder = new ProcessBuilder(command)
-                .directory(settings.clientDirectory().toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(log);
-        builder.environment().remove("MARKER_TOKEN");
-        if (settings.clientJavaHome() != null) {
-            builder.environment().put("JAVA_HOME", settings.clientJavaHome().toString());
-        }
-        return builder.start();
+    private static Transport paper(Spec spec, Settings settings, Path directory, int port, int agentPort,
+            String log, List<String> properties) throws IOException {
+        ServerDirectory.prepare(directory, "127.0.0.1:" + port, settings.eula(), properties);
+        byte[] token = new byte[24];
+        new SecureRandom().nextBytes(token);
+        ServerDirectory.installAgent(directory, settings.agentJar(), agentPort, HexFormat.of().formatHex(token));
+        return StdinTransport.start(
+                paperCommand(settings, "-Xmx2G"),
+                directory,
+                settings.out().resolve(log),
+                BOOT,
+                Map.of("VITAMINMCP_HOME", settings.home().toString()));
     }
 
-    private static void stop(Process client) {
-        try {
-            if (!client.waitFor(2, TimeUnit.MINUTES)) {
-                client.descendants().forEach(ProcessHandle::destroyForcibly);
-                client.destroyForcibly();
-            }
-        } catch (InterruptedException e) {
-            client.destroyForcibly();
-            Thread.currentThread().interrupt();
-        }
+    private static List<String> paperCommand(Settings settings, String heap) {
+        return List.of(settings.serverJava(), heap, "-jar", settings.serverJar().toString(), "nogui");
     }
 }

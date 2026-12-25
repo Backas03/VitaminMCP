@@ -1,6 +1,8 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import com.sun.net.httpserver.HttpServer;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -8,72 +10,157 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
-import java.awt.image.BufferedImage;
+import java.util.UUID;
+import java.util.function.IntFunction;
+import javax.imageio.ImageIO;
 
 final class FakeClient implements AutoCloseable {
 
     static final String TOKEN = "test-token";
 
-    final List<String> captures = new ArrayList<>();
-    private final HttpServer server;
+    final String instanceId = UUID.randomUUID().toString();
     final List<String> inputs = new ArrayList<>();
-    boolean inWorld = true;
-    boolean focused;
-    boolean minimized;
-    String refusal;
-    String openScreen;
+    volatile int screenshots;
+    volatile int quits;
+    volatile String phase = "play";
+    volatile boolean inWorld = true;
+    volatile boolean focused;
+    volatile boolean minimized;
+    volatile boolean allowed = true;
+    volatile boolean synced = true;
+    volatile boolean settled = true;
+    volatile boolean leaksWhenNotAllowed;
+    volatile boolean ignoresToken;
+    volatile boolean ignoresOrigin;
+    volatile String typed = "localhost";
+    volatile String refusal;
+    volatile String openScreen;
     volatile String pointingAtBlock;
+    volatile Runnable onInput = () -> {
+    };
+    private final HttpServer server;
     private long frame;
 
-    FakeClient(Path out, Function<String, BufferedImage> screen) throws IOException {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    FakeClient(IntFunction<BufferedImage> screen) throws IOException {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             int status = 200;
             Object reply = Map.of();
-            if (!("Bearer " + TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+            if (!ignoresToken
+                    && !("Bearer " + TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
                 status = 401;
-            } else if (exchange.getRequestURI().getPath().equals("/state")) {
-                frame += 7;
-                Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
-                        "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
-                state.put("pointingAtBlock", pointingAtBlock);
-                reply = state;
-            } else if (exchange.getRequestURI().getPath().equals("/input")) {
-                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                reply = error("unauthorized");
+            } else if (!ignoresOrigin && exchange.getRequestHeaders().containsKey("Origin")) {
+                status = 403;
+                reply = error("origin_not_allowed");
+            } else if (path.equals("/v1/hello")) {
+                reply = hello();
+            } else if (!allowed) {
+                status = 403;
+                reply = Fixtures.read("error-server-not-allowed");
+            } else if (path.equals("/harness/state")) {
+                reply = state();
+            } else if (path.equals("/harness/input")) {
                 inputs.add(body);
-                if (body.contains("key.mouse.left") && openScreen == null) {
-                    pointingAtBlock = null;
-                }
-                if (body.contains("key.keyboard.e")) {
-                    openScreen = openScreen == null ? "Crafting" : null;
-                }
-                Map<String, Object> outcome = new HashMap<>(Map.of("ticks", 1));
-                outcome.put("screen", openScreen);
-                reply = outcome;
-            } else if (exchange.getRequestURI().getPath().equals("/capture") && minimized) {
+                reply = input(body);
+                onInput.run();
+            } else if (path.equals("/harness/quit")) {
+                quits++;
+            } else if (path.equals("/v1/screenshot") && minimized) {
                 status = 409;
-                reply = Map.of("error", refusal);
-            } else if (exchange.getRequestURI().getPath().equals("/capture")) {
-                String name = exchange.getRequestURI().getQuery().substring("name=".length());
-                captures.add(name);
-                Path file = Files.createDirectories(out).resolve(name + ".png");
-                Screens.save(screen.apply(name), file);
-                reply = Map.of("file", file.toString(), "frame", ++frame, "width", 1280, "height", 720);
+                reply = error(refusal);
+            } else if (path.equals("/v1/screenshot")) {
+                reply = screenshot(screen.apply(++screenshots));
+            } else {
+                status = 404;
+                reply = error("not_found");
             }
-            byte[] body = Json.write(reply).getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status, body.length);
-            exchange.getResponseBody().write(body);
+            byte[] bytes = Json.write(reply).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
             exchange.close();
         });
         server.start();
     }
 
+    private static Map<String, Object> error(String code) {
+        return Map.of("error", code, "message", "refused: " + code);
+    }
+
+    private Map<String, Object> hello() {
+        Map<String, Object> hello = Fixtures.read(allowed ? "hello-play" : "hello-not-allowed");
+        hello.put("instanceId", instanceId);
+        hello.put("phase", phase);
+        if (allowed) {
+            Map<String, Object> where = new LinkedHashMap<>(Json.object(hello.get("server")));
+            where.put("typed", typed);
+            hello.put("server", where);
+        } else if (leaksWhenNotAllowed) {
+            hello.put("player", Map.of("name", "MarkerClient", "uuid", "x"));
+        }
+        return hello;
+    }
+
+    private Map<String, Object> state() {
+        frame += 7;
+        Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
+                "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
+        state.put("pointingAtBlock", pointingAtBlock);
+        state.put("screen", phase.equals("configuration") ? "Server Resource Pack" : null);
+        return state;
+    }
+
+    private Map<String, Object> input(String body) {
+        if (body.contains("key.mouse.left") && openScreen == null) {
+            pointingAtBlock = null;
+        }
+        if (body.contains("key.keyboard.e\"")) {
+            openScreen = openScreen == null ? "Crafting" : null;
+        }
+        Map<String, Object> outcome = new HashMap<>(Map.of("ticks", 1));
+        outcome.put("screen", openScreen);
+        return outcome;
+    }
+
+    private Map<String, Object> screenshot(BufferedImage image) throws IOException {
+        boolean disconnected = phase.equals("disconnected");
+        Map<String, Object> reply = Fixtures.read(disconnected ? "screenshot-disconnected" : "screenshot-settled");
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", png);
+        reply.put("png", Base64.getEncoder().encodeToString(png.toByteArray()));
+        reply.put("width", image.getWidth());
+        reply.put("height", image.getHeight());
+        reply.put("focused", focused);
+        if (!disconnected) {
+            reply.put("synced", synced);
+            reply.put("screen", openScreen);
+        }
+        reply.put("settled", settled);
+        return reply;
+    }
+
     int port() {
         return server.getAddress().getPort();
+    }
+
+    ClientControl control() {
+        return new ClientControl(port(), TOKEN);
+    }
+
+    RunningClient running() {
+        return new RunningClient(control(), instanceId, null);
+    }
+
+    void announce(Path home) throws IOException {
+        Files.writeString(Files.createDirectories(home.resolve("clients")).resolve(instanceId + ".properties"),
+                "instance-id=" + instanceId + "\nport=" + port() + "\ntoken=" + TOKEN + "\nwire=1\n");
     }
 
     @Override

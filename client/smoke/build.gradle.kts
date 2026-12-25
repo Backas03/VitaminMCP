@@ -27,6 +27,7 @@ tasks.withType<JavaCompile>().configureEach {
 val testPack = layout.projectDirectory.dir("../test-pack")
 val specFile = testPack.file("marker-spec.json").asFile
 val formatsFile = testPack.file("pack-formats.json").asFile
+val fixtures = layout.projectDirectory.dir("../../contract/src/test/resources/client-wire").asFile
 val packFile = testPack.file("build/vitaminmcp-marker.zip").asFile
 
 fun forwarded(name: String): String? =
@@ -36,7 +37,9 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("smoke.spec", specFile.absolutePath)
     systemProperty("smoke.formats", formatsFile.absolutePath)
+    systemProperty("smoke.fixtures", fixtures.absolutePath)
     inputs.files(specFile, formatsFile)
+    inputs.dir(fixtures)
     testLogging {
         events("failed", "skipped")
     }
@@ -63,7 +66,8 @@ tasks.register<JavaExec>("smoke") {
     systemProperty("marker.pack", packFile.absolutePath)
     listOf(
         "mc", "shots", "checks", "commands", "eula",
-        "marker.server", "marker.out", "marker.port", "marker.token", "marker.pack",
-        "server.jar", "server.dir", "server.java", "client.dir", "client.java.home"
+        "marker.server", "marker.out", "marker.pack",
+        "server.jar", "server.dir", "server.java", "client.dir", "client.java.home",
+        "mcp.jar", "agent.jar"
     ).forEach { name -> forwarded(name)?.let { systemProperty(name, it) } }
 }

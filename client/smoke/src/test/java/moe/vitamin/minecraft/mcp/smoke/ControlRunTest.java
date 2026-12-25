@@ -31,113 +31,40 @@ class ControlRunTest {
     private FakeClient game;
     private String refusal = "not_rendering";
 
-    private final class FakeTransport implements Transport {
-        @Override
-        public void run(List<String> commands) {
-            if (blockAppears && commands.contains("setblock 0 151 2 minecraft:dirt")) {
-                game.pointingAtBlock = "0 151 2";
-            }
-        }
-
-        @Override
-        public void awaitPlayer(String name) {
-        }
-
-        @Override
-        public void awaitPlayerAt(String name, double x, double y, double z) {
-        }
-
-        @Override
-        public void awaitBlock(int x, int y, int z, String block) {
-        }
-
-        @Override
-        public void awaitTicks(int ticks) {
-        }
-
-        @Override
-        public boolean reaches(String condition, Duration within) {
-            return server.test(condition);
-        }
-
-        @Override
-        public void close() {
-        }
-    }
-
-    private final class FakeDesktop implements Desktop {
-        private final FakeClient client;
-        private boolean covered;
-
-        private FakeDesktop(FakeClient client) {
-            this.client = client;
-            client.focused = true;
-        }
-
-        @Override
-        public void cover() {
-            coversOpened++;
-            covered = covers && coversOpened >= coversNeeded;
-        }
-
-        @Override
-        public void takeFocus() {
-            client.focused = !takesFocus;
-        }
-
-        @Override
-        public boolean covered() {
-            return covered;
-        }
-
-        @Override
-        public void photograph(Path file) {
-        }
-
-        @Override
-        public String focusHolder() {
-            return client.focused ? "game" : "cover";
-        }
-
-        @Override
-        public void dumpGameThreads() {
-            dumped = true;
-        }
-
-        @Override
-        public boolean canMinimize() {
-            return canMinimize;
-        }
-
-        @Override
-        public void minimize() {
-            client.refusal = refusal;
-            client.minimized = true;
-        }
-
-        @Override
-        public void restore() {
-            client.minimized = false;
-        }
-
-        @Override
-        public void close() {
-        }
-    }
-
     private ControlRun check() throws IOException {
-        try (FakeClient client = new FakeClient(out, name -> Screens.titleScreen());
-                ClientControl control = new ClientControl(client.port(), FakeClient.TOKEN)) {
+        try (FakeClient client = new FakeClient(number -> Screens.titleScreen());
+                ClientControl control = client.control()) {
             game = client;
             FakeDesktop desktop = new FakeDesktop(client);
-            ControlRun run = new ControlRun(Screens.spec(), new FakeTransport(), control, desktop,
-                    out.resolve("extra"), control::capture, Duration.ofMillis(200));
-            run.beforeCaptures();
-            if (uncoversLater) {
-                desktop.covered = false;
+            desktop.covers = covers;
+            desktop.coversNeeded = coversNeeded;
+            desktop.takesFocus = takesFocus;
+            desktop.canMinimize = canMinimize;
+            desktop.refusal = refusal;
+            FakeTransport transport = new FakeTransport();
+            transport.reaches = server;
+            transport.onCommand = command -> {
+                if (blockAppears && command.equals("setblock 0 151 2 minecraft:dirt")) {
+                    client.pointingAtBlock = "0 151 2";
+                }
+            };
+            ControlRun run = new ControlRun(Screens.spec(), transport, control, desktop, out.resolve("extra"),
+                    name -> {
+                        Path file = out.resolve("extra").resolve(name + ".png");
+                        control.capture(file);
+                        return file;
+                    }, Duration.ofMillis(200));
+            try {
+                run.beforeCaptures();
+                if (uncoversLater) {
+                    desktop.covered = false;
+                }
+                run.afterCaptures();
+                return run;
+            } finally {
+                coversOpened = desktop.coversOpened;
+                dumped = desktop.dumped;
             }
-            run.afterCaptures();
-            return run;
         }
     }
 
