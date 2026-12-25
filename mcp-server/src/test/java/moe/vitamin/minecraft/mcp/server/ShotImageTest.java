@@ -3,10 +3,15 @@ package moe.vitamin.minecraft.mcp.server;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.CRC32;
+import java.util.zip.DeflaterOutputStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
@@ -66,6 +71,46 @@ class ShotImageTest {
                 new ShotImage.Region(1, 0, Integer.MAX_VALUE, 1)}) {
             assertThrows(IllegalArgumentException.class, () -> shown(100, 100, region));
         }
+    }
+
+    @Test
+    void aBloatedTextChunkIsNeverUnpacked() throws IOException {
+        byte[] plain = png(4, 4);
+        byte[] bomb = chunk("zTXt", compressedText(768));
+        int afterHeader = 8 + 25;
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        png.write(plain, 0, afterHeader);
+        png.write(bomb);
+        png.write(plain, afterHeader, plain.length - afterHeader);
+        assertTrue(png.size() < 2_000_000, "size " + png.size());
+
+        assertEquals(4, ShotImage.decode(png.toByteArray()).getWidth());
+    }
+
+    private static byte[] compressedText(int mebibytes) throws IOException {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        data.write(new byte[] {'k', 0, 0});
+        byte[] block = new byte[1024 * 1024];
+        try (DeflaterOutputStream deflate = new DeflaterOutputStream(data)) {
+            for (int i = 0; i < mebibytes; i++) {
+                deflate.write(block);
+            }
+        }
+        return data.toByteArray();
+    }
+
+    private static byte[] chunk(String type, byte[] data) throws IOException {
+        byte[] name = type.getBytes(StandardCharsets.US_ASCII);
+        CRC32 crc = new CRC32();
+        crc.update(name);
+        crc.update(data);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.writeInt(data.length);
+        out.write(name);
+        out.write(data);
+        out.writeInt((int) crc.getValue());
+        return bytes.toByteArray();
     }
 
     @Test

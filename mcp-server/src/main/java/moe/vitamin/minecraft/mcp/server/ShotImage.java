@@ -45,7 +45,7 @@ final class ShotImage {
                 if (!"png".equalsIgnoreCase(reader.getFormatName())) {
                     throw new IllegalStateException("internal: the client's image is not a PNG");
                 }
-                reader.setInput(input);
+                reader.setInput(input, true, true);
                 if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_PIXELS) {
                     throw new IllegalStateException(
                             "image_too_large: the client's image has too many pixels");
