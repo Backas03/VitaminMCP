@@ -18,6 +18,7 @@ final class ControlRun implements SmokeRun.Stage {
 
     private static final String LEFT = "key.mouse.left";
     private static final String INVENTORY = "key.keyboard.e";
+    private static final String TARGET = "0 151 2";
     private static final int[] HOTBAR_SLOT = {496, 494};
     private static final int[] BACKPACK_SLOT = {496, 378};
     private static final String STONE_IN_BACKPACK = "container.9 minecraft:stone";
@@ -114,13 +115,16 @@ final class ControlRun implements SmokeRun.Stage {
 
     private String breakBlock() {
         stand(0.5);
-        transport.run(List.of("setblock 0 151 2 minecraft:dirt"));
-        transport.awaitTicks(2);
-        client.input(List.of(pause(3), press(LEFT, 25), pause(2)));
-        String failure = unless("block 0 151 2 minecraft:air");
-        if (failure != null) {
-            transport.run(List.of("setblock 0 151 2 minecraft:air"));
+        transport.run(List.of("setblock " + TARGET + " minecraft:dirt"));
+        Await.until("the game to point at the block", patience, () -> pointingAt(TARGET) ? true : null);
+        client.input(List.of(press(LEFT, 25), pause(2)));
+        String failure = unless("block " + TARGET + " minecraft:air");
+        if (failure == null) {
+            Await.until("the game to see the block gone", patience, () -> pointingAt(TARGET) ? null : true);
+            return null;
         }
+        failure += ", the game points at " + client.state().get("pointingAtBlock");
+        transport.run(List.of("setblock " + TARGET + " minecraft:air"));
         return failure;
     }
 
@@ -189,6 +193,10 @@ final class ControlRun implements SmokeRun.Stage {
 
     private boolean focused() {
         return stateIs("focused");
+    }
+
+    private boolean pointingAt(String block) {
+        return block.equals(client.state().get("pointingAtBlock"));
     }
 
     private boolean stateIs(String field) {

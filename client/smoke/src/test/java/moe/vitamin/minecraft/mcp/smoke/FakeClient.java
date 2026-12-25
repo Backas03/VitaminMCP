@@ -26,6 +26,7 @@ final class FakeClient implements AutoCloseable {
     boolean minimized;
     String refusal;
     String openScreen;
+    volatile String pointingAtBlock;
     private long frame;
 
     FakeClient(Path out, Function<String, BufferedImage> screen) throws IOException {
@@ -37,11 +38,16 @@ final class FakeClient implements AutoCloseable {
                 status = 401;
             } else if (exchange.getRequestURI().getPath().equals("/state")) {
                 frame += 7;
-                reply = Map.of("inWorld", inWorld, "reloading", false, "frame", frame, "renderer", "fake renderer",
-                        "focused", focused, "minimized", minimized);
+                Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
+                        "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
+                state.put("pointingAtBlock", pointingAtBlock);
+                reply = state;
             } else if (exchange.getRequestURI().getPath().equals("/input")) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 inputs.add(body);
+                if (body.contains("key.mouse.left") && openScreen == null) {
+                    pointingAtBlock = null;
+                }
                 if (body.contains("key.keyboard.e")) {
                     openScreen = openScreen == null ? "Crafting" : null;
                 }

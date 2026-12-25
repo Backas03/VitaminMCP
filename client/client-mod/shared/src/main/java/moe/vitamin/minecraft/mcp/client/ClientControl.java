@@ -15,6 +15,7 @@ import moe.vitamin.minecraft.mcp.client.control.ControlServer;
 import moe.vitamin.minecraft.mcp.client.control.ControlSettings;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
+import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameInput;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
@@ -75,6 +76,7 @@ public final class ClientControl implements GameControl {
                 GameWindow.minimized(),
                 minecraft.getOverlay() != null,
                 terrainReady,
+                Crosshair.block(),
                 frame,
                 renderer);
         captures.frameFinished(state);

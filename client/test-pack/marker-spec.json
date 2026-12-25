@@ -526,6 +526,7 @@
         "minimized": "boolean",
         "reloading": "boolean",
         "terrainReady": "boolean; false while the world around the player is still being drawn",
+        "pointingAtBlock": "\"x y z\" of the block under the crosshair, null when none",
         "frame": "number",
         "renderer": "GL_RENDERER"
       },

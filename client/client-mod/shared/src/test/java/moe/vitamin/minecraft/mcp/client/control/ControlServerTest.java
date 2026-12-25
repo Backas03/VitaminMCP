@@ -48,7 +48,8 @@ class ControlServerTest {
         Response response = authorized("GET", "/state", "");
         assertEquals(200, response.status);
         assertEquals("{\"inWorld\":true,\"screen\":null,\"focused\":false,\"minimized\":false,"
-                + "\"reloading\":false,\"terrainReady\":false,\"frame\":42,\"renderer\":\"Test GPU\"}", response.body);
+                + "\"reloading\":false,\"terrainReady\":false,\"pointingAtBlock\":null,"
+                + "\"frame\":42,\"renderer\":\"Test GPU\"}", response.body);
     }
 
     @Test
@@ -205,7 +206,7 @@ class ControlServerTest {
 
         @Override
         public GameState state() {
-            return new GameState(true, null, false, false, false, false, frame.getAndIncrement(), "Test GPU");
+            return new GameState(true, null, false, false, false, false, null, frame.getAndIncrement(), "Test GPU");
         }
 
         @Override

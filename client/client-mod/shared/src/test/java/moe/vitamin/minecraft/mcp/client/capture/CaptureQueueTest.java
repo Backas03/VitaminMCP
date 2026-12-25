@@ -18,11 +18,11 @@ import org.junit.jupiter.api.Test;
 class CaptureQueueTest {
 
     private static final Path FILE = Path.of("01-a.png");
-    private static final GameState PLAYING = new GameState(true, null, true, false, false, true, 0, "gpu");
-    private static final GameState DRAWING = new GameState(true, null, true, false, false, false, 0, "gpu");
-    private static final GameState TITLE = new GameState(false, "Title", true, false, false, true, 0, "gpu");
-    private static final GameState MINIMIZED = new GameState(true, null, false, true, false, true, 0, "gpu");
-    private static final GameState RELOADING = new GameState(false, null, true, false, true, false, 0, "gpu");
+    private static final GameState PLAYING = new GameState(true, null, true, false, false, true, null, 0, "gpu");
+    private static final GameState DRAWING = new GameState(true, null, true, false, false, false, null, 0, "gpu");
+    private static final GameState TITLE = new GameState(false, "Title", true, false, false, true, null, 0, "gpu");
+    private static final GameState MINIMIZED = new GameState(true, null, false, true, false, true, null, 0, "gpu");
+    private static final GameState RELOADING = new GameState(false, null, true, false, true, false, null, 0, "gpu");
 
     private final List<Long> grabbed = new ArrayList<>();
     private final CaptureQueue queue = new CaptureQueue((file, frame, result) -> {

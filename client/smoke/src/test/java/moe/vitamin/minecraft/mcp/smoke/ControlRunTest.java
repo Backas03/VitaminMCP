@@ -25,11 +25,16 @@ class ControlRunTest {
     private boolean uncoversLater;
     private boolean canMinimize;
     private boolean dumped;
+    private boolean blockAppears = true;
+    private FakeClient game;
     private String refusal = "not_rendering";
 
     private final class FakeTransport implements Transport {
         @Override
         public void run(List<String> commands) {
+            if (blockAppears && commands.contains("setblock 0 151 2 minecraft:dirt")) {
+                game.pointingAtBlock = "0 151 2";
+            }
         }
 
         @Override
@@ -111,6 +116,7 @@ class ControlRunTest {
     private ControlRun check() throws IOException {
         try (FakeClient client = new FakeClient(out, name -> Screens.titleScreen());
                 ClientControl control = new ClientControl(client.port(), FakeClient.TOKEN)) {
+            game = client;
             FakeDesktop desktop = new FakeDesktop(client);
             ControlRun run = new ControlRun(Screens.spec(), new FakeTransport(), control, desktop,
                     out.resolve("extra"), control::capture, Duration.ofMillis(200));
@@ -144,6 +150,13 @@ class ControlRunTest {
         assertFalse(run.passed());
         assertEquals(ControlRun.ATTEMPTS - 1, passes(run, "breakBlock"));
         assertEquals(ControlRun.ATTEMPTS, passes(run, "walk"));
+    }
+
+    @Test
+    void doesNotSwingBeforeTheGameSeesTheBlock() {
+        blockAppears = false;
+        SmokeException failure = assertThrows(SmokeException.class, this::check);
+        assertTrue(failure.getMessage().contains("point at the block"), failure.getMessage());
     }
 
     @Test
