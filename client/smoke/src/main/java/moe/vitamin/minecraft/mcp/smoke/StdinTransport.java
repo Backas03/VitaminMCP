@@ -111,9 +111,25 @@ final class StdinTransport implements Transport {
         }
     }
 
+    @Override
+    public boolean reaches(String condition, Duration within) {
+        long deadline = System.nanoTime() + within.toNanos();
+        do {
+            List<String> output = exchange("execute if " + condition);
+            Transport.rejectFailure(condition, output);
+            if (passed(output)) {
+                return true;
+            }
+        } while (System.nanoTime() - deadline < 0);
+        return false;
+    }
+
     private void awaitPass(String command) {
-        Await.until(command, REPLY, () ->
-                exchange(command).stream().anyMatch(line -> line.contains("Test passed")) ? true : null);
+        Await.until(command, REPLY, () -> passed(exchange(command)) ? true : null);
+    }
+
+    private static boolean passed(List<String> output) {
+        return output.stream().anyMatch(line -> line.contains("Test passed"));
     }
 
     private long gameTime() {

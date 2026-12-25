@@ -45,16 +45,30 @@ final class AgentTransport implements Transport {
 
     @Override
     public void run(List<String> commands) {
-        for (String command : commands) {
-            Map<String, Object> result = call("command_exec", Map.of("command", command));
-            List<String> output = result.get("output") == null
-                    ? List.of()
-                    : Json.array(result.get("output")).stream().map(String::valueOf).toList();
-            if (!Boolean.TRUE.equals(result.get("dispatched"))) {
-                throw new SmokeException("command refused: " + command + " -> " + result.get("reason"));
+        commands.forEach(this::execute);
+    }
+
+    @Override
+    public boolean reaches(String condition, Duration within) {
+        long deadline = System.nanoTime() + within.toNanos();
+        do {
+            if (execute("execute if " + condition).stream().anyMatch(line -> line.contains("Test passed"))) {
+                return true;
             }
-            Transport.rejectFailure(command, output);
+        } while (System.nanoTime() - deadline < 0);
+        return false;
+    }
+
+    private List<String> execute(String command) {
+        Map<String, Object> result = call("command_exec", Map.of("command", command));
+        List<String> output = result.get("output") == null
+                ? List.of()
+                : Json.array(result.get("output")).stream().map(String::valueOf).toList();
+        if (!Boolean.TRUE.equals(result.get("dispatched"))) {
+            throw new SmokeException("command refused: " + command + " -> " + result.get("reason"));
         }
+        Transport.rejectFailure(command, output);
+        return output;
     }
 
     @Override

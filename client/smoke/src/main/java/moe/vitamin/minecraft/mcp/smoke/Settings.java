@@ -19,7 +19,8 @@ record Settings(
         String serverJava,
         boolean eula,
         Path clientDirectory,
-        Path clientJavaHome) {
+        Path clientJavaHome,
+        boolean control) {
 
     static Settings from(Spec spec, Function<String, String> property, Map<String, String> environment) {
         String mc = required(property, "mc");
@@ -50,7 +51,16 @@ record Settings(
                 or(property.apply("server.java"), "java"),
                 "true".equals(property.apply("eula")),
                 path(property.apply("client.dir")),
-                path(property.apply("client.java.home")));
+                path(property.apply("client.java.home")),
+                control(or(property.apply("checks"), "capture")));
+    }
+
+    private static boolean control(String checks) {
+        return switch (checks) {
+            case "capture" -> false;
+            case "control" -> true;
+            default -> throw new IllegalArgumentException("checks must be capture or control");
+        };
     }
 
     private static String required(Function<String, String> property, String name) {

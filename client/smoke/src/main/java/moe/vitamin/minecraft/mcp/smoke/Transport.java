@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
+import java.time.Duration;
 import java.util.List;
 
 interface Transport extends AutoCloseable {
@@ -13,6 +14,8 @@ interface Transport extends AutoCloseable {
     void awaitBlock(int x, int y, int z, String block);
 
     void awaitTicks(int ticks);
+
+    boolean reaches(String condition, Duration within);
 
     @Override
     void close();

@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -19,7 +20,12 @@ final class FakeClient implements AutoCloseable {
 
     final List<String> captures = new ArrayList<>();
     private final HttpServer server;
+    final List<String> inputs = new ArrayList<>();
     boolean inWorld = true;
+    boolean focused;
+    boolean minimized;
+    String refusal;
+    String openScreen;
     private long frame;
 
     FakeClient(Path out, Function<String, BufferedImage> screen) throws IOException {
@@ -31,7 +37,20 @@ final class FakeClient implements AutoCloseable {
                 status = 401;
             } else if (exchange.getRequestURI().getPath().equals("/state")) {
                 frame += 7;
-                reply = Map.of("inWorld", inWorld, "reloading", false, "frame", frame, "renderer", "fake renderer");
+                reply = Map.of("inWorld", inWorld, "reloading", false, "frame", frame, "renderer", "fake renderer",
+                        "focused", focused, "minimized", minimized);
+            } else if (exchange.getRequestURI().getPath().equals("/input")) {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                inputs.add(body);
+                if (body.contains("key.keyboard.e")) {
+                    openScreen = openScreen == null ? "Crafting" : null;
+                }
+                Map<String, Object> outcome = new HashMap<>(Map.of("ticks", 1));
+                outcome.put("screen", openScreen);
+                reply = outcome;
+            } else if (exchange.getRequestURI().getPath().equals("/capture") && minimized) {
+                status = 409;
+                reply = Map.of("error", refusal);
             } else if (exchange.getRequestURI().getPath().equals("/capture")) {
                 String name = exchange.getRequestURI().getQuery().substring("name=".length());
                 captures.add(name);

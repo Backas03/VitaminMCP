@@ -1,0 +1,153 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import java.awt.AWTException;
+import java.awt.Color;
+import java.awt.EventQueue;
+import java.awt.GraphicsEnvironment;
+import java.awt.Rectangle;
+import java.awt.Robot;
+import java.awt.event.InputEvent;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import javax.imageio.ImageIO;
+import javax.swing.JFrame;
+
+final class RealDesktop implements Desktop {
+
+    private static final Color COVER = new Color(255, 128, 0);
+    private static final int TOLERANCE = 40;
+    private static final int MINIMIZE = 6;
+    private static final int RESTORE = 9;
+
+    private final Supplier<Stream<ProcessHandle>> ownProcesses;
+    private final Rectangle screen;
+    private final Robot robot;
+    private JFrame cover;
+
+    RealDesktop(Supplier<Stream<ProcessHandle>> ownProcesses) {
+        this.ownProcesses = ownProcesses;
+        this.screen = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .getDefaultScreenDevice().getDefaultConfiguration().getBounds();
+        try {
+            this.robot = new Robot();
+        } catch (AWTException e) {
+            throw new SmokeException("cannot drive this desktop: " + e);
+        }
+    }
+
+    @Override
+    public void cover() {
+        onEventThread(() -> {
+            cover = new JFrame("VitaminMCP cover");
+            cover.setUndecorated(true);
+            cover.setAlwaysOnTop(true);
+            cover.setBounds(screen);
+            cover.getContentPane().setBackground(COVER);
+            cover.setVisible(true);
+            cover.toFront();
+            cover.requestFocus();
+        });
+        robot.waitForIdle();
+        robot.mouseMove((int) screen.getCenterX(), (int) screen.getCenterY());
+        robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+        robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+        robot.waitForIdle();
+    }
+
+    @Override
+    public boolean covered() {
+        for (int column = 1; column <= 5; column++) {
+            for (int row = 1; row <= 5; row++) {
+                Color seen = robot.getPixelColor(
+                        screen.x + screen.width * column / 6, screen.y + screen.height * row / 6);
+                if (Math.abs(seen.getRed() - COVER.getRed()) > TOLERANCE
+                        || Math.abs(seen.getGreen() - COVER.getGreen()) > TOLERANCE
+                        || Math.abs(seen.getBlue() - COVER.getBlue()) > TOLERANCE) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public void photograph(Path file) {
+        try {
+            Files.createDirectories(file.getParent());
+            ImageIO.write(robot.createScreenCapture(screen), "png", file.toFile());
+        } catch (IOException e) {
+            throw new SmokeException("cannot write " + file + ": " + e);
+        }
+    }
+
+    @Override
+    public boolean canMinimize() {
+        return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows")
+                && ownProcesses.get().findAny().isPresent();
+    }
+
+    @Override
+    public void minimize() {
+        showGame(MINIMIZE);
+    }
+
+    @Override
+    public void restore() {
+        showGame(RESTORE);
+    }
+
+    @Override
+    public void close() {
+        if (cover != null) {
+            onEventThread(cover::dispose);
+        }
+    }
+
+    private void showGame(int command) {
+        String ids = ownProcesses.get().map(process -> Long.toString(process.pid())).collect(Collectors.joining(","));
+        String script = """
+                Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr window, int command);'
+                $game = Get-Process -Id %s -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'Minecraft*' } | Select-Object -First 1
+                if (-not $game) { exit 3 }
+                [void][Native.Window]::ShowWindowAsync($game.MainWindowHandle, %d)
+                """.formatted(ids, command);
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        try {
+            Process process = new ProcessBuilder(
+                    List.of("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded))
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                process.destroyForcibly();
+                throw new SmokeException("could not find the game window to minimize");
+            }
+        } catch (IOException e) {
+            throw new SmokeException("cannot run PowerShell: " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SmokeException("interrupted changing the game window");
+        }
+    }
+
+    private static void onEventThread(Runnable work) {
+        try {
+            EventQueue.invokeAndWait(work);
+        } catch (InvocationTargetException e) {
+            throw new SmokeException("cannot open a window on this desktop: " + e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SmokeException("interrupted opening a window");
+        }
+    }
+}

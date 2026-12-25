@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 final class SmokeMain {
 
@@ -44,14 +45,31 @@ final class SmokeMain {
                         () -> launched == null || launched.isAlive(),
                         new SmokeRun.Timeouts(
                                 Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3)));
-                Judge.Verdict verdict = run.run(settings.shots());
-                verdict.messages().forEach(System.out::println);
-                Files.writeString(settings.out().resolve("judge.json"), Json.write(verdict.report()));
-                return verdict.exitCode();
+                return settings.control()
+                        ? controlled(spec, settings, transport, control, run, client)
+                        : judged(settings, run.run(settings.shots()));
             } finally {
                 finish(settings, control, client, run);
             }
         }
+    }
+
+    private static int controlled(Spec spec, Settings settings, Transport transport, ClientControl control,
+            SmokeRun run, Process client) throws IOException {
+        try (Desktop desktop = new RealDesktop(
+                () -> client == null ? Stream.empty() : client.toHandle().descendants())) {
+            ControlRun checks = new ControlRun(spec, transport, control, desktop,
+                    settings.out().resolve("extra"), run::takeAside, Duration.ofSeconds(8));
+            run.report().put("control", checks.report());
+            int exit = judged(settings, run.run(settings.shots(), checks));
+            return exit == 0 && !checks.passed() ? 1 : exit;
+        }
+    }
+
+    private static int judged(Settings settings, Judge.Verdict verdict) throws IOException {
+        verdict.messages().forEach(System.out::println);
+        Files.writeString(settings.out().resolve("judge.json"), Json.write(verdict.report()));
+        return verdict.exitCode();
     }
 
     private static void finish(Settings settings, ClientControl control, Process client, SmokeRun run)

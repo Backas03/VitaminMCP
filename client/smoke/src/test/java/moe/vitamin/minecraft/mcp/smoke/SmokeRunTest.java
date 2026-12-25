@@ -58,6 +58,11 @@ class SmokeRunTest {
         }
 
         @Override
+        public boolean reaches(String condition, Duration within) {
+            return true;
+        }
+
+        @Override
         public void close() {
         }
     }

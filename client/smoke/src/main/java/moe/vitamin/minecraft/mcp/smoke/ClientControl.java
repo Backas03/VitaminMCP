@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 final class ClientControl implements AutoCloseable {
@@ -34,6 +35,10 @@ final class ClientControl implements AutoCloseable {
         return Path.of((String) reply.get("file"));
     }
 
+    Map<String, Object> input(List<Map<String, Object>> steps) {
+        return send("POST", "/input", Json.write(Map.of("steps", steps)));
+    }
+
     void quit() {
         send("POST", "/quit");
     }
@@ -44,10 +49,14 @@ final class ClientControl implements AutoCloseable {
     }
 
     private Map<String, Object> send(String method, String path) {
+        return send(method, path, "");
+    }
+
+    private Map<String, Object> send(String method, String path, String body) {
         HttpRequest request = HttpRequest.newBuilder(URI.create(base + path))
                 .header("Authorization", "Bearer " + token)
                 .timeout(Duration.ofSeconds(60))
-                .method(method, HttpRequest.BodyPublishers.noBody())
+                .method(method, HttpRequest.BodyPublishers.ofString(body))
                 .build();
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());

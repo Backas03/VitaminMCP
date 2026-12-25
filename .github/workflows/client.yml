@@ -83,7 +83,7 @@ jobs:
           if-no-files-found: warn
 
   smoke:
-    name: Smoke ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})
+    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})
     needs: [changes, unit]
     if: needs.changes.outputs.client == 'true'
     runs-on: ${{ matrix.os }}
@@ -93,6 +93,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
         mc: ['1.21.8', '26.1.2']
+        check: [capture, control]
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         include:
           - mc: '1.21.8'
@@ -203,7 +204,7 @@ jobs:
           fetch
 
       - name: Keep the downloads for the next run
-        if: steps.downloads.outputs.cache-hit != 'true' && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
+        if: steps.downloads.outputs.cache-hit != 'true' && matrix.check == 'capture' && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
         uses: actions/cache/save@v6
         with:
           path: |
@@ -224,6 +225,7 @@ jobs:
         shell: bash
         env:
           MC: ${{ matrix.mc }}
+          CHECK: ${{ matrix.check }}
           SERVER_JAVA: ${{ matrix.server_java }}
         run: |
           set -euo pipefail
@@ -249,7 +251,7 @@ jobs:
             echo "::add-mask::${MARKER_TOKEN}"
             out="$(path "$PWD")/smoke-out/run-${run}"
             if ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke smoke --no-daemon \
-              "-Pmc=${MC}" -Pcommands=stdin -Peula=true \
+              "-Pmc=${MC}" "-Pchecks=${CHECK}" -Pcommands=stdin -Peula=true \
               "-Pmarker.out=${out}" \
               "-Pserver.jar=$(path "$PWD/paper.jar")" \
               "-Pserver.dir=$(path "$RUNNER_TEMP")/server-${run}" \
@@ -275,7 +277,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: smoke-${{ matrix.os }}-${{ matrix.mc }}-${{ matrix.shard }}
+          name: ${{ matrix.check }}-${{ matrix.os }}-${{ matrix.mc }}-${{ matrix.shard }}
           path: smoke-out
           if-no-files-found: warn
 

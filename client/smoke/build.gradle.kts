@@ -62,7 +62,7 @@ tasks.register<JavaExec>("smoke") {
     systemProperty("smoke.spec", specFile.absolutePath)
     systemProperty("marker.pack", packFile.absolutePath)
     listOf(
-        "mc", "shots", "commands", "eula",
+        "mc", "shots", "checks", "commands", "eula",
         "marker.server", "marker.out", "marker.port", "marker.token", "marker.pack",
         "server.jar", "server.dir", "server.java", "client.dir", "client.java.home"
     ).forEach { name -> forwarded(name)?.let { systemProperty(name, it) } }

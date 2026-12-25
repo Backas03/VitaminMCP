@@ -19,6 +19,15 @@ final class SmokeRun {
     record Timeouts(Duration start, Duration join, Duration warmup) {
     }
 
+    interface Stage {
+
+        default void beforeCaptures() {
+        }
+
+        default void afterCaptures() {
+        }
+    }
+
     private static final int SERVER_TICKS = 2;
     private static final int CLIENT_FRAMES = 10;
 
@@ -56,6 +65,11 @@ final class SmokeRun {
     }
 
     Judge.Verdict run(int shots) throws IOException {
+        return run(shots, new Stage() {
+        });
+    }
+
+    Judge.Verdict run(int shots, Stage stage) throws IOException {
         if (shots < 2 || shots > 100) {
             throw new IllegalArgumentException("shots must be between 2 and 100");
         }
@@ -68,7 +82,9 @@ final class SmokeRun {
         try {
             prepare(username);
             warmUp();
+            stage.beforeCaptures();
             capture(shots);
+            stage.afterCaptures();
         } finally {
             transport.run(spec.texts("server", "reset"));
         }
@@ -148,6 +164,10 @@ final class SmokeRun {
                 late.add(entry);
             }
         }
+    }
+
+    Path takeAside(String name) {
+        return setAside(take(name), name);
     }
 
     private Path take(String name) {
