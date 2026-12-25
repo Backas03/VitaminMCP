@@ -41,15 +41,15 @@ public final class CaptureQueue {
         return ++frame;
     }
 
-    public void frameFinished(GameState state, boolean terrainReady) {
+    public void frameFinished(GameState state) {
         for (Iterator<Request> requests = started.iterator(); requests.hasNext(); ) {
-            if (finished(requests.next(), state, terrainReady)) {
+            if (finished(requests.next(), state)) {
                 requests.remove();
             }
         }
     }
 
-    private boolean finished(Request request, GameState state, boolean terrainReady) {
+    private boolean finished(Request request, GameState state) {
         if (request.result.isDone()) {
             return true;
         }
@@ -59,7 +59,7 @@ public final class CaptureQueue {
         if (!state.reloading() && !state.inWorld()) {
             return request.refuse("no_world", "the client is not in a world");
         }
-        request.settled = state.reloading() || !terrainReady ? 0 : request.settled + 1;
+        request.settled = state.reloading() || !state.terrainReady() ? 0 : request.settled + 1;
         if (request.settled < SETTLED_FRAMES) {
             return false;
         }

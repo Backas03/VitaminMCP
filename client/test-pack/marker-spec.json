@@ -525,6 +525,7 @@
         "focused": "boolean",
         "minimized": "boolean",
         "reloading": "boolean",
+        "terrainReady": "boolean; false while the world around the player is still being drawn",
         "frame": "number",
         "renderer": "GL_RENDERER"
       },

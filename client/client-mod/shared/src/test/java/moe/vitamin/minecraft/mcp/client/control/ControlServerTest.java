@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
@@ -47,7 +48,7 @@ class ControlServerTest {
         Response response = authorized("GET", "/state", "");
         assertEquals(200, response.status);
         assertEquals("{\"inWorld\":true,\"screen\":null,\"focused\":false,\"minimized\":false,"
-                + "\"reloading\":false,\"frame\":42,\"renderer\":\"Test GPU\"}", response.body);
+                + "\"reloading\":false,\"terrainReady\":false,\"frame\":42,\"renderer\":\"Test GPU\"}", response.body);
     }
 
     @Test
@@ -115,6 +116,8 @@ class ControlServerTest {
         Response response = authorized("POST", "/capture?name=01-a", "");
         assertEquals(409, response.status);
         assertEquals("timeout", response.error());
+        String message = response.json().get("message").getAsString();
+        assertTrue(message.endsWith("the game drew 1 frames and the terrain is still being drawn"), message);
         assertTrue(game.capture.isCancelled());
     }
 
@@ -194,6 +197,7 @@ class ControlServerTest {
     }
 
     private static final class FakeGame implements GameControl {
+        private final AtomicLong frame = new AtomicLong(42);
         private final CountDownLatch quit = new CountDownLatch(1);
         private final CountDownLatch captureAsked = new CountDownLatch(1);
         private volatile CompletableFuture<Capture> capture;
@@ -201,7 +205,7 @@ class ControlServerTest {
 
         @Override
         public GameState state() {
-            return new GameState(true, null, false, false, false, 42, "Test GPU");
+            return new GameState(true, null, false, false, false, false, frame.getAndIncrement(), "Test GPU");
         }
 
         @Override

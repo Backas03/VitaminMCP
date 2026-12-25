@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
@@ -108,7 +109,9 @@ public final class ControlServer {
         if (name == null || !CAPTURE_NAME.matcher(name).matches()) {
             throw Refusal.badRequest("name must match " + CAPTURE_NAME);
         }
-        Capture capture = await(game.capture(settings.out().resolve(name + ".png")), limit);
+        long before = game.state().frame();
+        Capture capture = await(game.capture(settings.out().resolve(name + ".png")), limit,
+                () -> "no settled frame" + progress(before));
         JsonObject json = new JsonObject();
         json.addProperty("file", capture.file().toString());
         json.addProperty("frame", capture.frame());
@@ -120,15 +123,24 @@ public final class ControlServer {
     private String input(String body) {
         InputScript script = InputScript.parse(body);
         Duration allowed = limit.plusMillis((long) script.ticks() * MILLIS_PER_TICK);
-        return JSON.toJson(await(game.input(script), allowed));
+        long before = game.state().frame();
+        return JSON.toJson(await(game.input(script), allowed, () -> "the input did not finish" + progress(before)));
     }
 
-    private static <T> T await(CompletableFuture<T> result, Duration limit) {
+    private String progress(long before) {
+        GameState state = game.state();
+        String doing = state.reloading() ? "resources are still reloading"
+                : state.terrainReady() ? "the terrain is ready"
+                : "the terrain is still being drawn";
+        return "; the game drew " + (state.frame() - before) + " frames and " + doing;
+    }
+
+    private static <T> T await(CompletableFuture<T> result, Duration limit, Supplier<String> progress) {
         try {
             return result.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException timeout) {
             result.cancel(false);
-            throw Refusal.conflict("timeout", "nothing finished within " + limit.toMillis() + " ms");
+            throw Refusal.conflict("timeout", "after " + limit.toMillis() + " ms " + progress.get());
         } catch (ExecutionException failure) {
             if (failure.getCause() instanceof Refusal refusal) {
                 throw refusal;

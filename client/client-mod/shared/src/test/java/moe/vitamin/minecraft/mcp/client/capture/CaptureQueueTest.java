@@ -18,10 +18,11 @@ import org.junit.jupiter.api.Test;
 class CaptureQueueTest {
 
     private static final Path FILE = Path.of("01-a.png");
-    private static final GameState PLAYING = new GameState(true, null, true, false, false, 0, "gpu");
-    private static final GameState TITLE = new GameState(false, "Title", true, false, false, 0, "gpu");
-    private static final GameState MINIMIZED = new GameState(true, null, false, true, false, 0, "gpu");
-    private static final GameState RELOADING = new GameState(false, null, true, false, true, 0, "gpu");
+    private static final GameState PLAYING = new GameState(true, null, true, false, false, true, 0, "gpu");
+    private static final GameState DRAWING = new GameState(true, null, true, false, false, false, 0, "gpu");
+    private static final GameState TITLE = new GameState(false, "Title", true, false, false, true, 0, "gpu");
+    private static final GameState MINIMIZED = new GameState(true, null, false, true, false, true, 0, "gpu");
+    private static final GameState RELOADING = new GameState(false, null, true, false, true, false, 0, "gpu");
 
     private final List<Long> grabbed = new ArrayList<>();
     private final CaptureQueue queue = new CaptureQueue((file, frame, result) -> {
@@ -33,29 +34,29 @@ class CaptureQueueTest {
     void ignoresAFrameThatWasAlreadyBeingDrawn() throws Exception {
         queue.frameStarted();
         CompletableFuture<Capture> capture = queue.request(FILE);
-        queue.frameFinished(PLAYING, true);
+        queue.frameFinished(PLAYING);
         assertFalse(capture.isDone());
-        frames(PLAYING, true, 3);
+        frames(PLAYING, 3);
         assertEquals(4, capture.get().frame());
     }
 
     @Test
     void waitsForThreeSettledFramesInARow() {
         CompletableFuture<Capture> capture = queue.request(FILE);
-        frames(PLAYING, true, 2);
-        frames(PLAYING, false, 1);
-        frames(PLAYING, true, 2);
+        frames(PLAYING, 2);
+        frames(DRAWING, 1);
+        frames(PLAYING, 2);
         assertFalse(capture.isDone());
-        frames(PLAYING, true, 1);
+        frames(PLAYING, 1);
         assertEquals(List.of(6L), grabbed);
     }
 
     @Test
     void waitsForAResourceReloadBeforeDecidingAnything() {
         CompletableFuture<Capture> capture = queue.request(FILE);
-        frames(RELOADING, false, 50);
+        frames(RELOADING, 50);
         assertFalse(capture.isDone());
-        frames(PLAYING, true, 3);
+        frames(PLAYING, 3);
         assertTrue(capture.isDone());
     }
 
@@ -69,21 +70,21 @@ class CaptureQueueTest {
     @Test
     void forgetsARequestNobodyIsWaitingFor() {
         queue.request(FILE).cancel(false);
-        frames(PLAYING, true, 5);
+        frames(PLAYING, 5);
         assertTrue(grabbed.isEmpty());
     }
 
     private String refusal(GameState state) {
         CompletableFuture<Capture> capture = queue.request(FILE);
-        frames(state, true, 1);
+        frames(state, 1);
         ExecutionException failure = assertThrows(ExecutionException.class, capture::get);
         return assertInstanceOf(Refusal.class, failure.getCause()).code();
     }
 
-    private void frames(GameState state, boolean terrainReady, int count) {
+    private void frames(GameState state, int count) {
         for (int i = 0; i < count; i++) {
             queue.frameStarted();
-            queue.frameFinished(state, terrainReady);
+            queue.frameFinished(state);
         }
     }
 }

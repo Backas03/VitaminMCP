@@ -65,17 +65,19 @@ public final class ClientControl implements GameControl {
             renderer = GameWindow.renderer();
         }
         boolean inWorld = minecraft.level != null && minecraft.player != null;
+        boolean terrainReady = inWorld
+                && !GameWindow.loadingTerrain(minecraft.screen)
+                && minecraft.levelRenderer.hasRenderedAllSections();
         state = new GameState(
                 inWorld,
                 GameWindow.describe(minecraft.screen),
                 GameWindow.focused(),
                 GameWindow.minimized(),
                 minecraft.getOverlay() != null,
+                terrainReady,
                 frame,
                 renderer);
-        captures.frameFinished(state, inWorld
-                && !GameWindow.loadingTerrain(minecraft.screen)
-                && minecraft.levelRenderer.hasRenderedAllSections());
+        captures.frameFinished(state);
     }
 
     public void tick() {
