@@ -64,6 +64,10 @@ final class FakeWorld implements Mcp, Launcher {
         TAKEN_BACK_PACK_STAYS_LISTED,
         PACK_ADDRESS_KEEPS_ITS_QUERY,
         LOG_KEEPS_THE_QUERY,
+        DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD,
+        MISSING_ITEM_MODEL_IS_NOT_REPORTED,
+        MISSING_FONT_IS_A_MISSING_GLYPH,
+        GAME_MODE_DOES_NOT_CHANGE,
         LOG_DOES_NOT_NAME_THE_ADDRESS,
         EVIDENCE_HAS_NO_PICTURE,
         EVIDENCE_SHOWS_ANOTHER_MOMENT,
@@ -119,6 +123,10 @@ final class FakeWorld implements Mcp, Launcher {
     private final Map<Integer, Map<String, Object>> carried = new TreeMap<>();
     private final List<Map<String, Object>> packs = new ArrayList<>();
     private final List<Map<String, Object>> problems = new ArrayList<>();
+    private final Map<String, Map<String, Object>> drawn = new TreeMap<>();
+    private Map<String, byte[]> resources = Map.of();
+    private String font;
+    private boolean creative;
     private Runnable arriving = () -> {
     };
     private String asked;
@@ -135,7 +143,7 @@ final class FakeWorld implements Mcp, Launcher {
         client.onInput = this::input;
         first.shown = "b";
         first.onCommand = command -> command(first, command);
-        first.reaches = condition -> true;
+        first.reaches = condition -> !has(Fault.GAME_MODE_DOES_NOT_CHANGE) || !condition.contains("creative");
         readOnly.onCommand = command -> command(readOnly, command);
         readOnly.reaches = condition -> !readOnly.log.contains("setblock 0 100 0 minecraft:gold_block");
         clearHud();
@@ -247,6 +255,7 @@ final class FakeWorld implements Mcp, Launcher {
             case "title" -> title(words, said);
             case "clear" -> carried.clear();
             case "item" -> carry(words);
+            case "gamemode" -> creative = words[1].equals("creative") && !has(Fault.GAME_MODE_DOES_NOT_CHANGE);
             case "transfer" -> transfer(Integer.parseInt(words[2]));
             case "kick" -> {
                 client.phase = "disconnected";
@@ -302,8 +311,12 @@ final class FakeWorld implements Mcp, Launcher {
             Map<String, Object> line = Map.of("text", words[3], "score", words[5]);
             scores.add(has(Fault.SIDEBAR_IS_UPSIDE_DOWN) ? 0 : scores.size(), line);
         } else if (words[2].equals("add")) {
-            hud.put("sidebar", new LinkedHashMap<>(Map.of("title", said, "lines", new ArrayList<>())));
+            Object title = Json.parse(words[5]);
+            font = title instanceof Map<?, ?> styled ? (String) styled.get("font") : null;
+            hud.put("sidebar", new LinkedHashMap<>(Map.of(
+                    "title", font == null ? said : Json.at(title, "text"), "lines", new ArrayList<>())));
         } else if (words[2].equals("remove")) {
+            font = null;
             hud.put("sidebar", null);
         }
     }
@@ -337,6 +350,22 @@ final class FakeWorld implements Mcp, Launcher {
             }
         }
         carried.put(slot, item);
+    }
+
+    private void draw() {
+        Map<String, Object> held = creative ? carried.get(0) : null;
+        if (held != null && held.get("item_model") instanceof String model
+                && !resources.containsKey("assets/" + model.replace(":", "/items/") + ".json")
+                && !has(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED)) {
+            drawn("missing_model", model);
+        }
+        if (font != null && !resources.containsKey("assets/" + font.replace(":", "/font/") + ".json")) {
+            drawn(has(Fault.MISSING_FONT_IS_A_MISSING_GLYPH) ? "missing_glyph" : "missing_font", font);
+        }
+    }
+
+    private void drawn(String kind, String subject) {
+        drawn.put(kind + subject, problemOf(kind, subject));
     }
 
     private synchronized void input() {
@@ -628,6 +657,9 @@ final class FakeWorld implements Mcp, Launcher {
     private void arrived(String url) {
         List<Map<String, Object>> old = List.copyOf(problems);
         problems.clear();
+        drawn.clear();
+        draw();
+        resources = Map.of();
         String status = "successfully_loaded";
         try {
             HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
@@ -640,6 +672,10 @@ final class FakeWorld implements Mcp, Launcher {
             log("Failed to download " + (has(Fault.LOG_DOES_NOT_NAME_THE_ADDRESS) ? "a pack"
                     : has(Fault.LOG_KEEPS_THE_QUERY) ? url : bare(url)));
         }
+        if (!has(Fault.DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD)) {
+            drawn.clear();
+        }
+        draw();
         packs.getLast().put("status", status);
     }
 
@@ -650,6 +686,7 @@ final class FakeWorld implements Mcp, Launcher {
                 files.put(entry.getName(), entries.readAllBytes());
             }
         }
+        resources = files;
         for (Map.Entry<String, byte[]> file : files.entrySet()) {
             Matcher model = Pattern.compile("assets/([^/]+)/(models/(.+)\\.json)").matcher(file.getKey());
             if (!model.matches()) {
@@ -668,7 +705,8 @@ final class FakeWorld implements Mcp, Launcher {
             }
             if (read.get("textures") != null) {
                 String[] texture = Json.at(read, "textures", "layer0").toString().split(":");
-                if (!files.containsKey("assets/" + texture[0] + "/textures/" + texture[1] + ".png")) {
+                if (!texture[0].equals("minecraft")
+                        && !files.containsKey("assets/" + texture[0] + "/textures/" + texture[1] + ".png")) {
                     problem("missing_texture", texture[0] + ":" + texture[1]);
                 }
             }
@@ -680,8 +718,12 @@ final class FakeWorld implements Mcp, Launcher {
     }
 
     private void problem(String kind, String subject) {
-        problems.add(like(Json.array(Fixtures.read("diagnostics-broken-packs").get("problems")).getFirst(),
-                "kind", kind, "subject", subject));
+        problems.add(problemOf(kind, subject));
+    }
+
+    private static Map<String, Object> problemOf(String kind, String subject) {
+        return like(Json.array(Fixtures.read("diagnostics-broken-packs").get("problems")).getFirst(),
+                "kind", kind, "subject", subject);
     }
 
     private Map<String, Object> diagnostics(String cursor, Integer limit) {
@@ -700,7 +742,7 @@ final class FakeWorld implements Mcp, Launcher {
             items.add(like(line, "sequence", i, "message", lines.get(i)));
         }
         facts.put("packs", List.copyOf(packs));
-        facts.put("problems", List.copyOf(problems));
+        facts.put("problems", Stream.concat(problems.stream(), drawn.values().stream()).toList());
         facts.put("disconnect", disconnected ? disconnect : null);
         facts.put("log", like(facts.get("log"), "items", items, "nextCursor", stream + to,
                 "truncated", to < lines.size()));
