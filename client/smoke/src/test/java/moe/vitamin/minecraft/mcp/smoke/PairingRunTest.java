@@ -34,6 +34,12 @@ class PairingRunTest {
     private boolean forgetsLastPair;
     private boolean proxyStops = true;
     private boolean neverAnswersAfterArriving;
+    private boolean switchKeepsTheVisit;
+    private boolean respawnCountsAsAVisit;
+    private boolean travelCountsAsAVisit;
+    private boolean disconnectCountsAsAVisit;
+    private boolean picturesRunAheadOfHello;
+    private Duration patient = Duration.ofSeconds(5);
 
     @AfterEach
     void stop() {
@@ -53,10 +59,12 @@ class PairingRunTest {
                         if (follows && client.inputs.getLast().contains("/server " + server)) {
                             where.put(PairingRun.BEHIND_PROXY, server);
                             switches++;
+                            client.visit += switchKeepsTheVisit ? 0 : 1;
                         }
                     }
                 };
             }
+            client.screenshotVisitAhead = picturesRunAheadOfHello ? 1 : 0;
             return client.running();
         } catch (IOException e) {
             throw new AssertionError(e);
@@ -117,16 +125,25 @@ class PairingRunTest {
             opened.add(mcp);
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
-                Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)));
-        transports.get("a").onCommand = command -> {
-            if (command.equals("kick " + PairingRun.DIRECT)) {
-                clients.get(PairingRun.DIRECT).phase = "disconnected";
-            }
-        };
+                Duration.ofSeconds(5), patient, patient));
+        for (FakeTransport transport : transports.values()) {
+            transport.onCommand = command -> {
+                if (command.equals("kick " + PairingRun.DIRECT)) {
+                    clients.get(PairingRun.DIRECT).phase = "disconnected";
+                }
+                if (command.equals("kill " + PairingRun.BEHIND_PROXY) && respawnCountsAsAVisit) {
+                    clients.get(PairingRun.BEHIND_PROXY).visit++;
+                }
+                if (command.contains("the_nether run tp ") && travelCountsAsAVisit) {
+                    clients.get(PairingRun.BEHIND_PROXY).visit++;
+                }
+            };
+        }
         run.run(new PairingRun.Backend("a", transports.get("a"), 25565, 25595, "a"),
                 new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"), 25577, () -> {
                     if (proxyStops) {
                         clients.get(PairingRun.BEHIND_PROXY).phase = "disconnected";
+                        clients.get(PairingRun.BEHIND_PROXY).visit += disconnectCountsAsAVisit ? 1 : 0;
                     }
                 });
         return run.checks();
@@ -136,9 +153,9 @@ class PairingRunTest {
     void passesWhenEverySessionSeesItsOwnClient() {
         Checks checks = pairing();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(8, checks.results().size(), checks.results().toString());
+        assertEquals(11, checks.results().size(), checks.results().toString());
         assertEquals(3, opened.size());
-        assertEquals(5, switches);
+        assertEquals(7, switches);
         List<?> moves = (List<?>) checks.notes().get("switchAnswers");
         assertEquals(4, moves.size());
         for (Object move : moves) {
@@ -151,6 +168,7 @@ class PairingRunTest {
     @Test
     void failsWhenThePairDoesNotFollowAServerSwitch() {
         follows = false;
+        patient = Duration.ofMillis(1500);
         Checks checks = pairing();
         assertTrue(checks.failed().contains("pairFollowsAServerSwitch"), checks.results().toString());
         assertEquals(1, checks.exitCode());
@@ -213,6 +231,7 @@ class PairingRunTest {
     @Test
     void failsWhenNoRightAnswerComesAfterTheSwitch() {
         neverAnswersAfterArriving = true;
+        patient = Duration.ofMillis(1500);
         Checks checks = pairing();
         assertTrue(String.valueOf(checks.results().get("pictureStaysWithItsSessionDuringASwitch"))
                 .contains("client_moved"), checks.results().toString());
@@ -229,8 +248,52 @@ class PairingRunTest {
     @Test
     void failsWhenStoppingTheProxyDoesNotDisconnect() {
         proxyStops = false;
+        patient = Duration.ofMillis(1500);
         Checks checks = pairing();
-        assertEquals(List.of("lostProxyKeepsTheLastPair"), checks.failed(), checks.results().toString());
+        assertEquals(List.of("lostProxyKeepsTheLastPair", "disconnectScreenKeepsTheVisit"), checks.failed(),
+                checks.results().toString());
+    }
+
+    @Test
+    void failsWhenAServerSwitchDoesNotRaiseTheVisit() {
+        switchKeepsTheVisit = true;
+        Checks checks = pairing();
+        assertEquals(List.of("visitGrowsByOneWithEveryServerSwitch"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenARespawnRaisesTheVisit() {
+        respawnCountsAsAVisit = true;
+        Checks checks = pairing();
+        assertEquals(List.of("visitStaysThroughRespawnAndDimensions"), checks.failed(),
+                checks.results().toString());
+        assertTrue(String.valueOf(checks.results().get("visitStaysThroughRespawnAndDimensions"))
+                .startsWith("after a respawn"), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenChangingDimensionRaisesTheVisit() {
+        travelCountsAsAVisit = true;
+        Checks checks = pairing();
+        assertEquals(List.of("visitStaysThroughRespawnAndDimensions"), checks.failed(),
+                checks.results().toString());
+        assertTrue(String.valueOf(checks.results().get("visitStaysThroughRespawnAndDimensions"))
+                .startsWith("after going to minecraft:the_nether"), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheDisconnectScreenRaisesTheVisit() {
+        disconnectCountsAsAVisit = true;
+        Checks checks = pairing();
+        assertEquals(List.of("disconnectScreenKeepsTheVisit"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenThePictureCarriesAnotherVisitThanHello() {
+        picturesRunAheadOfHello = true;
+        Checks checks = pairing();
+        assertEquals(List.of("visitGrowsByOneWithEveryServerSwitch", "visitStaysThroughRespawnAndDimensions",
+                "disconnectScreenKeepsTheVisit"), checks.failed(), checks.results().toString());
     }
 
     @Test

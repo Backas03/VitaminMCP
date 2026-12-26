@@ -12,6 +12,7 @@ record Screenshot(
         boolean settled,
         List<Object> waitingFor,
         String phase,
+        Long visit,
         String screen,
         boolean focused) {
 
@@ -27,6 +28,7 @@ record Screenshot(
                 Boolean.TRUE.equals(reply.get("settled")),
                 waiting == null ? List.of() : new ArrayList<>(Json.array(waiting)),
                 (String) reply.get("phase"),
+                reply.get("visit") instanceof Number visit ? visit.longValue() : null,
                 (String) reply.get("screen"),
                 Boolean.TRUE.equals(reply.get("focused")));
     }
