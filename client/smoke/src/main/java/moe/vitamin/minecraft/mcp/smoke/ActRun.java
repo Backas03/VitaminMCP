@@ -160,6 +160,9 @@ final class ActRun {
         check(notFull(), "stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
         check(notFull(), "dropKeyWithAnItemOnTheCursorIsIgnored", act::dropWithAnItemOnTheCursor);
         check(notFull(), "linkDoesNotLeaveTheGame", () -> act.linkStaysInTheGame(trap, hands));
+        if (notFull() == null) {
+            checks.note("linkShownIn", McVersion.hasDialogs(plan.mc()) ? "a dialog" : "the chat");
+        }
         if (notFull() == null && trap == null) {
             checks.skip("linkDoesNotLeaveTheGame (the system's opener)",
                     "there is no stand-in for it outside Linux, so only the mod's refusal was checked");

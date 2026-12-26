@@ -62,6 +62,8 @@ class DiagnoseRunTest {
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(0, checks.exitCode());
         assertEquals(28, checks.results().size(), checks.results().toString());
+        assertEquals(List.of("missingTextureIsReported (a #texture that no model names)"),
+                List.copyOf(checks.skipped().keySet()));
         assertEquals(1, world.client.quits);
         assertEquals(1, readOnlyServersStopped);
     }
@@ -73,6 +75,17 @@ class DiagnoseRunTest {
         Checks checks = diagnose();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(28, checks.results().size(), checks.results().toString());
+    }
+
+    @Test
+    void saysThatItemsOfTheOldestVersionNameNoModel() throws IOException {
+        world.mc = "1.21.1";
+        assertEquals("items name their model from 1.21.2 on",
+                diagnose().skipped().get("drawnProblemsEndWithThePackThatHadThem (a missing item model)"));
+        world.stop();
+        world = new FakeWorld(out.resolve("again"));
+        world.mc = "1.21.3";
+        assertEquals(1, diagnose().skipped().size());
     }
 
     @Test

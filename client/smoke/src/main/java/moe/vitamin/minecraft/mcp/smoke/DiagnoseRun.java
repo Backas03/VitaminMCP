@@ -116,6 +116,12 @@ final class DiagnoseRun {
         checks.run("brokenJsonIsReported", packs::invalidJson);
         checks.run("unreachablePackIsReported", () -> packs.unreachable(closedPort));
         checks.run("drawnProblemsEndWithThePackThatHadThem", packs::drawnProblemsEndWithThePack);
+        if (!McVersion.hasItemModels(mc)) {
+            checks.skip("drawnProblemsEndWithThePackThatHadThem (a missing item model)",
+                    "items name their model from 1.21.2 on");
+        }
+        checks.skip("missingTextureIsReported (a #texture that no model names)",
+                "no pack here has such a model, only the unit tests of the mod look for it");
     }
 
     private void readOnly(Site first, Site site, RunningClient client, Mcp mcp) {

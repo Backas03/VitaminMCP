@@ -78,6 +78,7 @@ class ActRunTest extends ActRunFixture {
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(40, checks.results().size(), checks.results().toString());
         assertEquals(Map.of(), checks.skipped());
+        assertEquals("a dialog", checks.notes().get("linkShownIn"));
     }
 
     @ParameterizedTest
@@ -88,6 +89,7 @@ class ActRunTest extends ActRunFixture {
         assertEquals(39, checks.results().size(), checks.results().toString());
         assertEquals(Map.of("dialogButtonReachesTheServer", "servers have dialogs from 1.21.6 on"),
                 checks.skipped());
+        assertEquals("the chat", checks.notes().get("linkShownIn"));
         assertTrue(game.commands.stream().noneMatch(command -> command.startsWith("dialog ")),
                 game.commands.toString());
     }
