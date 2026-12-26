@@ -138,6 +138,7 @@ class TerrainChurnTest {
 
     @Test
     void passesWhenTheTerrainIsSlowButFinishes() throws IOException {
+        client.framesPerState = 1;
         onChange(TerrainChurn.TICKS_PER_CYCLE,
                 () -> client.unreadyStates.set(TerrainChurn.TICKS_PER_CYCLE + 20));
         churn(Duration.ofSeconds(30));
@@ -231,6 +232,22 @@ class TerrainChurnTest {
         churn(Duration.ofSeconds(5));
         assertEquals(1, cyclesRun());
         assertEquals(TerrainChurn.CYCLES - 1, report.get("terrainChurnCyclesSkipped"));
+    }
+
+    @Test
+    void failsWithoutWaitingOutTheTimeOnceTooManyFramesAreDrawnUnready() {
+        onChange(1, () -> {
+            client.framesPerState = 50;
+            client.terrainReady = false;
+        });
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(60)));
+        assertTrue(failure.getMessage().startsWith("the terrain verdict never finishes after cycle 1: "),
+                failure.getMessage());
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        long frames = (long) first.get("framesWaited");
+        assertTrue(frames > TerrainChurn.FRAMES_AT_MOST && frames <= TerrainChurn.FRAMES_AT_MOST + 50,
+                first.toString());
+        assertTrue((long) first.get("millisWaited") < 30_000, first.toString());
     }
 
     @Test
