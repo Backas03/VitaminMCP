@@ -121,7 +121,7 @@ final class DiagnoseRun {
                     "items name their model from 1.21.2 on");
         }
         checks.skip("missingTextureIsReported (a #texture that no model names)",
-                "no pack here has such a model, only the unit tests of the mod look for it");
+                "no pack here has such a model");
     }
 
     private void readOnly(Site first, Site site, RunningClient client, Mcp mcp) {
