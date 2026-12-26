@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.bot.core;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -23,6 +24,9 @@ public final class BotRunner implements AutoCloseable {
 
     /** How long a single command may take before the runner is presumed wedged. */
     private static final Duration COMMAND_TIMEOUT = Duration.ofSeconds(60);
+
+    private static final boolean WINDOWS = System.getProperty("os.name", "")
+            .toLowerCase(java.util.Locale.ROOT).contains("win");
 
     private final Process process;
     private final BufferedWriter toRunner;
@@ -203,9 +207,9 @@ public final class BotRunner implements AutoCloseable {
     /**
      * Refuses a jar path before the operating system does it less helpfully.
      *
-     * <p>The option is still called {@code runnerJar}, and older notes, docs and shell history
-     * still name {@code bot-runner.jar}, so a path left over from those gets passed in long after
-     * the jar runner stopped existing. Handed to {@code ProcessBuilder} it comes back as
+     * <p>The setting is still called {@code VITAMINMCP_RUNNER_JAR}, and older notes, docs and shell
+     * history still name {@code bot-runner.jar}, so a path left over from those gets passed in long
+     * after the jar runner stopped existing. Handed to {@code ProcessBuilder} it comes back as
      * {@code CreateProcess error=193}, which says nothing about runners at all.
      */
     private static void rejectJarRunner(Path runner, String path) throws IOException {
@@ -214,8 +218,8 @@ public final class BotRunner implements AutoCloseable {
         }
         throw new IOException(path + " is a jar, but this version's bot runner is not one. Bots "
                 + "run on a native runner (bot-runner-win-x64.exe and its per-platform siblings) "
-                + "or on runner.mjs through Node. The setting kept the name 'runnerJar'; the file "
-                + "it names has to be one of those.");
+                + "or on runner.mjs through Node. VITAMINMCP_RUNNER_JAR has to name one of those; "
+                + "left unset, the runner that ships with this MCP server is used.");
     }
 
     private static boolean isScript(Path runner) {
@@ -230,14 +234,53 @@ public final class BotRunner implements AutoCloseable {
      * machine with several runtimes usually means one of them was chosen deliberately, and PATH is
      * the one nobody remembers setting.
      */
-    static String node() {
-        String configured = System.getenv("VITAMINMCP_NODE");
-        if (configured != null && !configured.isBlank()) {
+    static String node() throws IOException {
+        return node(System.getenv("VITAMINMCP_NODE"), System.getenv("PATH"));
+    }
+
+    static String node(String configured, String searchPath) throws IOException {
+        if (configured == null || configured.isBlank()) {
+            String found = onPath(WINDOWS ? "node.exe" : "node", searchPath);
+            if (found == null) {
+                throw new IOException("No Node was found on PATH, and runner.mjs runs on one. "
+                        + "Install Node 18.17 or later (https://nodejs.org), or set "
+                        + "VITAMINMCP_NODE to the full path of one.");
+            }
+            return found;
+        }
+        String named = unquoted(configured);
+        boolean onlyAName = named.indexOf('/') < 0
+                && !(WINDOWS && (named.indexOf('\\') >= 0 || named.indexOf(':') >= 0));
+        if (onlyAName) {
+            String found = onPath(
+                    WINDOWS && named.indexOf('.') < 0 ? named + ".exe" : named, searchPath);
+            if (found != null) {
+                return found;
+            }
+        } else if (!WINDOWS || new File(named).isAbsolute()) {
             return configured;
         }
-        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")
-                ? "node.exe"
-                : "node";
+        throw new IOException("VITAMINMCP_NODE is " + configured + ", which is neither the full "
+                + "path of a Node nor the name of one on PATH. Set it to the full path, or leave "
+                + "it unset to use the Node on PATH.");
+    }
+
+    private static String onPath(String name, String searchPath) {
+        String entries = searchPath != null ? searchPath : WINDOWS ? "" : "/usr/bin:/bin";
+        for (String entry : entries.split(File.pathSeparator)) {
+            File directory = new File(WINDOWS ? unquoted(entry) : entry);
+            File file = new File(directory, name);
+            if (directory.isAbsolute() && file.isFile() && file.canExecute()) {
+                return file.toString();
+            }
+        }
+        return null;
+    }
+
+    private static String unquoted(String path) {
+        return path.length() > 1 && path.startsWith("\"") && path.endsWith("\"")
+                ? path.substring(1, path.length() - 1)
+                : path;
     }
 
     /** Connects a bot and waits until it is standing in the world. */
