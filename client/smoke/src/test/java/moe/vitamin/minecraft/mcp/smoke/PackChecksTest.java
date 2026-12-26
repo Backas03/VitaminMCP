@@ -159,7 +159,7 @@ class PackChecksTest {
     void failsWhenAMissingItemModelIsNotReported() {
         world.acceptsPacks = true;
         fails(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED, packs::drawnProblemsEndWithThePack,
-                "but got [missing_font vitaminmcp:runes]");
+                "but got [missing_font vitaminmcp:runes, missing_glyph minecraft:default U+E600]");
     }
 
     @Test
@@ -174,5 +174,19 @@ class PackChecksTest {
         world.acceptsPacks = true;
         fails(Fault.GAME_MODE_DOES_NOT_CHANGE, packs::drawnProblemsEndWithThePack,
                 "the server never had the hotbar to be drawn");
+    }
+
+    @Test
+    void failsWhenAMissingGlyphIsReportedOnlyOnce() {
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_GLYPH_IS_REPORTED_ONLY_ONCE, packs::drawnProblemsEndWithThePack,
+                "but got [missing_font vitaminmcp:runes, missing_model vitaminmcp:badge]");
+    }
+
+    @Test
+    void failsWhenAMissingGlyphOutlivesThePack() {
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_GLYPH_OUTLIVES_THE_PACK, packs::drawnProblemsEndWithThePack,
+                "expected [] but got [missing_glyph minecraft:default U+E600]");
     }
 }

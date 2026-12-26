@@ -104,18 +104,20 @@ final class PackChecks {
                 "gamemode creative " + player,
                 "item replace entity " + player + " hotbar.0 with " + BADGE,
                 "scoreboard objectives add drawn dummy {\"text\":\"Badge\",\"font\":\"" + BrokenPacks.FONT + "\"}",
-                "scoreboard players set Worn drawn 1",
+                "scoreboard players set " + BrokenPacks.CHARACTER + " drawn 1",
                 "scoreboard objectives setdisplay sidebar drawn"));
         try {
             on("the hotbar to be drawn", "entity @a[name=" + player + ",gamemode=creative]");
             on("the item in the hotbar", "items entity " + player + " hotbar.0 " + BADGE);
             loaded(MISSING_ITEM_AND_FONT);
             scene.drawFrames(FRAMES);
-            requireEqual("the problems of the item and the sidebar on screen without their model and font",
-                    Set.of("missing_model " + BrokenPacks.ITEM, "missing_font " + BrokenPacks.FONT), problems());
+            requireEqual("the problems of an item without its model and a sidebar without its font and glyph",
+                    Set.of("missing_model " + BrokenPacks.ITEM, "missing_font " + BrokenPacks.FONT,
+                            "missing_glyph " + BrokenPacks.GLYPH), problems());
             loaded(WORKING);
             scene.drawFrames(FRAMES);
-            requireEqual("the problems left once a pack with that model and font was applied", Set.of(), problems());
+            requireEqual("the problems left once a pack with that model, font and glyph was applied",
+                    Set.of(), problems());
         } finally {
             scene.server().run(List.of(
                     "scoreboard objectives remove drawn",

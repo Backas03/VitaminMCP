@@ -68,8 +68,9 @@ class BrokenPacksTest {
     }
 
     @Test
-    void onlyTheWorkingPackHasTheItemAndTheFont() throws IOException {
-        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.FONT_FILE)) {
+    void onlyTheWorkingPackHasTheItemTheFontAndTheGlyph() throws IOException {
+        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.FONT_FILE,
+                BrokenPacks.GLYPH_FILE, BrokenPacks.GLYPH_TEXTURE_FILE)) {
             assertFalse(files(packs().missingItemAndFont()).containsKey(file), file);
             assertNotNull(files(packs().working()).get(file), file);
         }

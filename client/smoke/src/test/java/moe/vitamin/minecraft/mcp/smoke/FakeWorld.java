@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -67,6 +68,8 @@ final class FakeWorld implements Mcp, Launcher {
         DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD,
         MISSING_ITEM_MODEL_IS_NOT_REPORTED,
         MISSING_FONT_IS_A_MISSING_GLYPH,
+        MISSING_GLYPH_IS_REPORTED_ONLY_ONCE,
+        MISSING_GLYPH_OUTLIVES_THE_PACK,
         GAME_MODE_DOES_NOT_CHANGE,
         LOG_DOES_NOT_NAME_THE_ADDRESS,
         EVIDENCE_HAS_NO_PICTURE,
@@ -125,6 +128,7 @@ final class FakeWorld implements Mcp, Launcher {
     private final List<Map<String, Object>> problems = new ArrayList<>();
     private final Map<String, Map<String, Object>> drawn = new TreeMap<>();
     private Map<String, byte[]> resources = Map.of();
+    private final Set<String> glyphs = new TreeSet<>();
     private String font;
     private boolean creative;
     private Runnable arriving = () -> {
@@ -361,6 +365,17 @@ final class FakeWorld implements Mcp, Launcher {
         }
         if (font != null && !resources.containsKey("assets/" + font.replace(":", "/font/") + ".json")) {
             drawn(has(Fault.MISSING_FONT_IS_A_MISSING_GLYPH) ? "missing_glyph" : "missing_font", font);
+        }
+        if (hud.get("sidebar") != null) {
+            String vanilla = new String(resources.getOrDefault("assets/minecraft/font/default.json", new byte[0]),
+                    StandardCharsets.UTF_8);
+            Json.array(Json.at(hud, "sidebar", "lines")).stream()
+                    .flatMapToInt(line -> Json.at(line, "text").toString().codePoints())
+                    .filter(point -> Character.getType(point) == Character.PRIVATE_USE)
+                    .filter(point -> vanilla.indexOf(point) < 0)
+                    .mapToObj(point -> String.format("minecraft:default U+%04X", point))
+                    .filter(glyphs::add)
+                    .forEach(glyph -> drawn("missing_glyph", glyph));
         }
     }
 
@@ -674,6 +689,12 @@ final class FakeWorld implements Mcp, Launcher {
         }
         if (!has(Fault.DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD)) {
             drawn.clear();
+        }
+        if (has(Fault.MISSING_GLYPH_OUTLIVES_THE_PACK)) {
+            glyphs.forEach(glyph -> drawn("missing_glyph", glyph));
+        }
+        if (!has(Fault.MISSING_GLYPH_IS_REPORTED_ONLY_ONCE)) {
+            glyphs.clear();
         }
         draw();
         packs.getLast().put("status", status);
