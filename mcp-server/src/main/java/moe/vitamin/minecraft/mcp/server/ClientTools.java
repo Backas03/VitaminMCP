@@ -115,10 +115,10 @@ final class ClientTools {
             result.put("clientsNote", found.blocked());
         } else if (!found.problems().isEmpty()) {
             String note = "Not listed: " + found.problems().stream()
-                    .map(problem -> printable(problem, MAX_MESSAGE_CHARS))
-                    .collect(Collectors.joining("; "));
+                    .map(problem -> withoutFullStop(printable(problem, MAX_MESSAGE_CHARS)))
+                    .collect(Collectors.joining("; ", "", "."));
             if (!found.unanswered().isEmpty()) {
-                note += ". A client that did not answer may belong to a game that is still "
+                note += " A client that did not answer may belong to a game that is still "
                         + "starting up: call client_inspect, or session_start again.";
             }
             result.put("clientsNote", note);
@@ -418,6 +418,10 @@ final class ClientTools {
         return clean.codePointCount(0, clean.length()) <= most
                 ? clean
                 : clean.substring(0, clean.offsetByCodePoints(0, most));
+    }
+
+    private static String withoutFullStop(String sentence) {
+        return sentence.endsWith(".") ? sentence.substring(0, sentence.length() - 1) : sentence;
     }
 
     private static boolean disallowed(ClientHello hello) {

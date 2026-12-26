@@ -667,6 +667,25 @@ class ClientToolsTest {
     }
 
     @Test
+    @SuppressWarnings("try")
+    void aMixedNoteHasOneFullStopBetweenItsSentences() throws IOException {
+        mod(FIRST, hello(FIRST), 4, 4);
+        ClientHandshake real = ClientHandshake.readAll().get(0);
+        new ClientHandshake(FIRST, real.port(), "secret", ClientWire.VERSION + 1, "9.0.0",
+                "1.21.8").write();
+        try (ServerSocket silent = silent(SECOND)) {
+            String note = startSession(server(true), "lobby", agent(), 25565)
+                    .path("clientsNote").asText();
+
+            assertEquals("Not listed: " + FIRST + ": The client mod speaks wire 2 and this "
+                    + "server speaks 1. Update VitaminMCP (this MCP server); " + SECOND
+                    + " did not answer within 1000 ms. A client that did not answer may belong "
+                    + "to a game that is still starting up: call client_inspect, or "
+                    + "session_start again.", note);
+        }
+    }
+
+    @Test
     void thereIsNoNoteWhenThereIsNothingToSay() throws IOException {
         JsonNode started = startSession(server(true), "lobby", agent(), 25565);
 
