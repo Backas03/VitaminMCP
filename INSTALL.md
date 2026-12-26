@@ -460,6 +460,9 @@ mod's file as well.
   signs and item names, and the model reads it.
 - **Passwords can come back on screen.** A `/login` password you typed stays in the chat input
   history, and can appear in a screenshot again.
+- **Never start the game with `-Dvitaminmcp.client.harness=true`.** That option is for the tests of
+  this project. With it, a program on this computer can press keys in the game whatever `control` and
+  `allowed-servers` say. Look for it if you copied JVM arguments from somewhere.
 - **Esc stops it, if the game window has the focus.** Press it during control or within 5 seconds
   after. Control is then refused for 60 seconds. Esc at any other time does what it always does.
 - **`control=false` stops it too,** within about 1.5 seconds, also in the middle of a run.
