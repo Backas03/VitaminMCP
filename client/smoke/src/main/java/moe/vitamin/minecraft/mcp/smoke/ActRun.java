@@ -37,6 +37,7 @@ final class ActRun {
     private final Function<String, ModConfigFile> configs;
     private final Function<RunningClient, Desktop> desktops;
     private final Hands hands;
+    private final LinkTrap trap;
     private final Plan plan;
     private final SmokeRun.Timeouts timeouts;
     private final Scene.Patience patience;
@@ -45,7 +46,7 @@ final class ActRun {
 
     ActRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path marker,
             Function<String, ModConfigFile> configs, Function<RunningClient, Desktop> desktops, Hands hands,
-            Plan plan, SmokeRun.Timeouts timeouts, Scene.Patience patience) {
+            LinkTrap trap, Plan plan, SmokeRun.Timeouts timeouts, Scene.Patience patience) {
         this.spec = spec;
         this.launcher = launcher;
         this.servers = servers;
@@ -54,6 +55,7 @@ final class ActRun {
         this.configs = configs;
         this.desktops = desktops;
         this.hands = hands;
+        this.trap = trap;
         this.plan = plan;
         this.timeouts = timeouts;
         this.patience = patience;
@@ -84,6 +86,10 @@ final class ActRun {
                 }
                 checks.run("secondCallerGetsBusy", act::secondCallerIsBusy);
                 checks.run("controlOffRefusesAndNamesTheModConfig", act::controlOffIsNamed);
+                if (plan.linux()) {
+                    checks.run("humanEscapeStopsTheActionAndLocksOutEveryHolder",
+                            new ActHumanChecks(stage, act, hands)::escapeStopsAndLocksOut);
+                }
                 checks.run("readOnlyServer", () -> readOnly.during(site -> readOnly(first, site, client, mcp)));
             }
             if (plan.full()) {
@@ -122,6 +128,12 @@ final class ActRun {
         checks.run("attackInTheSameTickAsAMissIsIgnored", act::attackInTheSameTick);
         checks.run("attackThreeTicksAfterAMissLands", act::attackThreeTicksAfterAMiss);
         checks.run("failedActionLeavesNoKeyDown", act::failureLeavesNoKeyDown);
+        checks.run("stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
+        checks.run("dropKeyWithAnItemOnTheCursorIsIgnored", act::dropWithAnItemOnTheCursor);
+        checks.run("linkDoesNotLeaveTheGame", () -> act.linkStaysInTheGame(trap, hands));
+        checks.run("controlTurnedOffStopsTheWalk", act::controlTurnedOffStops);
+        checks.run("deleteStopsTheActionAndReleasesKeys", act::deleteStops);
+        checks.run("cancelledToolCallStopsTheAction", act::cancelledCallStops);
     }
 
     private void human(ActHumanChecks human) {
@@ -130,9 +142,6 @@ final class ActRun {
         checks.run("clickOnADownscaledNumberedPictureHitsTheSlot", human::downscaledPicture);
         checks.run("heldShiftLeavesAPlainClickPlain", human::heldShift);
         checks.run("heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter", human::heldWalkKey);
-        checks.run("humanEscapeStopsTheActionAndReleasesKeys", human::escapeStops);
-        checks.run("deleteStopsTheActionAndReleasesKeys", human::deleteStops);
-        checks.run("cancelledToolCallStopsTheAction", human::cancelledCallStops);
     }
 
     private void readOnly(DiagnoseRun.Site first, DiagnoseRun.Site site, RunningClient client, Mcp mcp) {

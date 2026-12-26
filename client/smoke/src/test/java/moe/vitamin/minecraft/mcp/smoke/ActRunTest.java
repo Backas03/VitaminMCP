@@ -5,10 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import moe.vitamin.minecraft.mcp.smoke.FakeGame.Fault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +40,7 @@ class ActRunTest {
 
     private Checks act(ActRun.Plan plan) {
         ActRun run = new ActRun(Screens.spec(), game, () -> game, out, Path.of("pack.zip"), game.configs(),
-                client -> game.desktop, plan.linux() ? game : null, plan,
+                client -> game.desktop, plan.linux() ? game : null, plan.linux() ? game.trap() : null, plan,
                 new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)),
                 new Scene.Patience(Duration.ofSeconds(2), Duration.ofMillis(700), Duration.ofSeconds(1)));
         run.run(new DiagnoseRun.Site("act", game, 25565, 25595), game.log(),
@@ -52,7 +56,7 @@ class ActRunTest {
     void passesEveryCheckAgainstAGameThatBehaves() {
         Checks checks = linux();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(35, checks.results().size(), checks.results().toString());
+        assertEquals(39, checks.results().size(), checks.results().toString());
         assertEquals(List.of("act", "act-rebound"), game.started);
     }
 
@@ -70,7 +74,7 @@ class ActRunTest {
     void leavesTheHumanChecksOutWhereNoHumanCanBeImitatedAndSaysSo() {
         Checks checks = act(new ActRun.Plan(true, false));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(27, checks.results().size(), checks.results().toString());
+        assertEquals(33, checks.results().size(), checks.results().toString());
         assertEquals(false, checks.notes().get("humanInput"));
     }
 
@@ -104,10 +108,18 @@ class ActRunTest {
         "NUMBERS_ARE_WRONG, clickOnADownscaledNumberedPictureHitsTheSlot",
         "HUMAN_SHIFT_LEAKS, heldShiftLeavesAPlainClickPlain",
         "HUMAN_WALK_LEAKS, heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter",
-        "ESCAPE_IS_IGNORED, humanEscapeStopsTheActionAndReleasesKeys",
+        "ESCAPE_IS_IGNORED, humanEscapeStopsTheActionAndLocksOutEveryHolder",
         "DELETE_LEAVES_THE_KEY, deleteStopsTheActionAndReleasesKeys",
         "CANCEL_IS_IGNORED, cancelledToolCallStopsTheAction",
         "KEYS_ARE_NOT_REBOUND, reboundKeysRunTheSameScenario",
+        "ONLY_THE_STOPPED_HOLDER_IS_LOCKED_OUT, humanEscapeStopsTheActionAndLocksOutEveryHolder",
+        "THE_LOCKOUT_NEVER_ENDS, humanEscapeStopsTheActionAndLocksOutEveryHolder",
+        "CONTROL_OFF_LEAVES_THE_WALK_GOING, controlTurnedOffStopsTheWalk",
+        "THE_STACK_STAYS_IN_ITS_SLOT, stackPickedUpByOneCallLandsInAnotherSlot",
+        "A_CARRIED_ITEM_DOES_NOT_STOP_THE_DROP, dropKeyWithAnItemOnTheCursorIsIgnored",
+        "THE_LINK_OPENS, linkDoesNotLeaveTheGame",
+        "THE_LINK_OPENS_THOUGH_REFUSED, linkDoesNotLeaveTheGame",
+        "THE_STAND_IN_IS_NOT_ON_THE_PATH, linkDoesNotLeaveTheGame",
     })
     void failsTheCheckThatGuardsWhatIsBroken(Fault fault, String check) {
         game.with(fault);
@@ -127,6 +139,30 @@ class ActRunTest {
         game.with(fault);
         Checks checks = linux();
         assertTrue(checks.failed().contains(check), fault + ": " + checks.results());
+    }
+
+    @Test
+    void runsDeleteAndCancelWhereNoHumanCanBeImitated() {
+        Checks checks = act(new ActRun.Plan(true, false));
+        assertTrue(checks.results().keySet().containsAll(List.of("deleteStopsTheActionAndReleasesKeys",
+                "cancelledToolCallStopsTheAction")), checks.results().toString());
+    }
+
+    @Test
+    void installsAStandInThatRecordsWhatItIsAskedToOpen() throws IOException {
+        LinkTrap trap = new LinkTrap(out.resolve("stand-in"));
+        trap.install();
+        assertEquals("", trap.what());
+        String script = Files.readString(trap.directory().resolve("xdg-open"));
+        assertTrue(script.startsWith("#!/bin/sh\n") && script.contains(trap.opened().toAbsolutePath().toString()),
+                script);
+    }
+
+    @Test
+    void putsTheStandInBeforeEverythingElseOnThePath() {
+        Map<String, String> environment = new HashMap<>(Map.of("PATH", "usual"));
+        GradleLauncher.putFirst(environment, out);
+        assertEquals(out.toAbsolutePath() + File.pathSeparator + "usual", environment.get("PATH"));
     }
 
     @Test

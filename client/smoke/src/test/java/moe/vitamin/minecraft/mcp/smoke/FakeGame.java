@@ -55,7 +55,15 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         ESCAPE_IS_IGNORED,
         DELETE_LEAVES_THE_KEY,
         CANCEL_IS_IGNORED,
-        KEYS_ARE_NOT_REBOUND
+        KEYS_ARE_NOT_REBOUND,
+        ONLY_THE_STOPPED_HOLDER_IS_LOCKED_OUT,
+        THE_LOCKOUT_NEVER_ENDS,
+        CONTROL_OFF_LEAVES_THE_WALK_GOING,
+        THE_STACK_STAYS_IN_ITS_SLOT,
+        A_CARRIED_ITEM_DOES_NOT_STOP_THE_DROP,
+        THE_LINK_OPENS,
+        THE_LINK_OPENS_THOUGH_REFUSED,
+        THE_STAND_IN_IS_NOT_ON_THE_PATH
     }
 
     final Set<Fault> faults = EnumSet.noneOf(Fault.class);
@@ -89,6 +97,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     private int[] window = {1280, 720};
     private String cancelling;
     private volatile String latestHolder;
+    private volatile long lockedUntil;
+    private final Set<Integer> chest = new HashSet<>();
+    private boolean carried;
+    private boolean tabbed;
     private int shots;
 
     FakeGame(Path out) throws IOException {
@@ -227,10 +239,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         readConfig();
         List<String> reasons = new ArrayList<>();
         if (!control && !has(Fault.CONTROL_OFF_STILL_ACTS)) {
-            reasons.add("control is off in " + config() + ", a person at the game has to turn it on");
+            reasons.add("control_disabled: only the person at the game may turn it on, in " + config());
         }
         if (readOnly && !has(Fault.READ_ONLY_STILL_ACTS)) {
-            reasons.add("the agent is read-only");
+            reasons.add("read_only: the agent of session 'act' has to allow changes");
         }
         if (has(Fault.ONLY_THE_FIRST_BLOCK_IS_NAMED) && reasons.size() > 1) {
             reasons.removeLast();
@@ -242,6 +254,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         String blocked = blocked();
         if (!blocked.isEmpty()) {
             return error("refused: " + blocked);
+        }
+        if (locked()) {
+            return error("cancelled: " + lockout());
         }
         if (holder != null && !has(Fault.SECOND_CALLER_ACTS)) {
             return error("busy: another caller holds the controls");
@@ -291,7 +306,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 String text = (String) action.get("text");
                 if (screen == null && !has(Fault.TEXT_GOES_NOWHERE_SILENTLY)
                         || ActChecks.SHOP.equals(screen) && !has(Fault.CHEST_SWALLOWS_TEXT)) {
-                    return error("input_ignored: nothing takes the text");
+                    return error("input_ignored: Nothing on screen takes text now.");
                 }
                 anvil = has(Fault.ANVIL_DROPS_TEXT) ? "" : text;
                 sign = sign.isEmpty() ? text : sign + text;
@@ -305,26 +320,28 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 }
                 if ("key.attack".equals(action.get("key")) && attacks > 0) {
                     if (!has(Fault.SAME_TICK_ATTACK_IS_ACCEPTED)) {
-                        return error("input_ignored: the game drops an attack right after a miss");
+                        return error("input_ignored: The game ignores attacks right now, after a swing at nothing");
                     }
                 }
             }
             case "attack_entity" -> {
                 if (attacks > 0 && has(Fault.LATER_ATTACK_IS_IGNORED)) {
-                    return error("input_ignored: the game drops an attack right after a miss");
+                    return error("input_ignored: The game ignores attacks right now, after a swing at nothing");
                 }
                 logged("damage MarkerClient");
             }
             case "use_entity" -> {
                 if (wall && !has(Fault.ENTITY_IS_USED_THROUGH_THE_WALL)) {
-                    return error("target_mismatch: minecraft:stone is in the way");
+                    return error("target_mismatch: Expected entity x, but the crosshair is on block 0 151 2.");
                 }
             }
             case "use_block" -> {
                 if (number(action, "z") > 6 && !has(Fault.FAR_BLOCK_IS_USED)) {
-                    return error("target_mismatch: it is 11.0 blocks away and the reach is 4.5");
+                    return error("target_mismatch: Expected block 0 151 12, but it is 11.0 blocks away and the reach is 4.5.");
                 }
-                if (!has(Fault.LEVER_STAYS)) {
+                if (blocks.contains("chest")) {
+                    screen = "Chest";
+                } else if (!has(Fault.LEVER_STAYS)) {
                     blocks.add("powered");
                 }
             }
@@ -332,7 +349,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 if (blocks.contains("sponge")) {
                     logged("protected MarkerClient");
                     if (!has(Fault.PROTECTED_BLOCK_IS_REPORTED_BROKEN)) {
-                        return error("target_mismatch: the server put the block back");
+                        return error("target_mismatch: The server put block 0 151 2 back.");
                     }
                 } else if (!has(Fault.BREAK_DOES_NOTHING)) {
                     blocks.add("broken");
@@ -340,6 +357,22 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             }
             case "look_at" -> yaw = has(Fault.LOOK_DOES_NOT_TURN) ? 0 : -90;
             case "click_widget" -> {
+                String label = (String) action.get("label");
+                if ("vmcp-link".equals(label)) {
+                    screen = "Are you sure you want to open the following website?";
+                }
+                if ("Open in Browser".equals(label)) {
+                    return error("target_mismatch: The screen \"x\" shows no button or field with the label \"x\".");
+                }
+                if ("Yes".equals(label)) {
+                    screen = null;
+                    if (has(Fault.THE_LINK_OPENS) || has(Fault.THE_LINK_OPENS_THOUGH_REFUSED)) {
+                        open();
+                    }
+                    if (!has(Fault.THE_LINK_OPENS)) {
+                        return error("input_ignored: the game may not open a link outside itself while it is controlled");
+                    }
+                }
                 if ("vmcp-confirm".equals(action.get("label")) && !has(Fault.DIALOG_BUTTON_DOES_NOTHING)) {
                     logged("dialog MarkerClient value=" + anvil);
                 }
@@ -355,13 +388,52 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         return null;
     }
 
+    private void open() {
+        try {
+            Files.createDirectories(trap().directory());
+            Files.writeString(trap().opened(), ActChecks.LINK + "\n");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    LinkTrap trap() {
+        return new LinkTrap(out.resolve("stand-in"));
+    }
+
+    private Reply chestClick(int slot, String button) {
+        if ("drop".equals(button)) {
+            if (carried && !has(Fault.A_CARRIED_ITEM_DOES_NOT_STOP_THE_DROP)) {
+                return error("input_ignored: The cursor holds an item, and the game ignores the drop key.");
+            }
+            chest.remove(slot);
+        } else if (carried) {
+            chest.add(has(Fault.THE_STACK_STAYS_IN_ITS_SLOT) ? 0 : slot);
+            carried = false;
+        } else {
+            carried = chest.remove(slot);
+        }
+        return null;
+    }
+
+    private boolean locked() {
+        return System.nanoTime() - lockedUntil < 0;
+    }
+
+    private String lockout() {
+        return "The person at the game pressed Esc. Ask the person at the game. 2 more seconds.";
+    }
+
     private Reply click(int slot, String button) {
+        if ("Chest".equals(screen)) {
+            return chestClick(slot, button);
+        }
         if (slot == 0 && window[1] == 160 && !has(Fault.OFF_SCREEN_SLOT_IS_CLICKED)) {
-            return error("target_mismatch: slot 0 is outside the window");
+            return error("target_mismatch: Slot 0 is not shown on the screen \"menu\" now.");
         }
         if ("Crafting".equals(screen)) {
             return book && !has(Fault.COVERED_SLOT_IS_CLICKED)
-                    ? error("target_mismatch: the recipe book takes the click")
+                    ? error("target_mismatch: Slot 1 is covered by the recipe book, which takes the click first.")
                     : null;
         }
         if ("Repair & Name".equals(screen)) {
@@ -403,6 +475,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         if (ended.contains(who)) {
             return refusal(409, "cancelled");
         }
+        if (locked() && !has(Fault.ONLY_THE_STOPPED_HOLDER_IS_LOCKED_OUT)) {
+            return new ClientControl.Response(409,
+                    Json.write(Map.of("error", "cancelled", "message", lockout())));
+        }
         for (Object element : Json.array(request.get("steps"))) {
             Map<String, Object> step = Json.object(element);
             switch ((String) step.get("type")) {
@@ -435,6 +511,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         try {
             while (!who.equals(cancelling) && System.nanoTime() < deadline) {
                 wait(20);
+                if (!readConfig() && !has(Fault.CONTROL_OFF_LEAVES_THE_WALK_GOING)) {
+                    toolWalks = false;
+                    return refusal(403, "control_disabled");
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -568,13 +648,19 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         for (String command : commands) {
             if (command.startsWith("setblock ")) {
                 blocks.remove("broken");
+                if (command.contains("chest")) {
+                    blocks.add("chest");
+                    chest.clear();
+                    chest.addAll(List.of(0, 1));
+                    carried = false;
+                }
                 if (command.contains("sponge")) {
                     blocks.add("sponge");
                 }
                 if (command.contains("lever")) {
                     blocks.remove("powered");
                 }
-            } else if (command.startsWith("fill -1 150 3")) {
+            } else if (command.startsWith("fill -1 150 2")) {
                 wall = true;
             } else if (command.startsWith("fill -6 150 -6")) {
                 wall = false;
@@ -607,6 +693,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
 
     @Override
     public synchronized boolean reaches(String condition, Duration within) {
+        if (condition.startsWith("data block")) {
+            return chest.contains(condition.contains("Slot:5b") ? 5 : 1);
+        }
         if (condition.startsWith("block 0 151 2 minecraft:air")) {
             return blocks.contains("broken");
         }
@@ -652,11 +741,18 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
 
     @Override
     public synchronized void tap(String key) {
-        if (!has(Fault.ESCAPE_IS_IGNORED)) {
+        if (key.equals("Escape") && !has(Fault.ESCAPE_IS_IGNORED)) {
             toolWalks = false;
             cancelling = latestHolder;
+            long lasts = has(Fault.THE_LOCKOUT_NEVER_ENDS) ? 60 : 2;
+            lockedUntil = System.nanoTime() + Duration.ofSeconds(lasts).toNanos();
             notifyAll();
         }
+        if (key.equals("Return") && tabbed && !has(Fault.THE_STAND_IN_IS_NOT_ON_THE_PATH)) {
+            open();
+            screen = null;
+        }
+        tabbed = key.equals("Tab");
     }
 
     @Override
