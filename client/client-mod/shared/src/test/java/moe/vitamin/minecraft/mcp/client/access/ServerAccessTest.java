@@ -118,8 +118,8 @@ class ServerAccessTest {
         }
         Files.delete(file);
         access.refresh();
-        assertEquals(Access.NOT_LISTED, visit.access());
-        assertEquals(Access.NOT_LISTED, access.enter(HERE, HERE).access());
+        assertEquals(Access.LIST_UNREADABLE, visit.access());
+        assertEquals(Access.LIST_UNREADABLE, access.enter(HERE, HERE).access());
         assertFalse(Files.exists(file));
     }
 
@@ -139,7 +139,7 @@ class ServerAccessTest {
         write("allowed-servers=localhost:25565\n");
         locked.set(true);
         access.refresh();
-        assertEquals(Access.NOT_LISTED, visit.access());
+        assertEquals(Access.LIST_UNREADABLE, visit.access());
         locked.set(false);
         access.refresh();
         assertEquals(Access.ALLOWED, visit.access());

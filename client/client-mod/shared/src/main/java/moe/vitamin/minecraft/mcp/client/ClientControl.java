@@ -302,6 +302,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                         + "server. Check that name in " + configFile + " and the network, then try again; the game log "
                         + "has the name.";
             }
+            case LIST_UNREADABLE -> {
+                LOGGER.warn("Refused a screenshot because {} could not be read.", configFile);
+                yield "The list of allowed servers in " + configFile + " could not be read. Check that the file "
+                        + "exists, close any program that has it open, then try again; the game log has the reason.";
+            }
             case LOOKING_UP, ALLOWED -> "The host names in allowed-servers are still being looked up, so it is not "
                     + "known yet whether one of them is this server. Try again in a few seconds.";
         };

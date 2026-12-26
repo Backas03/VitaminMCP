@@ -30,6 +30,7 @@ public final class ServerAccess {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final int NAMES_MILLIS = 500;
+    private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false);
 
     private final Object reading = new Object();
     private final Path file;
@@ -61,7 +62,7 @@ public final class ServerAccess {
 
     public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {
         current = new Visit(dialed, remote);
-        judge(current, config.allowedServers());
+        judge(current, config);
         return current;
     }
 
@@ -93,28 +94,33 @@ public final class ServerAccess {
         } catch (IOException unreadable) {
             stamp = null;
             LOGGER.error("No server is allowed because {} cannot be read: {}", file, unreadable.toString());
-            return ModConfig.CLOSED;
+            return UNREADABLE;
         }
     }
 
     private synchronized void apply(ModConfig changed) {
         config = changed;
         if (current != null) {
-            judge(current, changed.allowedServers());
+            judge(current, changed);
         }
     }
 
     private synchronized void retryUnknownNames() {
         if (current != null && current.access() == Visit.Access.NAME_UNKNOWN) {
-            judge(current, config.allowedServers());
+            judge(current, config);
         }
     }
 
-    private void judge(Visit visit, AllowedServers servers) {
+    private void judge(Visit visit, ModConfig by) {
         lookup = CompletableFuture.completedFuture(null);
         if (visit.access() == Visit.Access.RELAYED) {
             return;
         }
+        if (by == UNREADABLE) {
+            visit.judged(Visit.Access.LIST_UNREADABLE);
+            return;
+        }
+        AllowedServers servers = by.allowedServers();
         List<String> unasked = new ArrayList<>();
         if (servers.allows(visit.remote(), name -> note(name, List.of(), unasked))) {
             visit.judged(Visit.Access.ALLOWED);

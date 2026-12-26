@@ -120,7 +120,13 @@ class ClientControlTest {
             String unknown = refusal(control,
                     new ServerAccess(names, name -> List.of(), Runnable::run).enter(server, server));
             assertTrue(unknown.contains("could not be looked up"), unknown);
-            for (String message : List.of(relayed, waiting, unknown)) {
+            Path folder = Files.createTempDirectory("vitaminmcp");
+            String unreadable = refusal(control,
+                    new ServerAccess(folder, name -> List.of(), Runnable::run).enter(server, server));
+            Files.delete(folder);
+            assertTrue(unreadable.contains("could not be read"), unreadable);
+            assertFalse(unreadable.contains("not in allowed-servers"), unreadable);
+            for (String message : List.of(relayed, waiting, unknown, unreadable)) {
                 assertFalse(message.contains("Add it"), message);
             }
         } finally {
