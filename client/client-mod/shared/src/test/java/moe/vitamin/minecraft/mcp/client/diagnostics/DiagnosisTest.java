@@ -329,6 +329,33 @@ class DiagnosisTest {
     }
 
     @Test
+    void countsWhatIsDrawnBeyondTheLimitOnlyOnce() {
+        for (int frame = 0; frame < 3; frame++) {
+            for (int character = 0; character < Problems.MOST_KEPT + 500; character++) {
+                diagnosis.glyphMissing("marker:icons", character);
+            }
+            for (int i = 0; i < 7; i++) {
+                diagnosis.itemModelMissing("marker:gem" + i);
+            }
+            assertEquals(Problems.MOST_KEPT + 500 + 7, read().problems().size() + read().problemsDropped());
+        }
+
+        diagnosis.fontsReplaced();
+        for (int i = 0; i < 7; i++) {
+            diagnosis.itemModelMissing("marker:gem" + i);
+        }
+        assertEquals(7, read().problems().size() + read().problemsDropped());
+        diagnosis.modelsReplaced();
+        assertEquals(0, read().problems().size() + read().problemsDropped());
+
+        here = Visits.on(4, Visit.Access.NOT_LISTED);
+        for (int character = 0; character < Problems.MOST_KEPT + 500; character++) {
+            diagnosis.glyphMissing("marker:icons", character);
+        }
+        assertEquals(0, read().problemsDropped());
+    }
+
+    @Test
     void remembersOnlyTheNewestMissingFonts() {
         for (int i = 0; i <= Diagnosis.MOST_FONTS; i++) {
             diagnosis.fontMissing("marker:lost" + i);
