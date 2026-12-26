@@ -189,10 +189,18 @@ class WaitAndReadTest implements CaptureQueue.Camera {
         CompletableFuture<String> broken = queue.<String>reading(seen -> {
             throw new IllegalStateException("broken");
         }).result;
+        CompletableFuture<String> outdated = queue.<String>reading(seen -> {
+            throw new NoSuchMethodError("outdated");
+        }).result;
+        CompletableFuture<WaitReply> wait = queue.waitingFor(10_000, seen -> {
+            throw new NoSuchMethodError("outdated");
+        }).result;
         CompletableFuture<String> fine = queue.reading(seen -> "read").result;
         frames(1, null, DISCONNECTED);
         assertEquals("read", fine.get());
         assertEquals("broken", assertThrows(ExecutionException.class, broken::get).getCause().getMessage());
+        assertInstanceOf(LinkageError.class, assertThrows(ExecutionException.class, outdated::get).getCause());
+        assertInstanceOf(LinkageError.class, assertThrows(ExecutionException.class, wait::get).getCause());
     }
 
     @Test

@@ -102,7 +102,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private long frame;
     private String renderer;
     private boolean marksTitle;
-    private List<SlotArea> drawnSlots = List.of();
+    private Supplier<List<SlotArea>> drawnSlots = List::of;
     private volatile GameState state = GameState.STARTING;
     private volatile Place place = Place.STARTING;
 
@@ -168,12 +168,23 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     public void frameStarted() {
         Place now = link.look();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
-        drawnSlots = List.of();
+        drawnSlots = List::of;
     }
 
     public void frameDrawn() {
-        if (captures.waiting()) {
-            drawnSlots = ScreenReader.slots(Minecraft.getInstance().screen);
+        if (captures.wantsSlots()) {
+            drawnSlots = readNow(() -> ScreenReader.slots(Minecraft.getInstance().screen));
+        }
+    }
+
+    static <T> Supplier<T> readNow(Supplier<T> reader) {
+        try {
+            T read = reader.get();
+            return () -> read;
+        } catch (RuntimeException | LinkageError failure) {
+            return () -> {
+                throw failure;
+            };
         }
     }
 
@@ -203,7 +214,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 minecraft.getOverlay() != null,
                 terrainReady,
                 Crosshair.block(),
-                ScreenReader.hoveredSlot(minecraft.screen),
+                harness ? ScreenReader.hoveredSlot(minecraft.screen) : null,
                 frame,
                 renderer);
     }
@@ -343,7 +354,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public List<SlotArea> slots() {
-        return drawnSlots;
+        return drawnSlots.get();
     }
 
     @Override

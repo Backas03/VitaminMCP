@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
@@ -105,6 +106,21 @@ class ClientControlTest {
                 return picture;
             }));
             assertEquals(expected, taken.get());
+        }
+    }
+
+    @Test
+    void keepsAFailureOfAnotherModsSlotForTheRequest() {
+        assertEquals("slots", ClientControl.readNow(() -> "slots").get());
+        for (Runnable broken : List.<Runnable>of(() -> List.of().getFirst(), () -> {
+            throw new NoSuchMethodError("outdated mod");
+        })) {
+            Supplier<Object> read = ClientControl.readNow(() -> {
+                broken.run();
+                return null;
+            });
+            Throwable first = assertThrows(Throwable.class, read::get);
+            assertSame(first, assertThrows(Throwable.class, read::get));
         }
     }
 
