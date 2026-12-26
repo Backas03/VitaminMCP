@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.common.net.InetAddresses;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
@@ -157,6 +158,15 @@ class ClientControlTest {
                 new Sighting(state, Place.STARTING, false, 0), null, DiagnosticsQuery.latest(), null).problems();
         problems.forEach(problem -> assertEquals("not in ~", problem.detail()));
         return problems.stream().map(ClientDiagnostics.Problem::subject).toList();
+    }
+
+    @Test
+    void hidesThePlayersFoldersInAFailure() throws Exception {
+        ClientControl.start(false);
+        for (String folder : List.of("user.home", "java.io.tmpdir")) {
+            Path file = Path.of(System.getProperty(folder)).resolve("a.txt");
+            assertEquals("no ~" + File.separator + "a.txt", ClientControl.active().inOneLine("no\n" + file));
+        }
     }
 
     @Test

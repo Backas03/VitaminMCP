@@ -24,6 +24,7 @@ public final class Diagnosis {
     static final int LONGEST_RAW = 40_000;
 
     private static final int LONGEST_TEXT = 2_000;
+    private static final int LONGEST_LINE = 500;
     private static final int MOST_TRACE_LINES = 20;
     private static final int MOST_REASON_LINES = 20;
     private static final int NO_CHARACTER = -1;
@@ -153,6 +154,11 @@ public final class Diagnosis {
                 found.dropped(),
                 disconnect == null ? null : reason(disconnect),
                 log.read(query));
+    }
+
+    public String inOneLine(String text) {
+        String line = text.lines().collect(Collectors.joining(" "));
+        return PlainText.cut(clean(PlainText.visible(line)), LONGEST_LINE);
     }
 
     private String text(String text) {

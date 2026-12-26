@@ -249,6 +249,16 @@ class DiagnosisTest {
     }
 
     @Test
+    void writesAFailureOfTheModInOneCleanLine() {
+        diagnosis.packs().pushed(connection, new UUID(1, 1), "http://cdn.example/my pack?token=secret a", true);
+        assertEquals("java.lang.IllegalStateException: no ~\\mods and https://cdn.example/pack.zip or"
+                        + " http://cdn.example/my pack",
+                diagnosis.inOneLine("java.lang.IllegalStateException: no C:\\Users\\Secret\\mods\r\nand " + ADDRESS
+                        + "\n\u00a7cor http://cdn.example/my pack?token=secret a"));
+        assertEquals(500, diagnosis.inOneLine("a".repeat(65_000)).length());
+    }
+
+    @Test
     void letsNothingOutWhereALongTextIsCut() {
         String spaced = "http://user:secret@cdn.example/my pack/x.zip?token=secret a/nd secret";
         diagnosis.packs().pushed(connection, new UUID(1, 1), spaced, true);

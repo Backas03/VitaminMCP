@@ -352,6 +352,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     @Override
+    public String inOneLine(String text) {
+        return diagnosis.inOneLine(text);
+    }
+
+    @Override
     public void quit() {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(minecraft::stop);

@@ -95,7 +95,7 @@ public final class ControlServer {
             } catch (RuntimeException failure) {
                 LOGGER.error("{} failed", route, failure);
                 reply(exchange, ClientError.INTERNAL.status(), error(ClientError.INTERNAL.wire(),
-                        "The mod failed: " + failure + ". The game log has the details."));
+                        "The mod failed: " + game.inOneLine(failure.toString()) + ". The game log has the details."));
                 return;
             }
             if (harness && route.equals(QUIT)) {
