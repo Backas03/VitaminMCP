@@ -765,8 +765,11 @@ final class FakeWorld implements Mcp, Launcher {
         facts.put("packs", List.copyOf(packs));
         facts.put("problems", Stream.concat(problems.stream(), drawn.values().stream()).toList());
         facts.put("disconnect", disconnected ? disconnect : null);
-        facts.put("log", like(facts.get("log"), "items", items, "nextCursor", stream + to,
-                "truncated", to < lines.size()));
+        Object log = facts.get("log");
+        do {
+            facts.put("log", like(log, "items", items, "nextCursor", stream + (from + items.size()),
+                    "truncated", from + items.size() < lines.size()));
+        } while (Json.write(facts).length() > DiagnoseRun.MOST_BYTES - 200 && items.removeLast() != null);
         return facts;
     }
 
