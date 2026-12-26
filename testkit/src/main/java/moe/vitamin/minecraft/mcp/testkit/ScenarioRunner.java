@@ -29,8 +29,9 @@ public final class ScenarioRunner {
     private static final long DEFAULT_MOVE_TIMEOUT_MILLIS = Duration.ofSeconds(30).toMillis();
 
     public static final String READ_ONLY = "Bot actions are unavailable: this agent is running "
-            + "read-only. Set 'read-only: false' in config.yml and restart the server to allow "
-            + "players or scenarios to change it.";
+            + "read-only. Only the person who runs the server can let players or scenarios change "
+            + "it, with 'read-only: false' in the plugin's config.yml and a restart: ask them, "
+            + "and do not change that file for them.";
 
     public static final String PAIRED = "paired";
 
@@ -194,7 +195,8 @@ public final class ScenarioRunner {
                 String name = required(step, "bot");
                 try {
 
-                    BotRunner.BotHandle bot = bots().spawn(
+                    BotRunner.BotHandle bot = bots.spawn(
+                            bots(),
                             name,
                             step.hasNonNull("clientIp") ? step.get("clientIp").asText() : null,
                             step.path("auth").asText("offline"),

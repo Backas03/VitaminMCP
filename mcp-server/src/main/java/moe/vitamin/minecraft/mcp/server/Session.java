@@ -1,11 +1,16 @@
 package moe.vitamin.minecraft.mcp.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.testkit.AgentClient;
+import moe.vitamin.minecraft.mcp.testkit.BotSource;
 import moe.vitamin.minecraft.mcp.testkit.ClientSteps;
 import moe.vitamin.minecraft.mcp.testkit.ScenarioRunner;
 
@@ -27,6 +32,7 @@ final class Session {
      */
     private BotRunner bots;
     private String botsUnavailable;
+    private final Set<String> playedByBots = new HashSet<>();
 
     /** "(MC: 26.3)", which Paper and its forks append to {@code Bukkit.getVersion()}. */
     private static final Pattern MC_SUFFIX = Pattern.compile("\\(MC: ([0-9][^)\\s]*)\\)");
@@ -86,6 +92,20 @@ final class Session {
         return bots;
     }
 
+    BotRunner.BotHandle spawn(BotRunner runner, String name, String clientIp, String auth,
+            String account) throws java.io.IOException {
+        playedByBots.add(name.toLowerCase(Locale.ROOT));
+        BotRunner.BotHandle bot = runner.spawn(name, clientIp, auth, account);
+        playedByBots.add(bot.playerName().toLowerCase(Locale.ROOT));
+        playedByBots.add(bot.uuid().toLowerCase(Locale.ROOT));
+        return bot;
+    }
+
+    boolean hadBotPlaying(ClientHello.Player player) {
+        return playedByBots.contains(player.name().toLowerCase(Locale.ROOT))
+                || playedByBots.contains(player.uuid().toLowerCase(Locale.ROOT));
+    }
+
     boolean botsAvailable() {
         noticeExit();
         return bots != null;
@@ -115,7 +135,19 @@ final class Session {
     }
 
     ScenarioRunner runner(ClientSteps clients, BooleanSupplier cancelled) {
-        return new ScenarioRunner(this::bots, agent, clients, whyReadOnly(), cancelled);
+        BotSource source = new BotSource() {
+            @Override
+            public BotRunner bots() {
+                return Session.this.bots();
+            }
+
+            @Override
+            public BotRunner.BotHandle spawn(BotRunner runner, String name, String clientIp,
+                    String auth, String account) throws java.io.IOException {
+                return Session.this.spawn(runner, name, clientIp, auth, account);
+            }
+        };
+        return new ScenarioRunner(source, agent, clients, whyReadOnly(), cancelled);
     }
 
     String describe() {

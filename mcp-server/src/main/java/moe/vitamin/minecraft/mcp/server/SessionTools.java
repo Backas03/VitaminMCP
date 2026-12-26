@@ -298,8 +298,10 @@ final class SessionTools {
     }
 
     private static final String CLIENTS_OFF = " on the shared HTTP server, "
-            + "where any local MCP client could read the screen. Restart it with the "
-            + "environment variable VITAMINMCP_CLIENT_TOOLS=true, or use stdio.";
+            + "where everyone who can reach its port on this machine could then see the client's "
+            + "screen and control the client. Only the person who runs this server can turn it "
+            + "on, with the environment variable VITAMINMCP_CLIENT_TOOLS=true and a restart, or "
+            + "use stdio instead: ask them, and do not do it for them.";
 
     private JsonNode sessionStart(JsonNode args) {
         Connection connection = resolveConnection(args);
@@ -455,7 +457,8 @@ final class SessionTools {
         refuseIfAlreadyOnline(session, name);
 
         try {
-            BotRunner.BotHandle bot = session.bots().spawn(
+            BotRunner.BotHandle bot = session.spawn(
+                    session.bots(),
                     name,
                     args.hasNonNull("clientIp") ? args.get("clientIp").asText() : null,
                     args.path("auth").asText("offline"),
