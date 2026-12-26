@@ -4,8 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.JsonSerializable;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.jsontype.TypeSerializer;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -100,6 +105,27 @@ class ToolResponseTest {
             assertEquals(200, response.statusCode());
             assertImage(png, response.body());
         }
+    }
+
+    @Test
+    void anAnswerThatCannotBeWrittenBecomesAnError() {
+        ObjectNode response = MAPPER.createObjectNode().put("jsonrpc", "2.0").put("id", 7);
+        response.putPOJO("result", new JsonSerializable.Base() {
+            @Override
+            public void serialize(JsonGenerator json, SerializerProvider provider) {
+                throw new OutOfMemoryError("Java heap space");
+            }
+
+            @Override
+            public void serializeWithType(
+                    JsonGenerator json, SerializerProvider provider, TypeSerializer type) {
+                serialize(json, provider);
+            }
+        });
+
+        assertEquals("{\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32603,"
+                        + "\"message\":\"Java heap space\"}}",
+                new String(VitaminMcpServer.written(response), StandardCharsets.UTF_8));
     }
 
     private static BiFunction<String, JsonNode, ToolResult> returning(byte[] png) {

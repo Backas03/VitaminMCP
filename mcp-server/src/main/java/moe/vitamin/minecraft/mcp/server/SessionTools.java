@@ -181,7 +181,8 @@ final class SessionTools {
                         + "assert_inventory"
                         + (clients == null
                                 ? " and assert_event runs; "
-                                : ", assert_event and the client steps runs; ")
+                                : ", assert_event, screenshot, client_settled, "
+                                        + "client_pack_loaded and client_screen_open runs; ")
                         + "any other step refuses the whole scenario before anything is run. "
                         + "Steps that need no bot also run where bots are unavailable. "
                         + "Steps: spawn, despawn, move_to, break_block, "

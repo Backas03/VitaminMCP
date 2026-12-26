@@ -69,7 +69,7 @@ public final class ClientLink implements AutoCloseable {
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ANSWER_MARGIN = Duration.ofSeconds(15);
     private static final Duration ACT_TIMEOUT =
-            Duration.ofMillis(ActRequest.MAX_MILLIS).plusSeconds(5);
+            Duration.ofMillis(ActRequest.MAX_MILLIS).plusSeconds(15);
     private static final Duration RELEASE_TIMEOUT = Duration.ofSeconds(7);
     private static final int CONFIRM_MILLIS = 3_000;
     private static final String NEVER_THAT_BIG = "An answer of this kind is never that big.";

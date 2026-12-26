@@ -229,11 +229,15 @@ final class VitaminMcpHttpServer implements AutoCloseable {
     private static void writeJson(HttpExchange exchange, int status, ObjectNode body)
             throws IOException {
         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
-        respond(exchange, status, body.toString());
+        respond(exchange, status, VitaminMcpServer.written(body));
     }
 
     private static void respond(HttpExchange exchange, int status, String body) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        respond(exchange, status, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void respond(HttpExchange exchange, int status, byte[] bytes)
+            throws IOException {
         if (bytes.length == 0) {
             exchange.sendResponseHeaders(status, -1);
             return;

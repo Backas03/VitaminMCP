@@ -95,8 +95,11 @@ final class ClientTools {
     private static final String READ_ONLY = "read_only";
     private static final Set<String> BY_UUID =
             Set.of(ClientPairing.UUID, ClientPairing.UUID_AND_ADDRESS);
-    private static final Set<String> NO_ANSWER = Set.of(ClientLink.NO_CLIENT,
-            ClientError.TIMEOUT.wire(), ClientError.TOO_LARGE.wire(), ClientError.INTERNAL.wire());
+    private static final Set<String> BEFORE_ANY_INPUT = Set.of(ClientLink.WIRE_MISMATCH,
+            ClientError.BAD_REQUEST.wire(), ClientError.UNAUTHORIZED.wire(),
+            ClientError.ORIGIN_NOT_ALLOWED.wire(), ClientError.HOST_NOT_ALLOWED.wire(),
+            ClientError.CONTROL_DISABLED.wire(), ClientError.NOT_FOUND.wire(),
+            ClientError.BUSY.wire());
     private static final Set<String> ABOUT_A_STEP = Set.of(
             ClientError.TARGET_MISMATCH.wire(), ClientError.INPUT_IGNORED.wire());
     private static final String ADD_THE_SERVER = "Usually the user has to add the server to "
@@ -458,17 +461,24 @@ final class ClientTools {
                 ClientReport.printable(failed.getMessage(), MAX_MESSAGE_CHARS)) + ".";
         ActFailure act = failed.act();
         if (act == null) {
-            return said + (NO_ANSWER.contains(failed.code())
-                    ? " How far the steps got cannot be told. Look with client_inspect before "
-                            + "doing any of them again."
-                    : " Nothing was pressed.");
+            return said + (BEFORE_ANY_INPUT.contains(failed.code())
+                    ? " Nothing was pressed."
+                    : " How far the steps got cannot be told. Look with client_inspect before "
+                            + "doing any of them again.");
         }
         int done = Math.min(act.results().size(), plan.inputs().size());
-        if (done == 0 && act.ticks() == 0 && !ABOUT_A_STEP.contains(failed.code())) {
-            return said + " Nothing was pressed.";
-        }
         int step = plan.actionAt(done);
         int all = plan.actions().size();
+        if (done == 0 && act.ticks() == 0 && !ABOUT_A_STEP.contains(failed.code())) {
+            return said + (BEFORE_ANY_INPUT.contains(failed.code())
+                    ? " Nothing was pressed."
+                    : " Whether " + (named
+                                    ? "step 1 of " + all + " ('" + plan.actions().get(0) + "')"
+                                    : "it")
+                            + " was pressed cannot be told"
+                            + (all == 1 ? "" : "; the steps after it were not")
+                            + ". Look with client_inspect before doing it again.");
+        }
         String partly = plan.of(step, act.results()).isEmpty() ? "" : " Of this step, "
                 + inputs(plan, step, done) + " was already done.";
         if (!named) {
@@ -531,8 +541,7 @@ final class ClientTools {
             public Acted act(String client, JsonNode step) {
                 ShotPictures pictures = new ShotPictures(store);
                 ClientActions.Plan plan = ClientActions.one(step, pictures);
-                Asked asked = asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session,
-                        true, sessions);
+                Asked asked = asked(client, session, true, sessions);
                 if (hold == null) {
                     hold = control.open(call);
                 }
@@ -576,7 +585,8 @@ final class ClientTools {
     private Asked asked(String client, String session, boolean onlyPaired,
             Map<String, Session> sessions) {
         remembered.values().removeIf(pair -> !sessions.containsValue(pair.identity()));
-        return new Asked(client, session, onlyPaired, sessions, new LinkedHashMap<>());
+        return new Asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session, onlyPaired,
+                sessions, new LinkedHashMap<>());
     }
 
     private static <T> T said(Supplier<T> work) {

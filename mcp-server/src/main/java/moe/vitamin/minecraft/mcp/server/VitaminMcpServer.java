@@ -143,7 +143,8 @@ public final class VitaminMcpServer {
                 worker.execute(() -> {
                     ObjectNode response = answer.get();
                     if (response != null) {
-                        out.println(response);
+                        out.writeBytes(written(response));
+                        out.println();
                     }
                 });
             }
@@ -233,6 +234,16 @@ public final class VitaminMcpServer {
 
             System.err.println("Error handling " + method + ": " + e);
             return error(id, -32603, String.valueOf(e.getMessage()));
+        }
+    }
+
+    static byte[] written(ObjectNode response) {
+        try {
+            return response.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (RuntimeException | Error e) {
+            System.err.println("Error writing an answer: " + e);
+            return error(response.get("id"), -32603, String.valueOf(e.getMessage()))
+                    .toString().getBytes(StandardCharsets.UTF_8);
         }
     }
 

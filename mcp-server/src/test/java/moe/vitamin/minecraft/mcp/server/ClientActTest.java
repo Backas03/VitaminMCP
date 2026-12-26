@@ -246,6 +246,17 @@ class ClientActTest {
         Map<ObjectNode, String> failures = new LinkedHashMap<>();
         failures.put(StandInMod.fixture("error-act-busy"), "busy: Another caller holds the "
                 + "controls for up to 58 more seconds. Nothing was pressed.");
+        failures.put(StandInMod.failure("bad_request", "There is no key 'key.x'."),
+                "bad_request: There is no key 'key.x'. Nothing was pressed.");
+        for (String code : List.of("cancelled", "timeout", "internal", "not_rendering",
+                "server_not_allowed", "from_a_later_mod")) {
+            failures.put(StandInMod.failure(code, "Stopped."), code + ": Stopped. Whether step 1 "
+                    + "of 4 ('jump') was pressed cannot be told; the steps after it were not. "
+                    + "Look with client_inspect before doing it again.");
+        }
+        failures.put(MAPPER.createObjectNode().put("error", "cancelled").put("message", "Old."),
+                "cancelled: Old. How far the steps got cannot be told. Look with client_inspect "
+                        + "before doing any of them again.");
         failures.put(StandInMod.failure("target_mismatch", "A screen is open."),
                 "target_mismatch: step 1 of 4 ('jump') failed: A screen is open. The steps after "
                         + "it were not.");
@@ -456,6 +467,33 @@ class ClientActTest {
     }
 
     @Test
+    void thePairedClientIsCalledPairedEverywhere() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+
+        JsonNode passed = scenario(server, """
+                [{"action":"client_settled","client":"paired"},
+                 {"action":"client_pack_loaded","client":"paired"},
+                 {"action":"client_screen_open","client":"paired","title":"Shop"},
+                 {"action":"screenshot","client":"paired"}]
+                """);
+
+        assertTrue(passed.path("passed").asBoolean(), passed.toString());
+        assertEquals(3, mod.asked("/v1/wait").size());
+        assertEquals(1, mod.asked("/v1/screenshot").size());
+        assertEquals(StandInMod.FIRST,
+                text(act(server, JUMP, "paired")).path("client").asText());
+
+        mod(StandInMod.SECOND);
+        assertTrue(refusal(act(server, JUMP, "paired")).startsWith("ambiguous_client: "));
+        assertTrue(scenario(server, "[{\"action\":\"client_screen_open\",\"title\":\"Shop\","
+                + "\"client\":\"paired\"}]").path("steps").path(0).path("detail").asText()
+                .startsWith("ambiguous_client: "));
+        assertEquals(1, acts(mod).size());
+    }
+
+    @Test
     void howeverAScenarioEndsTheControlsAreGivenBack() throws Exception {
         VitaminMcpServer server = server(true);
         StandInMod mod = mod(StandInMod.FIRST);
@@ -481,6 +519,11 @@ class ClientActTest {
         assertEquals("target_mismatch: It is too far. Of this step, look_block was already done.",
                 failed.path("steps").path(0).path("detail").asText());
         assertEquals(1, releases(mod).size());
+
+        mod.actFailure = StandInMod.failure("cancelled", "The person pressed Esc.");
+        assertEquals("cancelled: The person pressed Esc. Whether it was pressed cannot be told. "
+                        + "Look with client_inspect before doing it again.",
+                scenario(server, "[" + jump + "]").path("steps").path(0).path("detail").asText());
 
         mod.requests.clear();
         mod.actFailure = null;

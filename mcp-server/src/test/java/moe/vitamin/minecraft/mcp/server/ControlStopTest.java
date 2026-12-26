@@ -317,6 +317,42 @@ class ControlStopTest {
     }
 
     @Test
+    void overHttpToolsOfOneSessionStillRunOneAtATime() throws Exception {
+        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch commanded = new CountDownLatch(1);
+        mod.during = path -> {
+            if (path.equals(ClientWire.ACT)) {
+                acting.countDown();
+                await(proceed);
+            }
+        };
+        agent.during = tool -> {
+            if (tool.equals("command_exec")) {
+                commanded.countDown();
+            }
+        };
+        try (Http http = new Http()) {
+            String session = http.initialize();
+            http.post(start(1), session).join();
+            CompletableFuture<HttpResponse<String>> act = http.post(act(2, JUMP), session);
+            await(acting);
+            CompletableFuture<HttpResponse<String>> command =
+                    http.post(command(3, "say hi"), session);
+
+            boolean overtook = commanded.await(1, TimeUnit.SECONDS);
+            proceed.countDown();
+
+            assertFalse(overtook);
+            for (CompletableFuture<HttpResponse<String>> answer : List.of(act, command)) {
+                String body = answer.get(PATIENCE, TimeUnit.SECONDS).body();
+                assertFalse(json(body).path("result").path("isError").asBoolean(true), body);
+            }
+            assertEquals(1, acts().size());
+            assertEquals(List.of("command_exec {\"command\":\"say hi\"}"), commands());
+        }
+    }
+
+    @Test
     void onlyTheConnectionThatAskedCancelsOverHttp() throws Exception {
         CountDownLatch proceed = new CountDownLatch(1);
         mod.during = path -> {
@@ -393,8 +429,8 @@ class ControlStopTest {
     }
 
     private static void assertCancelled(org.junit.jupiter.api.function.Executable act) {
-        assertEquals("cancelled",
-                assertThrows(ClientLink.ClientException.class, act).code());
+        assertEquals("cancelled: The call was cancelled before the client was asked. Nothing was "
+                + "pressed.", assertThrows(IllegalStateException.class, act).getMessage());
     }
 
     private static void await(CountDownLatch latch) {

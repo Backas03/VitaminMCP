@@ -64,8 +64,8 @@ final class ClientControl {
             String id = client.handshake().instanceId();
             synchronized (ClientControl.this) {
                 if (closed || ended) {
-                    throw new ClientLink.ClientException(ClientError.CANCELLED.wire(),
-                            "The call was cancelled before the client was asked.");
+                    throw new IllegalStateException(ClientError.CANCELLED.wire() + ": The call "
+                            + "was cancelled before the client was asked. Nothing was pressed.");
                 }
                 held.put(id, client.handshake());
             }
