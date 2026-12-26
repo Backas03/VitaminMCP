@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import javax.imageio.ImageIO;
 
-record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFile config) {
+record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFile config, String mc) {
 
     static final String FLOOR = "fill -6 149 -6 6 149 30 minecraft:stone";
     String player() {
@@ -38,10 +38,26 @@ record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFi
     }
 
     void closeScreens() {
-        if (scene.screen() != null) {
-            control().input(List.of(Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1)));
-            scene.awaitScreen("the screen to close", screen -> screen == null);
+        if (scene.screen() == null) {
+            return;
         }
+        Await.until("every screen to close", scene.patience().loads(), () -> {
+            if (hasDialogs()) {
+                server().run(List.of("dialog clear " + player()));
+                server().awaitTicks(2);
+            }
+            if (scene.screen() == null) {
+                return true;
+            }
+            control().inputUnlessLoading(
+                    List.of(Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1)));
+            server().awaitTicks(2);
+            return scene.screen() == null ? true : null;
+        });
+    }
+
+    private boolean hasDialogs() {
+        return !mc.equals("1.21.1");
     }
 
     @SafeVarargs

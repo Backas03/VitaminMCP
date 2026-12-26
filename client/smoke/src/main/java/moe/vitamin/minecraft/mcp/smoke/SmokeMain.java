@@ -242,7 +242,7 @@ final class SmokeMain {
         PairingRun run = new PairingRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
                 () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS,
                 launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
-                command -> console[0].say(command), new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
+                command -> console[0].say(command), new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE), settings.mc());
         try (PackHost host = new PackHost(settings.pack());
                 Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
                         "server-a.log", List.of(), false);

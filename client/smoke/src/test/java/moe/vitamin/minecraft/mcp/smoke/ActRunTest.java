@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -13,6 +14,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.smoke.FakeGame.Fault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +51,7 @@ class ActRunTest {
     }
 
     private Checks linux() {
-        return act(new ActRun.Plan(true, true));
+        return act(new ActRun.Plan(true, true, "1.21.8"));
     }
 
     @Test
@@ -62,7 +64,7 @@ class ActRunTest {
 
     @Test
     void runsOnlyTheBasicsAndTheCursorCheckOutsideTheFullPlan() {
-        Checks checks = act(new ActRun.Plan(false, true));
+        Checks checks = act(new ActRun.Plan(false, true, "26.1.2"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(List.of("helloAndToolsOfferAct", "menuScenarioReachesTheServerAndChangesThePicture",
                         "rightClickReachesTheServer", "typedTextReachesTheAnvil", "scrollReachesTheServer",
@@ -72,7 +74,7 @@ class ActRunTest {
 
     @Test
     void leavesTheHumanChecksOutWhereNoHumanCanBeImitatedAndSaysSo() {
-        Checks checks = act(new ActRun.Plan(true, false));
+        Checks checks = act(new ActRun.Plan(true, false, "1.21.8"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(33, checks.results().size(), checks.results().toString());
         assertEquals(false, checks.notes().get("humanInput"));
@@ -120,6 +122,7 @@ class ActRunTest {
         "THE_LINK_OPENS, linkDoesNotLeaveTheGame",
         "THE_LINK_OPENS_THOUGH_REFUSED, linkDoesNotLeaveTheGame",
         "THE_STAND_IN_IS_NOT_ON_THE_PATH, linkDoesNotLeaveTheGame",
+        "REBOUND_KEYS_SHARE_ONE, reboundKeysRunTheSameScenario",
     })
     void failsTheCheckThatGuardsWhatIsBroken(Fault fault, String check) {
         game.with(fault);
@@ -143,7 +146,7 @@ class ActRunTest {
 
     @Test
     void runsDeleteAndCancelWhereNoHumanCanBeImitated() {
-        Checks checks = act(new ActRun.Plan(true, false));
+        Checks checks = act(new ActRun.Plan(true, false, "1.21.8"));
         assertTrue(checks.results().keySet().containsAll(List.of("deleteStopsTheActionAndReleasesKeys",
                 "cancelledToolCallStopsTheAction")), checks.results().toString());
     }
@@ -165,6 +168,51 @@ class ActRunTest {
         assertEquals(out.toAbsolutePath() + File.pathSeparator + "usual", environment.get("PATH"));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "1.21.1, gamerule fallDamage false, gamerule doMobSpawning false, gamerule doImmediateRespawn true",
+        "1.21.8, gamerule fallDamage false, gamerule doMobSpawning false, gamerule doImmediateRespawn true",
+        "26.1.2, gamerule fall_damage false, gamerule spawn_mobs false, gamerule immediate_respawn true",
+    })
+    void namesEveryGameRuleAsTheVersionDoes(String mc, String fall, String mobs, String respawn) {
+        assertEquals(List.of(fall, mobs, respawn), List.of(GameRule.FALL_DAMAGE.set(mc, false),
+                GameRule.MOB_SPAWNING.set(mc, false), GameRule.IMMEDIATE_RESPAWN.set(mc, true)));
+    }
+
+    @Test
+    void preparesANewerServerWithItsOwnGameRuleNames() {
+        act(new ActRun.Plan(false, true, "26.1.2"));
+        assertTrue(game.commands.containsAll(List.of("gamerule fall_damage false", "gamerule spawn_mobs false")),
+                game.commands.toString());
+    }
+
+    @Test
+    void sendsTheKeysAgainWhileTheGameIsLoadingResources() {
+        AtomicInteger refusals = new AtomicInteger(2);
+        game.client.inputRefusal = () -> refusals.getAndDecrement() > 0 ? loading() : null;
+        game.client.control().inputOnceLoaded(Duration.ofSeconds(5), List.of());
+        assertEquals(1, game.client.inputs.size());
+    }
+
+    @Test
+    void takesNoOtherRefusalOfTheKeysForLoading() {
+        game.client.inputRefusal = () -> new ClientControl.Response(409,
+                "{\"error\":\"input_ignored\",\"message\":\"Nothing on screen takes text now.\"}");
+        assertThrows(Refused.class, () -> game.client.control().inputUnlessLoading(List.of()));
+    }
+
+    private static ClientControl.Response loading() {
+        return new ClientControl.Response(409, "{\"error\":\"input_ignored\",\"message\":\"" + ClientControl.LOADING
+                + " and takes no input until that is done.\"}");
+    }
+
+    @Test
+    void leavesNoScreenBehindThatWouldFailTheNextCheck() {
+        game.with(Fault.DIALOG_BUTTON_DOES_NOTHING);
+        Checks checks = linux();
+        assertEquals(List.of("dialogButtonReachesTheServer"), checks.failed(), checks.results().toString());
+    }
+
     @Test
     void countsOnlyTheLimeOfASlot() {
         BufferedImage picture = Screens.solid(new Color(94, 168, 24), 10, 10);
@@ -175,9 +223,9 @@ class ActRunTest {
 
     @Test
     void runsTheFullPlanOnlyOnTheProductVersionOutsideMac() {
-        assertEquals(new ActRun.Plan(true, true), ActRun.Plan.of("1.21.8", "Linux"));
-        assertEquals(new ActRun.Plan(true, false), ActRun.Plan.of("1.21.8", "Windows Server 2025"));
-        assertEquals(new ActRun.Plan(false, false), ActRun.Plan.of("1.21.8", "Mac OS X"));
-        assertEquals(new ActRun.Plan(false, true), ActRun.Plan.of("26.1.2", "Linux"));
+        assertEquals(new ActRun.Plan(true, true, "1.21.8"), ActRun.Plan.of("1.21.8", "Linux"));
+        assertEquals(new ActRun.Plan(true, false, "1.21.8"), ActRun.Plan.of("1.21.8", "Windows Server 2025"));
+        assertEquals(new ActRun.Plan(false, false, "1.21.8"), ActRun.Plan.of("1.21.8", "Mac OS X"));
+        assertEquals(new ActRun.Plan(false, true, "26.1.2"), ActRun.Plan.of("26.1.2", "Linux"));
     }
 }

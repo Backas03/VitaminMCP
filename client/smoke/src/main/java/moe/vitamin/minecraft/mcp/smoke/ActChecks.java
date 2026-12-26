@@ -31,6 +31,7 @@ final class ActChecks {
     static final int BUY = 13;
     static final int MARKED = 9;
     static final int REPEATS = 3;
+    private static final String CONFIRM_COMMAND = "Confirm Command Execution";
     static final String LINK = "http://127.0.0.1:9/vmcp";
     private static final String VILLAGER = "minecraft:villager";
     private static final double MARKED_SHARE = 0.3;
@@ -231,7 +232,20 @@ final class ActChecks {
         stage.scene().awaitScreen("the dialog to open", screen -> screen != null);
         int mark = stage.log().mark();
         stage.act(clickWidget("vmcp-name"), typeText(nonce), clickWidget("vmcp-confirm"));
-        stage.log().await(mark, "dialog " + stage.player() + " value=" + nonce, stage.scene().patience().answers());
+        String said = "dialog " + stage.player() + " value=" + nonce;
+        boolean asks = Await.until("the command to run or the game to ask about it",
+                stage.scene().patience().answers(), () -> {
+                    String screen = stage.scene().screen();
+                    if (screen != null && screen.contains(CONFIRM_COMMAND)) {
+                        return true;
+                    }
+                    return stage.log().lines(mark).stream().anyMatch(line -> line.contains(said)) ? false : null;
+                });
+        if (asks) {
+            Mcp.Reply reply = clickEither("Run Command", "Yes");
+            require(!reply.error(), "the confirmation of the command could not be clicked: " + reply.text());
+        }
+        stage.log().await(mark, said, stage.scene().patience().answers());
     }
 
     void farBlock() {
@@ -332,7 +346,7 @@ final class ActChecks {
 
     void linkStaysInTheGame(LinkTrap trap, Hands hands) {
         followLink();
-        ActAnswers.refused(confirmLink(), ActAnswers.INPUT_IGNORED, ActAnswers.LINK);
+        ActAnswers.refused(clickEither("Open in Browser", "Yes"), ActAnswers.INPUT_IGNORED, ActAnswers.LINK);
         stage.server().awaitTicks(40);
         if (trap == null) {
             return;
@@ -358,10 +372,10 @@ final class ActChecks {
                 screen -> screen != null && (screen.contains("link") || screen.contains("website")));
     }
 
-    private Mcp.Reply confirmLink() {
-        Mcp.Reply reply = stage.send(clickWidget("Open in Browser"));
+    private Mcp.Reply clickEither(String label, String otherwise) {
+        Mcp.Reply reply = stage.send(clickWidget(label));
         return reply.error() && reply.text().contains("no button or field with the label")
-                ? stage.send(clickWidget("Yes"))
+                ? stage.send(clickWidget(otherwise))
                 : reply;
     }
 

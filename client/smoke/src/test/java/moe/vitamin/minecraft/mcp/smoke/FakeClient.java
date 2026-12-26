@@ -56,6 +56,7 @@ final class FakeClient implements AutoCloseable {
     };
     volatile java.util.function.BiFunction<String, String, ClientControl.Response> onAct;
     volatile java.util.function.Supplier<Boolean> control;
+    volatile java.util.function.Supplier<ClientControl.Response> inputRefusal = () -> null;
     private final HttpServer server;
     private long frame;
 
@@ -85,6 +86,9 @@ final class FakeClient implements AutoCloseable {
                 reply = Json.parse(acted.body());
             } else if (path.equals("/harness/state")) {
                 reply = state();
+            } else if (path.equals("/harness/input") && refusedInput() instanceof ClientControl.Response refused) {
+                status = refused.status();
+                reply = Json.parse(refused.body());
             } else if (path.equals("/harness/input")) {
                 inputs.add(body);
                 reply = input(body);
@@ -111,6 +115,10 @@ final class FakeClient implements AutoCloseable {
             return thread;
         }));
         server.start();
+    }
+
+    private ClientControl.Response refusedInput() {
+        return inputRefusal.get();
     }
 
     private static Map<String, Object> error(String code) {

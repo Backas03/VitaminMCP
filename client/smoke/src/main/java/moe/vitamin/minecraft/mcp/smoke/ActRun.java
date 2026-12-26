@@ -15,17 +15,18 @@ final class ActRun {
     static final String CLIENT = "act";
     static final String REBOUND = "act-rebound";
     static final Map<String, String> REBOUND_KEYS = Map.of(
-            "key_key.chat", "key.keyboard.y",
-            "key_key.use", "key.keyboard.g",
-            "key_key.attack", "key.keyboard.r",
-            "key_key.inventory", "key.keyboard.i");
+            "key_key.chat", "key.keyboard.keypad.1",
+            "key_key.use", "key.keyboard.keypad.2",
+            "key_key.attack", "key.keyboard.keypad.3",
+            "key_key.inventory", "key.keyboard.keypad.4");
     private static final String DATA_VERSION = "version:4440";
 
-    record Plan(boolean full, boolean linux) {
+    record Plan(boolean full, boolean linux, String mc) {
 
         static Plan of(String mc, String system) {
             boolean mac = system.toLowerCase(java.util.Locale.ROOT).startsWith("mac");
-            return new Plan(mc.equals("1.21.8") && !mac, system.toLowerCase(java.util.Locale.ROOT).startsWith("linux"));
+            return new Plan(mc.equals("1.21.8") && !mac, system.toLowerCase(java.util.Locale.ROOT).startsWith("linux"),
+                    mc);
         }
     }
 
@@ -172,10 +173,17 @@ final class ActRun {
 
     private void requireRebound(ActStage stage) {
         stage.reset();
-        stage.control().input(List.of(press("key.keyboard.y"), Map.of("type", "wait", "ticks", 5)));
+        stage.control().input(List.of(press(REBOUND_KEYS.get("key_key.chat")), Map.of("type", "wait", "ticks", 5)));
         require(stage.scene().screen() != null, "the client was not started with the rebound keys: "
                 + "the new chat key opens nothing, so marker.options is not honoured");
         stage.closeScreens();
+        for (String action : List.of("key.use", "key.inventory", "key.attack")) {
+            ClientControl.Response pressed =
+                    stage.walker().act(Walker.holder(), 0, List.of(Walker.press(action, 1)));
+            require(pressed.status() == 200, "the rebound " + action + " cannot be pressed; if two actions "
+                    + "are bound to one key, choose another in REBOUND_KEYS: " + pressed.body());
+            stage.closeScreens();
+        }
     }
 
     private static Map<String, Object> press(String key) {
@@ -204,7 +212,8 @@ final class ActRun {
         site.server().awaitPlayer(player);
         SmokeRun game = new SmokeRun(spec, site.server(), client.control(), out, client::alive, timeouts);
         game.join(player);
-        site.server().run(List.of("gamerule fallDamage false", "gamerule doMobSpawning false",
+        site.server().run(List.of(GameRule.FALL_DAMAGE.set(plan.mc(), false),
+                GameRule.MOB_SPAWNING.set(plan.mc(), false),
                 "forceload add -16 -16 15 31", ActStage.FLOOR, "tp " + player + " 0.5 150 0.5 0 0"));
         site.server().awaitPlayerAt(player, 0.5, 150, 0.5);
     }
@@ -214,6 +223,6 @@ final class ActRun {
         Scene scene = new Scene(spec, site.server(), client, new Inspector(mcp, site.session()),
                 new Shots(out.resolve("home").resolve("shots")), patience);
         return new ActStage(scene, mcp, site.session(), serverLog == null ? null : new ServerLog(serverLog),
-                configs.apply(run));
+                configs.apply(run), plan.mc());
     }
 }

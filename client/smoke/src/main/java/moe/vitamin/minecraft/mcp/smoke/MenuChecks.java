@@ -86,7 +86,8 @@ final class MenuChecks {
 
     void close() {
         if (scene.screen() != null) {
-            scene.client().control().input(List.of(Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1)));
+            scene.client().control().inputOnceLoaded(scene.patience().loads(),
+                    List.of(Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1)));
             scene.awaitScreen("the menu to close", Objects::isNull);
         }
     }

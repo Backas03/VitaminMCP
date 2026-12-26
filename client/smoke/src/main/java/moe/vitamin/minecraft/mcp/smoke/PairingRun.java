@@ -42,13 +42,15 @@ final class PairingRun {
     private final Function<String, ModConfigFile> configs;
     private final Consumer<String> proxyConsole;
     private final Scene.Patience patience;
+    private final String mc;
     private final Checks checks = new Checks();
     private int unsettledRetries;
     private final List<Object> switchAnswers = new ArrayList<>();
 
     PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
             SmokeRun.Timeouts timeouts, Function<String, ModConfigFile> configs, Consumer<String> proxyConsole,
-            Scene.Patience patience) {
+            Scene.Patience patience, String mc) {
+        this.mc = mc;
         this.configs = configs;
         this.proxyConsole = proxyConsole;
         this.patience = patience;
@@ -263,7 +265,7 @@ final class PairingRun {
         Transport server = backend.transport();
         SmokeRun game = game(backend, moving);
         long before = visit(moving);
-        server.run(List.of("gamerule doImmediateRespawn true", "gamemode survival " + BEHIND_PROXY,
+        server.run(List.of(GameRule.IMMEDIATE_RESPAWN.set(mc, true), "gamemode survival " + BEHIND_PROXY,
                 "spawnpoint " + BEHIND_PROXY + " " + RESPAWN_AT, "kill " + BEHIND_PROXY));
         respawned(server);
         server.run(List.of("gamemode spectator " + BEHIND_PROXY));
@@ -548,7 +550,7 @@ final class PairingRun {
     }
 
     private void switchServer(RunningClient client, Backend target) {
-        client.control().input(List.of(
+        client.control().inputOnceLoaded(timeouts.join(), List.of(
                 Map.of("type", "press", "key", "key.keyboard.t", "ticks", 1),
                 Map.of("type", "wait", "ticks", 5),
                 Map.of("type", "text", "text", "/server " + target.session()),

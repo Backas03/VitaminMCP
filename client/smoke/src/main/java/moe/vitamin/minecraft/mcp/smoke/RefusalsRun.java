@@ -205,7 +205,7 @@ final class RefusalsRun {
                 disconnected(client, "menus-disconnected.png");
                 awaitScreen(client, "Multiplayer", () -> {
                     if ("disconnected".equals(client.control().phase())) {
-                        client.control().input(keys("key.keyboard.tab", "key.keyboard.enter"));
+                        client.control().inputUnlessLoading(keys("key.keyboard.tab", "key.keyboard.enter"));
                     }
                 });
                 refusedOutsideAServer(client);
@@ -374,7 +374,7 @@ final class RefusalsRun {
                         return true;
                     }
                     if ("configuration".equals(phase) && client.control().state().get("screen") != null) {
-                        client.control().input(List.of(
+                        client.control().inputUnlessLoading(List.of(
                                 Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1),
                                 Map.of("type", "wait", "ticks", 5)));
                     }

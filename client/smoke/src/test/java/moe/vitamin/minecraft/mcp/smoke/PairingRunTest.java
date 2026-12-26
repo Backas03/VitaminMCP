@@ -212,7 +212,7 @@ class PairingRunTest {
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
                 Duration.ofSeconds(5), joining, patient), launched -> config(), this::console,
-                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)));
+                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)), "1.21.8");
         for (FakeTransport transport : transports.values()) {
             transport.whereabouts = () -> stands(transport);
             transport.onCommand = command -> {

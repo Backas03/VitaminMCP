@@ -63,7 +63,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         A_CARRIED_ITEM_DOES_NOT_STOP_THE_DROP,
         THE_LINK_OPENS,
         THE_LINK_OPENS_THOUGH_REFUSED,
-        THE_STAND_IN_IS_NOT_ON_THE_PATH
+        THE_STAND_IN_IS_NOT_ON_THE_PATH,
+        REBOUND_KEYS_SHARE_ONE
     }
 
     final Set<Fault> faults = EnumSet.noneOf(Fault.class);
@@ -71,6 +72,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     final FakeClient client;
     final Path out;
     final List<String> started = new ArrayList<>();
+    final List<String> commands = new ArrayList<>();
 
     private final Spec spec = Screens.spec();
     private final Set<String> blocks = new HashSet<>();
@@ -101,6 +103,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     private final Set<Integer> chest = new HashSet<>();
     private boolean carried;
     private boolean tabbed;
+    private boolean dialogOpen;
     private int shots;
 
     FakeGame(Path out) throws IOException {
@@ -364,7 +367,15 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 if ("Open in Browser".equals(label)) {
                     return error("target_mismatch: The screen \"x\" shows no button or field with the label \"x\".");
                 }
-                if ("Yes".equals(label)) {
+                if ("Run Command".equals(label)) {
+                    return error("target_mismatch: The screen \"x\" shows no button or field with the label \"x\".");
+                }
+                if ("Yes".equals(label) && "Confirm Command Execution".equals(screen)) {
+                    if (!has(Fault.DIALOG_BUTTON_DOES_NOTHING)) {
+                        logged("dialog MarkerClient value=" + anvil);
+                    }
+                    screen = null;
+                } else if ("Yes".equals(label)) {
                     screen = null;
                     if (has(Fault.THE_LINK_OPENS) || has(Fault.THE_LINK_OPENS_THOUGH_REFUSED)) {
                         open();
@@ -373,8 +384,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                         return error("input_ignored: the game may not open a link outside itself while it is controlled");
                     }
                 }
-                if ("vmcp-confirm".equals(action.get("label")) && !has(Fault.DIALOG_BUTTON_DOES_NOTHING)) {
-                    logged("dialog MarkerClient value=" + anvil);
+                if ("vmcp-confirm".equals(label)) {
+                    screen = "Confirm Command Execution";
                 }
             }
             case "click_at" -> {
@@ -489,6 +500,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                     return refusal(409, "input_ignored");
                 }
                 case "press" -> {
+                    if ("key.use".equals(step.get("key")) && has(Fault.REBOUND_KEYS_SHARE_ONE)) {
+                        return new ClientControl.Response(409, Json.write(Map.of("error", "input_ignored",
+                                "message", "key.use shares its key with another action")));
+                    }
                     if (((Number) step.get("ticks")).intValue() == Walker.LONG_PRESS) {
                         return held(who);
                     }
@@ -529,9 +544,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     private synchronized void input() {
         String body = client.inputs.getLast();
         if (body.contains("key.keyboard.escape")) {
-            screen = null;
+            screen = "vmcp".equals(screen) ? "Confirm Command Execution"
+                    : dialogOpen && "Confirm Command Execution".equals(screen) ? "vmcp" : null;
             marked = false;
-        } else if (body.contains("key.keyboard.y") && rebound) {
+        } else if (body.contains("key.keyboard.keypad.1\"") && rebound) {
             screen = "Chat";
         } else if (body.contains("key.keyboard.1\"")) {
             hotbar = 0;
@@ -645,6 +661,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
 
     @Override
     public void run(List<String> commands) {
+        this.commands.addAll(commands);
         for (String command : commands) {
             if (command.startsWith("setblock ")) {
                 blocks.remove("broken");
@@ -666,7 +683,14 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 wall = false;
                 blocks.clear();
                 yaw = 0;
+            } else if (command.startsWith("dialog clear")) {
+                dialogOpen = false;
+                if ("vmcp".equals(screen)) {
+                    screen = null;
+                    client.screenTitle = null;
+                }
             } else if (command.startsWith("dialog show")) {
+                dialogOpen = true;
                 screen = "vmcp";
                 client.screenTitle = screen;
             } else if (command.startsWith("transfer ")) {
