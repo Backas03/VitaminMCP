@@ -20,9 +20,9 @@ final class PacketFields {
     static Click click(Object packet) {
         return new Click(
                 containerId(packet),
-                number(packet, "slotNum"),
-                number(packet, "buttonNum"),
-                String.valueOf(read(packet, "clickType")));
+                number(packet, "slotNum", "getSlotNum"),
+                number(packet, "buttonNum", "getButtonNum"),
+                String.valueOf(read(packet, "clickType", "getClickType", "containerInput")));
     }
 
     private static int number(Object packet, String... names) {

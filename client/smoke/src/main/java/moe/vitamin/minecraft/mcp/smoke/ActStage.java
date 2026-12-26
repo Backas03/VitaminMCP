@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import javax.imageio.ImageIO;
 
-record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFile config, String mc) {
+record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFile config) {
 
     static final String FLOOR = "fill -6 149 -6 6 149 30 minecraft:stone";
     String player() {
@@ -45,7 +45,7 @@ record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFi
             return;
         }
         Await.until("every screen to close", scene.patience().loads(), () -> {
-            if (hasDialogs()) {
+            if (McVersion.hasDialogs(scene.mc())) {
                 server().run(List.of("dialog clear " + player()));
                 server().awaitTicks(2);
             }
@@ -57,10 +57,6 @@ record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFi
             server().awaitTicks(2);
             return scene.screen() == null ? true : null;
         });
-    }
-
-    private boolean hasDialogs() {
-        return McVersion.atLeast(mc, "1.21.6");
     }
 
     @SafeVarargs

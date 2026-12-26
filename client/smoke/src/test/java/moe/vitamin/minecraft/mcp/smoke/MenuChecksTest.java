@@ -180,6 +180,14 @@ class MenuChecksTest {
     }
 
     @Test
+    void writesLoreAsTheVersionReadsIt() {
+        world.mc = "1.21.4";
+        assertDoesNotThrow(() -> new MenuChecks(world.scene(), world.plan, "Diagnose 1").longTooltipsAreShortened());
+        assertTrue(world.first.log.stream().anyMatch(command -> command.contains("lore=[\"\\\"00x")),
+                world.first.log.toString());
+    }
+
+    @Test
     void failsWhenAShortenedStateSaysItIsWhole() {
         fails(Fault.SHORTENED_STATE_SAYS_IT_IS_WHOLE, menu::longTooltipsAreShortened, "'truncated' in the state");
     }

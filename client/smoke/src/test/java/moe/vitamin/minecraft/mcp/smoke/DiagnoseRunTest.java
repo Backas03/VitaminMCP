@@ -12,6 +12,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DiagnoseRunTest {
 
@@ -34,7 +36,7 @@ class DiagnoseRunTest {
     private Checks diagnose() throws IOException {
         DiagnoseRun run = new DiagnoseRun(Screens.spec(), world, () -> world, out, Path.of("pack.zip"), world.plan,
                 new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)),
-                FakeWorld.PATIENCE);
+                FakeWorld.PATIENCE, world.mc);
         try (PackHost host = new PackHost(PackChecks.served(
                 BrokenPacks.read(Path.of(System.getProperty("smoke.broken")))))) {
             run.run(new DiagnoseRun.Site("diagnose", world.first, 25565, 25595), host, SmokeMain.unusedPort(),
@@ -62,6 +64,15 @@ class DiagnoseRunTest {
         assertEquals(28, checks.results().size(), checks.results().toString());
         assertEquals(1, world.client.quits);
         assertEquals(1, readOnlyServersStopped);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.21.1", "1.21.3", "1.21.4", "1.21.5", "26.1.2"})
+    void passesEveryCheckWithEveryVersion(String mc) throws IOException {
+        world.mc = mc;
+        Checks checks = diagnose();
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(28, checks.results().size(), checks.results().toString());
     }
 
     @Test

@@ -17,6 +17,8 @@ record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItem
     static final String BROKEN_JSON_FILE = "assets/vitaminmcp/models/item/gem.json";
     static final String ITEM = "vitaminmcp:badge";
     static final String ITEM_FILE = "assets/vitaminmcp/items/badge.json";
+    static final String ITEM_AS_MODEL_FILE = "assets/vitaminmcp/models/item/badge.json";
+    static final String ITEM_MODEL = "vitaminmcp:item/badge_face";
     static final String FONT = "vitaminmcp:runes";
     static final String FONT_FILE = "assets/vitaminmcp/font/runes.json";
     static final String CHARACTER = "\ue600";
@@ -35,7 +37,8 @@ record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItem
         working.put(BROKEN_JSON_FILE, Pack.json(Map.of(
                 "parent", "minecraft:item/generated", "textures", Map.of("layer0", TEXTURE))));
         working.put(ITEM_FILE, Pack.json(Map.of(
-                "model", Map.of("type", "minecraft:model", "model", "vitaminmcp:item/badge"))));
+                "model", Map.of("type", "minecraft:model", "model", ITEM_MODEL))));
+        working.put(ITEM_AS_MODEL_FILE, Pack.json(Map.of("parent", ITEM_MODEL)));
         working.put(FONT_FILE, Pack.json(Map.of("providers", List.of(
                 Map.of("type", "reference", "id", "minecraft:include/default")))));
         working.put(GLYPH_TEXTURE_FILE, Png.opaque(8, 8, (x, y) -> 0xFFFFFF));

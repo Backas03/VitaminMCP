@@ -24,9 +24,9 @@ final class ActRun {
     record Plan(boolean full, boolean linux, String mc) {
 
         static Plan of(String mc, String system) {
-            boolean mac = system.toLowerCase(java.util.Locale.ROOT).startsWith("mac");
-            return new Plan(mc.equals("1.21.8") && !mac, system.toLowerCase(java.util.Locale.ROOT).startsWith("linux"),
-                    mc);
+            String name = system.toLowerCase(java.util.Locale.ROOT);
+            boolean linux = name.startsWith("linux");
+            return new Plan(linux || mc.equals("1.21.8") && !name.startsWith("mac"), linux, mc);
         }
     }
 
@@ -98,22 +98,14 @@ final class ActRun {
     }
 
     private String notFull() {
-        return plan.full() ? null : "only 1.21.8 on Linux and Windows runs the full plan";
-    }
-
-    private String noPacketMenu() {
-        return plan.mc().equals("1.21.8") ? null : "the packet menu is built for 1.21.8 only";
-    }
-
-    private String notCommon() {
-        return plan.full() || plan.linux() ? null : "outside the full plan these run on Linux only";
+        return plan.full() ? null : "only Linux, and Windows with 1.21.8, runs the full plan";
     }
 
     private String noDialogs() {
-        if (notCommon() != null) {
-            return notCommon();
+        if (notFull() != null) {
+            return notFull();
         }
-        return McVersion.atLeast(plan.mc(), "1.21.6") ? null : "servers have dialogs from 1.21.6 on";
+        return McVersion.hasDialogs(plan.mc()) ? null : "servers have dialogs from 1.21.6 on";
     }
 
     private String noHuman() {
@@ -152,12 +144,12 @@ final class ActRun {
     }
 
     private void full(ActChecks act) {
-        check(noPacketMenu(), "packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
-        check(notCommon(), "shiftClickIsRecordedAsShiftLeft", act::shiftClick);
-        check(notCommon(), "signTextReachesTheServer", act::sign);
+        checks.run("packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
+        check(notFull(), "shiftClickIsRecordedAsShiftLeft", act::shiftClick);
+        check(notFull(), "signTextReachesTheServer", act::sign);
         check(noDialogs(), "dialogButtonReachesTheServer", act::dialog);
-        check(notCommon(), "breakBlockBreaksTheBlock", act::breaks);
-        check(notCommon(), "protectedBlockIsNotReportedBroken", act::protectedBlock);
+        check(notFull(), "breakBlockBreaksTheBlock", act::breaks);
+        check(notFull(), "protectedBlockIsNotReportedBroken", act::protectedBlock);
         check(notFull(), "blockOutOfReachFails", act::farBlock);
         check(notFull(), "entityBehindAWallFails", act::entityBehindAWall);
         check(notFull(), "textWithoutAScreenIsIgnored", act::textWithoutAScreen);
@@ -165,7 +157,7 @@ final class ActRun {
         check(notFull(), "attackInTheSameTickAsAMissIsIgnored", act::attackInTheSameTick);
         check(notFull(), "attackThreeTicksAfterAMissLands", act::attackThreeTicksAfterAMiss);
         check(notFull(), "failedActionLeavesNoKeyDown", act::failureLeavesNoKeyDown);
-        check(notCommon(), "stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
+        check(notFull(), "stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
         check(notFull(), "dropKeyWithAnItemOnTheCursorIsIgnored", act::dropWithAnItemOnTheCursor);
         check(notFull(), "linkDoesNotLeaveTheGame", () -> act.linkStaysInTheGame(trap, hands));
         if (notFull() == null && trap == null) {
@@ -262,8 +254,8 @@ final class ActRun {
     private ActStage stage(DiagnoseRun.Site site, Path serverLog, RunningClient client, Mcp mcp, String run) {
         Sessions.open(mcp, site.session(), site.agentPort(), out.resolve("no-bot-runner"));
         Scene scene = new Scene(spec, site.server(), client, new Inspector(mcp, site.session()),
-                new Shots(out.resolve("home").resolve("shots")), patience);
+                new Shots(out.resolve("home").resolve("shots")), patience, plan.mc());
         return new ActStage(scene, mcp, site.session(), serverLog == null ? null : new ServerLog(serverLog),
-                configs.apply(run), plan.mc());
+                configs.apply(run));
     }
 }

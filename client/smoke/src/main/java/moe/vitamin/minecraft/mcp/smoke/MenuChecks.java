@@ -226,7 +226,10 @@ final class MenuChecks {
         for (int line = 0; line < LORE_LINES; line++) {
             whole.add(String.format("%02d", line) + "x".repeat(LORE_LENGTH - 2));
         }
-        String paper = "minecraft:paper[minecraft:lore=" + Json.write(whole.subList(1, whole.size())) + "]";
+        List<Object> lore = whole.subList(1, whole.size());
+        String paper = "minecraft:paper[minecraft:lore=" + Json.write(McVersion.takesTextAsData(scene.mc())
+                ? lore
+                : lore.stream().map(Json::write).toList()) + "]";
         scene.server().run(IntStream.range(0, PLAYER_SLOTS)
                 .mapToObj(index -> "item replace entity " + player + " "
                         + (index < 9 ? "hotbar." + index : "inventory." + (index - 9)) + " with " + paper)

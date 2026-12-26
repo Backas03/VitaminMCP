@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.smoke;
 
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.attackEntity;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.breakBlock;
+import static moe.vitamin.minecraft.mcp.smoke.ActCalls.clickAt;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.clickSlot;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.clickWidget;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.closeMenu;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +38,7 @@ final class ActChecks {
     static final int REPEATS = 3;
     private static final String CONFIRM_COMMAND = "Confirm Command Execution";
     static final String LINK = "http://127.0.0.1:9/vmcp";
+    private static final int[] NEWEST_CHAT_LINE = {40, 632};
     private static final String VILLAGER = "minecraft:villager";
     private static final double MARKED_SHARE = 0.3;
 
@@ -393,13 +396,32 @@ final class ActChecks {
 
     private void followLink() {
         stage.reset();
-        stage.server().run(List.of("dialog show " + stage.player()
-                + " {type:\"minecraft:notice\",title:\"vmcp\",action:{label:\"vmcp-link\","
-                + "action:{type:\"minecraft:open_url\",url:\"" + LINK + "\"}}}"));
-        stage.scene().awaitScreen("the dialog to open", screen -> screen != null);
-        stage.act(clickWidget("vmcp-link"));
+        if (McVersion.hasDialogs(stage.scene().mc())) {
+            stage.server().run(List.of("dialog show " + stage.player()
+                    + " {type:\"minecraft:notice\",title:\"vmcp\",action:{label:\"vmcp-link\","
+                    + "action:{type:\"minecraft:open_url\",url:\"" + LINK + "\"}}}"));
+            stage.scene().awaitScreen("the dialog to open", screen -> screen != null);
+            stage.act(clickWidget("vmcp-link"));
+        } else {
+            stage.server().run(List.of("tellraw " + stage.player() + " " + chatLink(stage.scene().mc())));
+            stage.server().awaitTicks(2);
+            stage.act(pressKey("key.chat", 1));
+            stage.scene().awaitScreen("the chat to open", screen -> screen != null);
+            String picture = String.valueOf(
+                    Inspection.take(stage.mcp(), stage.session()).facts().get("file"));
+            stage.act(clickAt(NEWEST_CHAT_LINE[0], NEWEST_CHAT_LINE[1], picture));
+        }
         stage.scene().awaitScreen("the game to ask before opening the link",
                 screen -> screen != null && (screen.contains("link") || screen.contains("website")));
+    }
+
+    static String chatLink(String mc) {
+        Map<String, Object> link = McVersion.takesTextAsData(mc)
+                ? Map.of("click_event", Map.of("action", "open_url", "url", LINK))
+                : Map.of("clickEvent", Map.of("action", "open_url", "value", LINK));
+        Map<String, Object> text = new TreeMap<>(link);
+        text.put("text", "vmcp-link ".repeat(3));
+        return Json.write(text);
     }
 
     private Mcp.Reply clickEither(String label, String otherwise) {

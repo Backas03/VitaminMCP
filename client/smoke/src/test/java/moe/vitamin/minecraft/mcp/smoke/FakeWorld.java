@@ -124,6 +124,7 @@ final class FakeWorld implements Mcp, Launcher {
     final MenuPlan plan;
     volatile boolean arrives = true;
     boolean acceptsPacks;
+    String mc = "1.21.8";
 
     private final Shots shots;
     private final Map<BufferedImage, BufferedImage> pictures = new HashMap<>();
@@ -178,7 +179,7 @@ final class FakeWorld implements Mcp, Launcher {
 
     private Scene scene(FakeTransport server) {
         return new Scene(Screens.spec(), server, client.running(),
-                new Inspector(this, server == first ? "diagnose" : "read-only"), shots, PATIENCE);
+                new Inspector(this, server == first ? "diagnose" : "read-only"), shots, PATIENCE, mc);
     }
 
     @Override
@@ -356,7 +357,7 @@ final class FakeWorld implements Mcp, Launcher {
         Map<String, Object> item = new HashMap<>(Map.of("id", component.replaceFirst(""),
                 "count", words.length > 7 ? Integer.parseInt(words[7]) : 1, "lore", List.of()));
         if (component.reset().find()) {
-            Object value = Json.parse(component.group(2));
+            Object value = component(component.group(1), Json.parse(component.group(2)));
             if (!component.group(1).equals("lore") || !has(Fault.LONG_LORE_NEVER_ARRIVES)) {
                 item.put(component.group(1), value);
             }
@@ -364,10 +365,20 @@ final class FakeWorld implements Mcp, Launcher {
         carried.put(slot, item);
     }
 
+    private Object component(String name, Object value) {
+        if (name.equals("item_model") && !McVersion.atLeast(mc, "1.21.2")) {
+            throw new AssertionError(mc + " knows no component item_model");
+        }
+        return name.equals("lore") && !McVersion.atLeast(mc, "1.21.5")
+                ? Json.array(value).stream().map(line -> Json.parse(line.toString())).toList()
+                : value;
+    }
+
     private void draw() {
         Map<String, Object> held = creative ? carried.get(0) : null;
         if (held != null && held.get("item_model") instanceof String model
-                && !resources.containsKey("assets/" + model.replace(":", "/items/") + ".json")
+                && !resources.containsKey("assets/" + model.replace(":",
+                        McVersion.atLeast(mc, "1.21.4") ? "/items/" : "/models/item/") + ".json")
                 && !has(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED)) {
             drawn("missing_model", model);
         }

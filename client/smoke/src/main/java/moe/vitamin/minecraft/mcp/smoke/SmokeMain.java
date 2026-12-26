@@ -278,7 +278,7 @@ final class SmokeMain {
         DiagnoseRun run = new DiagnoseRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
                 () -> mcpServer(settings), settings.out(), settings.pack(),
                 MenuPlan.read(Path.of(System.getProperty("smoke.menu"))), TIMEOUTS,
-                new Scene.Patience(TIMEOUTS.join(), ANSWERS, PATIENCE));
+                new Scene.Patience(TIMEOUTS.join(), ANSWERS, PATIENCE), settings.mc());
         try (PackHost host = new PackHost(PackChecks.served(packs));
                 Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
                         "server-a.log", List.of(), false)) {
