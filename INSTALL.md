@@ -354,6 +354,20 @@ under the same user, as the MCP server.
    `~/Library/Application Support/minecraft` on macOS.
 4. **Start the game** with the Fabric profile.
 
+**With MultiMC or Prism Launcher**, do steps 2 and 3 in the instance instead:
+
+| | MultiMC | Prism Launcher |
+|---|---|---|
+| Open the instance's settings | **Edit Instance** | **Edit** |
+| Install Fabric Loader 0.20.1 or later | page **Version**, **Install Fabric** | page **Version**, **Install Loader**, then Fabric |
+| Open the `mods/` folder for the jar | page **Loader mods**, **View Folder** | page **Mods**, **View Folder** |
+| Java: 21 for Minecraft 1.21.x, 25 for 26.1.2 | install it yourself and choose it on the page **Settings**, tab **Java** | downloaded for you, unless you turned that off |
+| Game folder, inside the instance's folder | `.minecraft` | `minecraft` |
+
+**Every instance has its own game folder.** Where this section says `mods/`, `config/`, `logs/` or
+"the game folder", it means the one of the instance you play, not the one named in step 3. The button
+**Open .minecraft** on the page **Version** opens it in both launchers.
+
 The mod is running when `logs/latest.log` in the game folder has this line:
 
 ```text
@@ -468,7 +482,7 @@ The answer starts with one of these words, followed by the reason:
 
 | Answer | What to do |
 |---|---|
-| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with the Fabric profile and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL or container boundary |
+| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with Fabric and the mod installed, and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL or container boundary |
 | `no_client: No client answered properly` | `Not usable` names the game and the reason. A game that is still loading answers a little later. If it keeps failing, restart the game |
 | `no_client: No client is on ...` | Join the server that `session_start` connected to. The title screen and singleplayer give this answer too |
 | `no_client: The game could not connect to a server` | Check that the server is running, and join again |
