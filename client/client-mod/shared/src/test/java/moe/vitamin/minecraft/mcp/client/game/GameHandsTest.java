@@ -224,6 +224,11 @@ class GameHandsTest {
         assertDoesNotThrow(() -> hands.requireSlot(0, LEFT, LEFT));
         GameObjects.set(book, "visible", true);
         assertTrue(slot(0, LEFT, LEFT).getMessage().contains("recipe book"));
+        GameObjects.set(screen, "hoveredSlot", null);
+        assertEquals("Slot 0 is covered by the recipe book, which takes the click first.",
+                slot(0, LEFT, LEFT).getMessage());
+        assertTrue(slot(0, "key.drop", "key.keyboard.q").getMessage().contains("recipe book"));
+        GameObjects.set(screen, "hoveredSlot", menu.slots.get(0));
         GameObjects.set(screen, "leftPos", 340);
         hands.pointAtSlot(0);
         assertDoesNotThrow(() -> hands.requireSlot(0, LEFT, LEFT));
@@ -421,6 +426,20 @@ class GameHandsTest {
         assertTrue(refusal(hands::requireNothingOpened).getMessage().contains("a file or folder"));
         hands.take("a");
         assertDoesNotThrow(hands::requireNothingOpened);
+    }
+
+    @Test
+    void noticesWhenTheGameBreaksTheWatchedBlock() {
+        hands.blockBroken(new BlockPos(1, 2, 3));
+        hands.watch("1 2 3");
+        assertFalse(hands.brokeWatched());
+        hands.blockBroken(new BlockPos(1, 2, 4));
+        assertFalse(hands.brokeWatched());
+        hands.blockBroken(new BlockPos(1, 2, 3));
+        hands.blockBroken(new BlockPos(1, 2, 4));
+        assertTrue(hands.brokeWatched());
+        hands.watch("1 2 3");
+        assertFalse(hands.brokeWatched());
     }
 
     @Test

@@ -45,6 +45,7 @@ import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.multiplayer.prediction.BlockStatePredictionHandler;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.GameRenderer;
@@ -62,6 +63,7 @@ class MixinsApplyTest {
         Set<String> found = new TreeSet<>();
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
+                MultiPlayerGameMode.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
                 Font.class, ModelManager.class, KeyboardHandler.class,
                 Class.forName(System.getProperty("client.minecraft.version").equals("26.1.2")
@@ -73,7 +75,7 @@ class MixinsApplyTest {
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("connecting", "copyOwn", "dropForeignButton",
+        Set<String> expected = new TreeSet<>(Set.of("blockBroken", "connecting", "copyOwn", "dropForeignButton",
                 "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
                 "keepTheLook", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
                 "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle",

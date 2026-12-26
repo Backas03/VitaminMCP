@@ -4,6 +4,7 @@
   "compatibilityLevel": "JAVA_${java}",
   "client": [
     "BossBarsAccessor",
+    "BrokenBlockMixin",
     "ClickLockAccessor",
     "ClipboardMixin",
     "ConfigurationProfileAccessor",

@@ -170,7 +170,10 @@ final class InputSteps {
                 hands.requirePress(step.key(), key, step.expect());
                 at = hands.pointed();
                 screen = hands.screen();
-                block = ActStep.BROKEN.equals(step.until()) ? hands.blockKind(step.expect().block()) : null;
+                if (ActStep.BROKEN.equals(step.until())) {
+                    block = hands.blockKind(step.expect().block());
+                    hands.watch(step.expect().block());
+                }
                 pressed = press(step.modifiers(), key);
                 pressedAt = ticks;
                 return false;
@@ -210,15 +213,16 @@ final class InputSteps {
             String expected = step.expect().block();
             boolean gone = !hands.blockKind(expected).equals(block);
             if (releasedAt == 0) {
-                if (!gone && hands.screen() != null) {
+                boolean broke = gone || hands.brokeWatched();
+                if (!broke && hands.screen() != null) {
                     throw new Refusal(ClientError.TARGET_MISMATCH, "The screen \"" + hands.screenTitle()
                             + "\" opened before block " + expected + " broke, and the game let go of every key.");
                 }
-                if (!gone && over) {
+                if (!broke && over) {
                     throw new Refusal(ClientError.TIMEOUT, "Block " + expected + " is still there after "
                             + step.ticks() + " ticks.");
                 }
-                if (!gone) {
+                if (!broke) {
                     hands.requireInput();
                     return false;
                 }
