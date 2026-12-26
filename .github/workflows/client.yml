@@ -44,7 +44,7 @@ concurrency:
 
 env:
   REPEAT: ${{ inputs.repeat || '1' }}
-  CURL: curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 --retry 5 --retry-all-errors
+  CURL: curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 --max-time 600 --retry 5 --retry-all-errors
 
 jobs:
   changes:
