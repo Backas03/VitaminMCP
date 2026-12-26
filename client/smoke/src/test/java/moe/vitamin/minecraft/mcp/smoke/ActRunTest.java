@@ -121,7 +121,9 @@ class ActRunTest {
     void runsOnlyTheBasicsAndTheCursorCheckOnMac() {
         Checks checks = act(new ActRun.Plan(false, false, "1.21.8"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(9, checks.results().size(), checks.results().toString());
+        assertEquals(10, checks.results().size(), checks.results().toString());
+        assertEquals("passed", checks.results().get("packetMenuScenarioGetsThePluginsAnswer"));
+        assertEquals(false, checks.skipped().containsKey("packetMenuScenarioGetsThePluginsAnswer"));
     }
 
     @Test
