@@ -398,24 +398,43 @@ final class SessionTools {
                 + "with this server: leave VITAMINMCP_RUNNER_JAR unset, or point it at that runner.";
     }
 
+    private static final String RUNNER_IS_THE_PERSONS_CHOICE = "Only the person who runs this "
+            + "server can choose another runner, with VITAMINMCP_RUNNER_JAR in the environment it "
+            + "starts with: ask them, and do not change it for them.";
+
     private java.nio.file.Path runner(String requested) {
-        java.nio.file.Path configured = configuredRunner.get();
+        java.nio.file.Path configured;
+        try {
+            configured = configuredRunner.get();
+        } catch (IllegalArgumentException noRunner) {
+            if (requested.isBlank()) {
+                throw noRunner;
+            }
+            throw new IllegalArgumentException(noRunner.getMessage() + " 'runnerJar' named "
+                    + requested + ", but session_start no longer takes the runner from it. "
+                    + RUNNER_IS_THE_PERSONS_CHOICE, noRunner);
+        }
         if (requested.isBlank() || sameFile(requested, configured)) {
             return configured;
         }
         throw new IllegalArgumentException(
                 "session_start only starts the bot runner this server was launched with ("
                         + configured + "), and 'runnerJar' named " + requested
-                        + ". Leave 'runnerJar' out. A different runner is chosen by setting "
-                        + "VITAMINMCP_RUNNER_JAR in the environment this server starts with.");
+                        + ". Leave 'runnerJar' out. " + RUNNER_IS_THE_PERSONS_CHOICE);
     }
 
     private static boolean sameFile(String requested, java.nio.file.Path configured) {
         try {
-            return java.nio.file.Files.isSameFile(java.nio.file.Path.of(requested), configured);
+            java.nio.file.Path named = java.nio.file.Path.of(requested);
+            return sameRoot(named, configured)
+                    && java.nio.file.Files.isSameFile(named, configured);
         } catch (java.io.IOException | java.nio.file.InvalidPathException e) {
             return false;
         }
+    }
+
+    static boolean sameRoot(java.nio.file.Path named, java.nio.file.Path configured) {
+        return named.toAbsolutePath().getRoot().equals(configured.toAbsolutePath().getRoot());
     }
 
     static Integer minecraftProtocol(JsonNode args) {

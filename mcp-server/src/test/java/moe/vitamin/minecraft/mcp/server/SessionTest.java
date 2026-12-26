@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -186,14 +188,18 @@ class SessionTest {
     @Test
     void aRunnerJarOtherThanTheConfiguredRunnerIsRefusedBeforeAnythingStarts() throws IOException {
         Path marker = directory.resolve("started");
-        Path named = plantedRunner(marker);
+        Path named = anotherRunner(marker);
 
         SessionTools tools = new SessionTools(() -> refusingRunner);
         try {
             IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                     () -> tools.call("session_start", start().put("runnerJar", named.toString())));
 
-            assertTrue(refused.getMessage().contains("VITAMINMCP_RUNNER_JAR"), refused.getMessage());
+            assertTrue(refused.getMessage().contains("Leave 'runnerJar' out. Only the person who "
+                    + "runs this server can choose another runner, with VITAMINMCP_RUNNER_JAR"),
+                    refused.getMessage());
+            assertTrue(refused.getMessage().endsWith("ask them, and do not change it for them."),
+                    refused.getMessage());
             assertFalse(Files.exists(marker), "the runner the call named was started");
             assertEquals(0, agentCalls.get(), "the agent was called before the refusal");
             assertThrows(IllegalStateException.class,
@@ -207,7 +213,7 @@ class SessionTest {
     @Test
     void aRunnerJarIsNoFallbackWhenNoRunnerIsSetUp() throws IOException {
         Path marker = directory.resolve("started");
-        Path named = plantedRunner(marker);
+        Path named = anotherRunner(marker);
 
         SessionTools tools = new SessionTools(() -> {
             throw new IllegalArgumentException("No bot runner is set up.");
@@ -216,7 +222,13 @@ class SessionTest {
             IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                     () -> tools.call("session_start", start().put("runnerJar", named.toString())));
 
-            assertTrue(refused.getMessage().contains("No bot runner is set up"), refused.getMessage());
+            assertTrue(refused.getMessage().startsWith("No bot runner is set up. 'runnerJar' named "
+                    + named + ", but session_start no longer takes the runner from it."),
+                    refused.getMessage());
+            assertTrue(refused.getMessage().endsWith("ask them, and do not change it for them."),
+                    refused.getMessage());
+            assertEquals("No bot runner is set up.", assertThrows(IllegalArgumentException.class,
+                    () -> tools.call("session_start", start())).getMessage());
             assertFalse(Files.exists(marker), "the runner the call named was started");
             assertEquals(0, agentCalls.get(), "the agent was called before the refusal");
         } finally {
@@ -241,7 +253,21 @@ class SessionTest {
         }
     }
 
-    private Path plantedRunner(Path marker) throws IOException {
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void onlyAPathOnTheRunnersOwnRootIsLookedAt() {
+        Path runner = Path.of("C:\\vitaminmcp\\runner.mjs");
+        Path shared = Path.of("\\\\server\\share\\runner.mjs");
+
+        assertTrue(SessionTools.sameRoot(Path.of("c:\\other\\..\\vitaminmcp\\runner.mjs"), runner));
+        assertFalse(SessionTools.sameRoot(shared, runner));
+        assertFalse(SessionTools.sameRoot(Path.of("//server/share/runner.mjs"), runner));
+        assertFalse(SessionTools.sameRoot(Path.of("D:\\vitaminmcp\\runner.mjs"), runner));
+        assertFalse(SessionTools.sameRoot(runner, shared));
+        assertTrue(SessionTools.sameRoot(shared, shared));
+    }
+
+    private Path anotherRunner(Path marker) throws IOException {
         Path runner = Files.createDirectories(directory.resolve("elsewhere")).resolve("runner.mjs");
         Files.writeString(runner,
                 "import { writeFileSync } from 'node:fs';\n"
