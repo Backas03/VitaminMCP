@@ -93,7 +93,7 @@ subprojects {
 
     fun overlay(sources: SourceDirectorySet, kind: String) {
         val roots = layers.map { it.resolve(kind) }
-        sources.srcDirs(roots)
+        sources.setSrcDirs(roots)
         sources.exclude { element ->
             val last = roots.lastOrNull { it.resolve(element.path).isFile }
             last != null && !element.isDirectory && !element.file.startsWith(last)
