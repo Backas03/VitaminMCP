@@ -77,12 +77,14 @@ final class ClientReport {
                 : diagnostics(about, found, readingOn, Math.min(1, lines), SHORT_LINE);
     }
 
-    static String excerpt(ClientDiagnostics.Log log) {
+    static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread) {
         ArrayNode kept = MAPPER.createArrayNode();
+        Set<String> cut = new LinkedHashSet<>();
         int bytes = 0;
-        for (ClientDiagnostics.LogLine line : log.items()) {
-            ObjectNode entry = (ObjectNode) clean("", MAPPER.valueToTree(line), MAX_TEXT,
-                    EXCERPT_LINE, new LinkedHashSet<>());
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            Set<String> cutHere = new LinkedHashSet<>();
+            ObjectNode entry = (ObjectNode) clean(
+                    "", MAPPER.valueToTree(lines.get(i)), MAX_TEXT, EXCERPT_LINE, cutHere);
             entry.remove("sequence");
             if (entry.path("thrown").isNull()) {
                 entry.remove("thrown");
@@ -91,10 +93,20 @@ final class ClientReport {
             if (bytes > EXCERPT_BYTES) {
                 break;
             }
-            kept.add(entry);
+            kept.insert(0, entry);
+            cut.addAll(cutHere);
         }
-        return kept + (kept.size() < log.items().size() || log.truncated()
-                ? " and more, which client_inspect what='diagnostics' reads" : "");
+        int leftOut = lines.size() - kept.size();
+        return kept
+                + (cut.isEmpty() ? "" : " (shortened: " + String.join(", ", cut) + ")")
+                + (leftOut == 0 ? "" : " (left out " + leftOut + " earlier lines; "
+                        + readWith(new ClientLogCursor(client, lines.get(0).sequence())) + ")")
+                + (unread == null ? "" : " (there was no time for the lines after these; "
+                        + readWith(unread) + ")");
+    }
+
+    private static String readWith(Object cursor) {
+        return "client_inspect what='diagnostics' cursor='" + cursor + "' reads them";
     }
 
     private static ObjectNode state(

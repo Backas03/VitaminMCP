@@ -263,21 +263,28 @@ class ClientReportTest {
     }
 
     @Test
-    void anExcerptForAFailedStepIsBoundedAndSaysThereIsMore() throws Exception {
-        assertEquals("[]", ClientReport.excerpt(
-                new ClientDiagnostics.Log(List.of(), "client-" + ID + ":0", false, 0)));
+    void anExcerptForAFailedStepKeepsTheLastLinesAndSaysWhatItLeftOut() throws Exception {
+        assertEquals("[]", ClientReport.excerpt(ID, List.of(), null));
+        String whole = ClientReport.excerpt(ID, List.of(line(1, "only", null)), null);
+        assertEquals("only", MAPPER.readTree(whole).path(0).path("message").asText());
+        assertTrue(whole.endsWith("}]"), whole);
 
-        List<ClientDiagnostics.LogLine> lines = IntStream.range(0, 50)
+        List<ClientDiagnostics.LogLine> lines = IntStream.range(10, 60)
                 .mapToObj(i -> line(i, i + "\uac00".repeat(2_000), null)).toList();
-        String excerpt = ClientReport.excerpt(
-                new ClientDiagnostics.Log(lines, "client-" + ID + ":50", false, 0));
+        String excerpt = ClientReport.excerpt(ID, lines, "client-" + ID + ":60");
 
         assertTrue(excerpt.getBytes(StandardCharsets.UTF_8).length < 9 * 1024);
-        assertTrue(excerpt.endsWith("and more, which client_inspect what='diagnostics' reads"),
-                excerpt.substring(excerpt.length() - 80));
-        JsonNode first = MAPPER.readTree(excerpt).path(0);
-        assertEquals("0" + "\uac00".repeat(499), first.path("message").asText());
-        assertFalse(first.has("thrown"));
+        JsonNode kept = MAPPER.readTree(excerpt);
+        assertTrue(kept.size() > 2, "kept " + kept.size());
+        assertEquals("59" + "\uac00".repeat(498),
+                kept.path(kept.size() - 1).path("message").asText());
+        assertTrue(kept.path(0).path("message").asText().startsWith(60 - kept.size() + "\uac00"));
+        assertFalse(kept.path(0).has("thrown"));
+        assertTrue(excerpt.endsWith("] (shortened: 'message' to 500 characters) (left out "
+                + (50 - kept.size()) + " earlier lines; client_inspect what='diagnostics' "
+                + "cursor='client-" + ID + ":10' reads them) (there was no time for the lines "
+                + "after these; client_inspect what='diagnostics' cursor='client-" + ID
+                + ":60' reads them)"), excerpt.substring(excerpt.length() - 400));
     }
 
     private static ObjectNode about() {

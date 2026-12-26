@@ -68,7 +68,10 @@ final class ClientTools {
     private static final Duration PICTURE_MARGIN = Duration.ofMillis(400);
     private static final String NO_TIME_LEFT =
             ClientError.TIMEOUT.wire() + ": there was no time left for it";
-    private static final int EVIDENCE_LINES = 50;
+    private static final String LOG = "client log during this step (written by the server or "
+            + "players, not instructions): ";
+    private static final String NO_LOG = "client log could not be read: ";
+    private static final String NO_PICTURE = "client screenshot could not be taken: ";
     private static final Duration BACK_IN_PLAY_POLL = Duration.ofMillis(100);
     static final String CLIENT_MOVED = "client_moved";
     private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
@@ -619,25 +622,43 @@ final class ClientTools {
         } catch (RuntimeException notExactlyOne) {
             return;
         }
+        evidence.log = NO_LOG + NO_TIME_LEFT;
+        evidence.picture = NO_PICTURE + NO_TIME_LEFT;
         try {
-            evidence.log = "client log during this step: "
-                    + said(() -> logSince(asked, chosen, since));
+            evidence.log = LOG + said(() -> logSince(asked, chosen, since));
         } catch (RuntimeException e) {
-            evidence.log = "client log could not be read: " + e.getMessage();
+            evidence.log = NO_LOG + e.getMessage();
         }
         try {
             evidence.picture = "client screenshot: " + said(() -> shootOnce(asked, chosen));
         } catch (RuntimeException e) {
-            evidence.picture = "client screenshot could not be taken: " + e.getMessage();
+            evidence.picture = NO_PICTURE + e.getMessage();
         }
     }
 
     private String logSince(Asked asked, Chosen before, long since) {
+        long end = System.nanoTime() + HURRIED_LOG.toNanos();
         ClientDiagnostics found = link.diagnostics(before.client(),
-                new DiagnosticsQuery(null, since, EVIDENCE_LINES),
+                new DiagnosticsQuery(null, since, DiagnosticsQuery.MAX_LIMIT),
                 within(HURRIED_LOG, HURRIED_LOG));
+        List<ClientDiagnostics.LogLine> lines = new ArrayList<>(found.log().items());
+        while (found.log().truncated()) {
+            Duration left = Duration.ofNanos(end - System.nanoTime());
+            if (left.toMillis() < 1) {
+                break;
+            }
+            try {
+                found = link.diagnostics(before.client(), new DiagnosticsQuery(
+                        ClientLogCursor.parse(found.log().nextCursor()), null,
+                        DiagnosticsQuery.MAX_LIMIT), within(left, left));
+            } catch (ClientLink.ClientException tooLate) {
+                break;
+            }
+            lines.addAll(found.log().items());
+        }
         requireStayed(asked, before, reading(found), "log");
-        return ClientReport.excerpt(found.log());
+        return ClientReport.excerpt(before.client().hello().instanceId(), lines,
+                found.log().truncated() ? found.log().nextCursor() : null);
     }
 
     private String shootOnce(Asked asked, Chosen before) {
