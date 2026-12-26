@@ -44,6 +44,7 @@ final class StandInMod implements AutoCloseable {
     volatile Consumer<String> during = path -> { };
     volatile Set<String> silent = Set.of();
     volatile long visitsBehind;
+    volatile String refusal;
 
     private final CountDownLatch closed = new CountDownLatch(1);
     private final HttpServer server;
@@ -99,6 +100,13 @@ final class StandInMod implements AutoCloseable {
             during.accept(path);
             if (silent.contains(path)) {
                 closed.await();
+                return;
+            }
+            if (refusal != null && body != hello) {
+                byte[] refused = MAPPER.writeValueAsBytes(MAPPER.createObjectNode()
+                        .put("error", "internal").put("message", refusal));
+                exchange.sendResponseHeaders(500, refused.length);
+                exchange.getResponseBody().write(refused);
                 return;
             }
             ObjectNode sent = body.deepCopy();

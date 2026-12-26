@@ -114,7 +114,8 @@ class ScenarioToolTest {
                 answer.path("steps").path(1).path("detail").asText());
         String[] shot = answer.path("steps").path(2).path("detail").asText().split("\n");
         assertEquals(StandInMod.WIDTH, ImageIO.read(Path.of(shot[0]).toFile()).getWidth());
-        assertEquals("settled=true synced=true screen='Shop' slots are in the .json beside it",
+        assertEquals("settled=true synced=true phase=play pairedBy=uuid screen='Shop' "
+                        + "slots are in the .json beside it",
                 shot[1]);
         assertEquals(mod.screenshot.path("slots"), MAPPER.readTree(Path.of(
                 shot[0].replaceAll("png$", "json")).toFile()).path("slots"));
@@ -389,6 +390,30 @@ class ScenarioToolTest {
     }
 
     @Test
+    void aLogThatBreaksOffHalfwaySaysWhyInsteadOfBlamingTheTime() throws Exception {
+        VitaminMcpServer server = server(true);
+        start(server, agent(), home.resolve("no-runner"));
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.during = path -> {
+            if ("/v1/diagnostics".equals(path)) {
+                logPage(mod, 450);
+                mod.refusal = mod.asked(path).size() == 2 ? "The log file is gone." : null;
+            } else {
+                mod.refusal = null;
+            }
+        };
+
+        String evidence = evidence(run(server, "[{\"action\":\"dance\"}]"));
+
+        assertTrue(evidence.contains("\"message\":\"line 199\"}] (left out "), evidence);
+        assertTrue(evidence.endsWith(" (the lines after these could not be read: internal: The "
+                + "log file is gone; client_inspect what='diagnostics' cursor='client-"
+                + StandInMod.FIRST + ":200' reads them)"), evidence);
+        assertFalse(evidence.contains("no time"), evidence);
+        assertEquals(2, mod.asked("/v1/diagnostics").size());
+    }
+
+    @Test
     void aCaptureThatRunsOutOfTimeSaysSoForWhatIsMissing() throws Exception {
         StandInAgent agent = agent();
         Session session = new Session("127.0.0.1", 25565, agent.port(), "agent-token", false,
@@ -530,16 +555,25 @@ class ScenarioToolTest {
     }
 
     @Test
-    void aScenarioKeepsTheModeItStartedWith() throws Exception {
+    void aScenarioStopsWritingOnceTheAgentTurnsReadOnly() throws Exception {
         VitaminMcpServer server = server(true);
         StandInAgent agent = agent();
         start(server, agent, home.resolve("no-runner"));
         StandInMod mod = mod(StandInMod.FIRST);
         mod.during = path -> agent.readOnly = true;
         String scenario = "[{\"action\":\"client_settled\"},"
+                + "{\"action\":\"assert_player\",\"player\":\"Backas\"},"
                 + "{\"action\":\"console\",\"command\":\"say hi\"}]";
+        agent.calls.clear();
 
-        assertTrue(text(run(server, scenario)).path("passed").asBoolean());
+        JsonNode stopped = run(server, scenario);
+
+        assertEquals(3, text(stopped).path("steps").size(), stopped.toString());
+        assertTrue(failure(stopped).contains("running read-only"), stopped.toString());
+        assertTrue(failure(stopped).endsWith("Step 3 ('console') was not run; the steps before "
+                + "it were."), stopped.toString());
+        assertFalse(agent.asked("command_exec"));
+        assertEquals(5, agent.calls.stream().filter("server_info {}"::equals).count());
         assertTrue(run(server, scenario).path("isError").asBoolean());
     }
 

@@ -5,12 +5,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.IntFunction;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import moe.vitamin.minecraft.mcp.contract.ResponseBudget;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
@@ -31,7 +38,6 @@ final class ClientReport {
     private static final int MAX_THROWN = 4_000;
     private static final int SHORT_LINE = 1_000;
     private static final int LISTS_BYTES = 10 * 1024;
-    private static final int PACKS_BYTES = LISTS_BYTES / 2;
     private static final int EXCERPT_LINE = 500;
     private static final int EXCERPT_BYTES = 8 * 1024;
 
@@ -60,24 +66,29 @@ final class ClientReport {
 
     static ObjectNode diagnostics(
             ObjectNode about, ClientDiagnostics found, boolean readingOn) {
-        int lines = found.log().items().size();
-        ObjectNode whole = diagnostics(about, found, readingOn, lines, MAX_MESSAGE);
+        int every = found.log().items().size();
+        ObjectNode whole =
+                diagnostics(about, found, readingOn, every, MAX_MESSAGE, Integer.MAX_VALUE);
         if (fits(whole)) {
             return whole;
         }
-        ObjectNode fewerLines = largest(1, lines - 1,
-                kept -> diagnostics(about, found, readingOn, kept, MAX_MESSAGE));
-        if (fewerLines != null) {
-            return fewerLines;
+        int least = Math.min(1, every);
+        ObjectNode fullLines = largest(least, every, kept ->
+                diagnostics(about, found, readingOn, kept, MAX_MESSAGE, LISTS_BYTES));
+        ObjectNode best = fullLines != null ? fullLines : largest(least, every, kept ->
+                diagnostics(about, found, readingOn, kept, SHORT_LINE, LISTS_BYTES));
+        if (best == null) {
+            return diagnostics(about, found, readingOn, least, SHORT_LINE, LISTS_BYTES);
         }
-        ObjectNode shorterLines = largest(1, lines,
-                kept -> diagnostics(about, found, readingOn, kept, SHORT_LINE));
-        return shorterLines != null
-                ? shorterLines
-                : diagnostics(about, found, readingOn, Math.min(1, lines), SHORT_LINE);
+        int lines = best.path("log").path("items").size();
+        int lineText = fullLines != null ? MAX_MESSAGE : SHORT_LINE;
+        ObjectNode fullerLists = largest(LISTS_BYTES, ResponseBudget.DEFAULT.maxBytes(), bytes ->
+                diagnostics(about, found, readingOn, lines, lineText, bytes));
+        return fullerLists != null ? fullerLists : best;
     }
 
-    static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread) {
+    static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread,
+            String whyUnread) {
         ArrayNode kept = MAPPER.createArrayNode();
         Set<String> cut = new LinkedHashSet<>();
         int bytes = 0;
@@ -101,8 +112,7 @@ final class ClientReport {
                 + (cut.isEmpty() ? "" : " (shortened: " + String.join(", ", cut) + ")")
                 + (leftOut == 0 ? "" : " (left out " + leftOut + " earlier lines; "
                         + readWith(new ClientLogCursor(client, lines.get(0).sequence())) + ")")
-                + (unread == null ? "" : " (there was no time for the lines after these; "
-                        + readWith(unread) + ")");
+                + (unread == null ? "" : " (" + whyUnread + "; " + readWith(unread) + ")");
     }
 
     private static String readWith(Object cursor) {
@@ -130,7 +140,7 @@ final class ClientReport {
     }
 
     private static ObjectNode diagnostics(ObjectNode about, ClientDiagnostics found,
-            boolean readingOn, int lines, int lineText) {
+            boolean readingOn, int lines, int lineText, int listsBytes) {
         ObjectNode read = MAPPER.valueToTree(found);
         ObjectNode header = about.deepCopy();
         Set<String> shortened = new LinkedHashSet<>();
@@ -144,9 +154,10 @@ final class ClientReport {
                 shortened.add("packs and problems to their number; leave out cursor to read them");
             }
         } else {
-            ArrayNode packsKept = fitting("packs", packs, PACKS_BYTES, shortened);
-            ArrayNode problemsKept = fitting(
-                    "problems", problems, LISTS_BYTES - size(packsKept), shortened);
+            ArrayNode packsKept = firstPacks(packs,
+                    Math.max(listsBytes / 2, listsBytes - size(problems)), shortened);
+            ArrayNode problemsKept = problemsOfEveryKind(
+                    problems, listsBytes - size(packsKept), shortened);
             header.set("packs", packsKept);
             header.set("problems", problemsKept);
             if (problemsKept.size() < problems.size()) {
@@ -168,23 +179,63 @@ final class ClientReport {
         return answer(header, read, shortened);
     }
 
-    private static ArrayNode fitting(
-            String name, JsonNode list, int bytes, Set<String> shortened) {
+    private static ArrayNode firstPacks(JsonNode packs, int bytes, Set<String> shortened) {
         ArrayNode kept = MAPPER.createArrayNode();
         int used = size(kept);
-        for (JsonNode entry : list) {
+        for (JsonNode entry : packs) {
             Set<String> cut = new LinkedHashSet<>();
             JsonNode cleaned = clean("", entry, MAX_TEXT, MAX_MESSAGE, cut);
             used += size(cleaned) + 1;
             if (used > bytes) {
-                shortened.add(name + " to the first " + kept.size() + ", leaving out "
-                        + (list.size() - kept.size()));
+                shortened.add("packs to the first " + kept.size() + ", leaving out "
+                        + (packs.size() - kept.size()));
                 break;
             }
             kept.add(cleaned);
             shortened.addAll(cut);
         }
         return kept;
+    }
+
+    private static ArrayNode problemsOfEveryKind(
+            JsonNode problems, int bytes, Set<String> shortened) {
+        Map<String, Deque<Integer>> waiting = new LinkedHashMap<>();
+        Map<String, Integer> found = new LinkedHashMap<>();
+        for (int i = 0; i < problems.size(); i++) {
+            String kind = printable(problems.path(i).path("kind").asText(), MAX_TEXT);
+            waiting.computeIfAbsent(kind, first -> new ArrayDeque<>()).add(i);
+            found.merge(kind, 1, Integer::sum);
+        }
+        Map<Integer, JsonNode> kept = new TreeMap<>();
+        int used = size(MAPPER.createArrayNode());
+        List<Deque<Integer>> open = new ArrayList<>(waiting.values());
+        while (!open.isEmpty()) {
+            for (Iterator<Deque<Integer>> kinds = open.iterator(); kinds.hasNext(); ) {
+                Deque<Integer> kind = kinds.next();
+                Set<String> cut = new LinkedHashSet<>();
+                JsonNode cleaned = clean(
+                        "", problems.path(kind.element()), MAX_TEXT, MAX_MESSAGE, cut);
+                int added = size(cleaned) + 1;
+                if (used + added > bytes) {
+                    kinds.remove();
+                    continue;
+                }
+                used += added;
+                kept.put(kind.remove(), cleaned);
+                shortened.addAll(cut);
+                if (kind.isEmpty()) {
+                    kinds.remove();
+                }
+            }
+        }
+        if (kept.size() < problems.size()) {
+            shortened.add("problems, leaving out " + waiting.entrySet().stream()
+                    .filter(kind -> !kind.getValue().isEmpty())
+                    .map(kind -> kind.getValue().size() + " of " + found.get(kind.getKey())
+                            + " " + kind.getKey())
+                    .collect(Collectors.joining(", ")));
+        }
+        return MAPPER.createArrayNode().addAll(kept.values());
     }
 
     private static ObjectNode answer(

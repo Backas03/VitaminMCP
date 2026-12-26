@@ -17,7 +17,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
@@ -38,6 +40,8 @@ class ScenarioRunnerTest {
 
     private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     private volatile boolean matches = true;
+    private volatile ObjectNode mode = MAPPER.createObjectNode().put("readOnly", false);
+    private volatile ObjectNode modeAfterAWait = mode;
     private HttpServer server;
     private AgentClient agent;
 
@@ -50,9 +54,17 @@ class ScenarioRunnerTest {
             String tool = params.path("name").asText();
             calls.add(tool + " " + params.path("arguments"));
             ObjectNode value = MAPPER.createObjectNode();
+            if (tool.equals("server_info") && mode == null) {
+                exchange.sendResponseHeaders(500, -1);
+                exchange.close();
+                return;
+            }
+            if (tool.equals("wait_for")) {
+                mode = modeAfterAWait;
+            }
             switch (tool) {
                 case "server_info" -> value.put("latestEventCursor", "events:41")
-                        .put("latestLogCursor", "logs:7");
+                        .put("latestLogCursor", "logs:7").setAll(mode);
                 case "wait_for" -> value.put("matched", matches).putArray("recentLogs")
                         .add("a line");
                 case "state_query" -> value.put("view", "CHEST").put("title", "Shop")
@@ -317,6 +329,40 @@ class ScenarioRunnerTest {
                 refused.getMessage());
         assertFalse(refused.getMessage().contains("read-only"), refused.getMessage());
         assertEquals(List.of(), calls);
+    }
+
+    @Test
+    void aStepThatWritesIsRefusedOnceTheAgentStopsAllowingItDuringTheRun() {
+        ObjectNode writable = mode;
+        Map<String, ObjectNode> later = new LinkedHashMap<>();
+        later.put("running read-only", MAPPER.createObjectNode().put("readOnly", true));
+        later.put("has no 'readOnly'", MAPPER.createObjectNode());
+        later.put("asking it failed: The agent returned HTTP 500", null);
+
+        later.forEach((why, now) -> {
+            mode = writable;
+            modeAfterAWait = now;
+            calls.clear();
+
+            ScenarioResult result = runner(new RecordingClient(), false).run("""
+                    [{"action":"console","command":"first"},
+                     {"action":"wait_for"},
+                     {"action":"assert_player","player":"Backas"},
+                     {"action":"console","command":"second"},
+                     {"action":"console","command":"third"}]
+                    """);
+
+            assertFalse(result.passed(), why);
+            assertEquals(4, result.failure().index(), why);
+            String said = result.failure().detail();
+            assertTrue(said.contains(why), said);
+            assertEquals(why.contains("running"), said.contains("running read-only"), said);
+            assertTrue(said.endsWith(
+                    " Step 4 ('console') was not run; the steps before it were."), said);
+            assertEquals(List.of("command_exec {\"command\":\"first\"}"), calls.stream()
+                    .filter(call -> call.startsWith("command_exec")).toList());
+            assertEquals(5, calls.stream().filter("server_info {}"::equals).count(), why);
+        });
     }
 
     @Test

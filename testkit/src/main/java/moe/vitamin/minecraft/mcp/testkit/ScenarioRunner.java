@@ -31,6 +31,9 @@ public final class ScenarioRunner {
             + "read-only. Set 'read-only: false' in config.yml and restart the server to allow "
             + "players or scenarios to change it.";
 
+    private static final String UNKNOWN_MODE = "Bot actions are unavailable: the agent did not "
+            + "say whether it still allows them, so they are refused until it does; ";
+
     private final BotSource bots;
     private final AgentClient agent;
     private final ClientSteps clients;
@@ -47,6 +50,18 @@ public final class ScenarioRunner {
         this.agent = agent;
         this.clients = clients;
         this.whyReadOnly = whyReadOnly;
+    }
+
+    public static String whyReadOnly(JsonNode serverInfo) {
+        JsonNode readOnly = serverInfo.path("readOnly");
+        if (!readOnly.isBoolean()) {
+            return UNKNOWN_MODE + "its server_info has no 'readOnly'.";
+        }
+        return readOnly.asBoolean() ? READ_ONLY : null;
+    }
+
+    public static String whyReadOnly(RuntimeException notAsked) {
+        return UNKNOWN_MODE + "asking it failed: " + notAsked.getMessage();
     }
 
     public ScenarioResult run(String scenarioJson) {
@@ -87,6 +102,11 @@ public final class ScenarioRunner {
 
             ScenarioResult.StepResult result;
             try {
+                if (before.whyReadOnly() != null && !ONLY_READING.contains(action)) {
+                    throw new IllegalStateException(before.whyReadOnly() + " Step " + index
+                            + " ('" + action + "') was not run"
+                            + (index == 1 ? "." : "; the steps before it were."));
+                }
                 result = execute(index, action, step, scenarioStart, before);
             } catch (RuntimeException e) {
 
@@ -701,17 +721,18 @@ public final class ScenarioRunner {
 
     /** Server state at the moment of an unexpected failure. */
     /** Where the event and log streams stood at some instant. */
-    private record Moment(String events, String logs) {}
+    private record Moment(String events, String logs, String whyReadOnly) {}
 
     private Moment moment() {
         try {
             JsonNode info = agent.call("server_info", AgentClient.arguments());
             return new Moment(
                     info.path("latestEventCursor").asText(""),
-                    info.path("latestLogCursor").asText(""));
+                    info.path("latestLogCursor").asText(""),
+                    whyReadOnly(info));
         } catch (RuntimeException unreachable) {
 
-            return new Moment("", "");
+            return new Moment("", "", whyReadOnly(unreachable));
         }
     }
 

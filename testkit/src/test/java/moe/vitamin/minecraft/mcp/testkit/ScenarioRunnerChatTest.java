@@ -58,6 +58,7 @@ class ScenarioRunnerChatTest {
                       '','','','','','','','','',sent ? '2' : '1','test-stream'].join('\\t'));
                   } else console.log('ok\\t' + verb);
                 }
+                process.exit(0);
                 """);
 
         AtomicReference<JsonNode> waitArguments = new AtomicReference<>();
@@ -69,6 +70,7 @@ class ScenarioRunnerChatTest {
             if (tool.equals("server_info")) {
                 value.put("latestEventCursor", "events:41");
                 value.put("latestLogCursor", "logs:7");
+                value.put("readOnly", false);
             } else if (tool.equals("wait_for")) {
                 waitArguments.set(request.path("params").path("arguments"));
                 value.put("matched", matched);
