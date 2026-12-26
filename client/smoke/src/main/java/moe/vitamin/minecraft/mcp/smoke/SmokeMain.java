@@ -12,6 +12,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 final class SmokeMain {
@@ -19,6 +21,7 @@ final class SmokeMain {
     private static final SmokeRun.Timeouts TIMEOUTS = new SmokeRun.Timeouts(
             Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3));
     private static final Duration PATIENCE = Duration.ofSeconds(8);
+    private static final Duration LISTED_WITHIN = Duration.ofSeconds(60);
     private static final Duration BOOT = Duration.ofMinutes(10);
     private static final Duration MCP_REPLY = Duration.ofMinutes(3);
     private static final int SECOND_AGENT_PORT_OFFSET = 1;
@@ -69,7 +72,7 @@ final class SmokeMain {
                 Camera camera;
                 if (attach) {
                     mcp = mcpServer(settings);
-                    camera = attached(spec, settings, mcp, client, report);
+                    camera = attached(spec, settings, mcp, client, report, LISTED_WITHIN);
                 } else {
                     camera = new DirectCamera(spec, transport, client.control());
                 }
@@ -95,16 +98,45 @@ final class SmokeMain {
     }
 
     static Camera attached(Spec spec, Settings settings, Mcp mcp, RunningClient client,
-            Map<String, Object> report) {
-        Map<String, Object> started = Sessions.open(
+            Map<String, Object> report, Duration listedWithin) {
+        Supplier<Map<String, Object>> start = () -> Sessions.open(
                 mcp, "marker", agentPort(spec), settings.out().resolve("no-bot-runner"));
+        Map<String, Object> started = listing(start, client.instanceId(), report, listedWithin);
         report.put("sessionClients", started.get("clients"));
         report.put("sessionBots", started.get("bots"));
-        if (!Json.write(started.get("clients")).contains(client.instanceId())) {
-            throw new SmokeException("session_start does not list the client " + client.instanceId()
-                    + " in 'clients': " + Json.write(started.get("clients")));
-        }
         return new McpCamera(spec, mcp, "marker", client, settings.home().resolve("shots"));
+    }
+
+    private static Map<String, Object> listing(Supplier<Map<String, Object>> start, String instanceId,
+            Map<String, Object> report, Duration listedWithin) {
+        Predicate<Map<String, Object>> lists =
+                answer -> Json.write(answer.get("clients")).contains(instanceId);
+        Map<String, Object> first = start.get();
+        Object note = first.get("clientsNote");
+        report.put("sessionClientsNote", note);
+        if (lists.test(first)) {
+            report.put("sessionListedAtAttempt", 1);
+            return first;
+        }
+        String missing = "session_start does not list the client " + instanceId + " in 'clients'";
+        if (!(note instanceof String said && said.contains(instanceId))) {
+            throw new SmokeException(missing + " and does not say why: " + Json.write(first));
+        }
+        List<Map<String, Object>> answers = new ArrayList<>(List.of(first));
+        try {
+            return Await.until("session_start to list the client", listedWithin, () -> {
+                Map<String, Object> answer = start.get();
+                answers.add(answer);
+                if (!lists.test(answer)) {
+                    return null;
+                }
+                report.put("sessionListedAtAttempt", answers.size());
+                return answer;
+            });
+        } catch (Await.TimedOut e) {
+            throw new SmokeException(missing + " after " + answers.size() + " calls, last answer: "
+                    + Json.write(answers.getLast()));
+        }
     }
 
     private static int controlled(Spec spec, Settings settings, Transport transport, SmokeRun run,

@@ -24,6 +24,7 @@ final class FakeMcp implements Mcp {
     private final Function<String, Seen> pairing;
     Function<String, Object> clients = session -> List.of();
     Function<String, Boolean> command = line -> true;
+    Function<String, String> clientsNote = session -> null;
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
     boolean synced = true;
@@ -46,8 +47,15 @@ final class FakeMcp implements Mcp {
         calls.add(tool);
         String session = (String) arguments.get("session");
         return switch (tool) {
-            case "session_start" -> text(Map.of("session", session, "clients", clients.apply(session),
-                    "bots", Map.of("available", false)));
+            case "session_start" -> {
+                Map<String, Object> started = new LinkedHashMap<>(Map.of("session", session,
+                        "clients", clients.apply(session), "bots", Map.of("available", false)));
+                String note = clientsNote.apply(session);
+                if (note != null) {
+                    started.put("clientsNote", note);
+                }
+                yield text(started);
+            }
             case "command_exec" -> {
                 commands.add((String) arguments.get("command"));
                 yield text(Map.of("dispatched", command.apply((String) arguments.get("command")),
