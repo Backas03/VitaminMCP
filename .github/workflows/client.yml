@@ -30,9 +30,9 @@ on:
         default: '["1.21.1", "1.21.8", "26.1.2"]'
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals, pairing or diagnose; refusals and pairing run on Linux with 1.21.8 only, diagnose on Linux and Windows with 1.21.8 only
+        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; refusals and pairing run on Linux with 1.21.8 only, diagnose on Linux and Windows with 1.21.8 only, act on Linux with every version and elsewhere with 1.21.8 only
         required: false
-        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose"]'
+        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]'
         type: string
 
 permissions:
@@ -306,7 +306,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]') }}
         mc: ${{ fromJSON(inputs.mc || '["1.21.1", "1.21.8", "26.1.2"]') }}
-        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals", "pairing", "diagnose"]') }}
+        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]') }}
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         exclude:
           - { os: windows-2025, mc: '1.21.1' }
@@ -329,6 +329,10 @@ jobs:
           - { check: diagnose, os: macos-26 }
           - { check: diagnose, mc: '1.21.1' }
           - { check: diagnose, mc: '26.1.2' }
+          - { check: act, os: windows-2025, mc: '26.1.2' }
+          - { check: act, os: macos-15, mc: '26.1.2' }
+          - { check: act, os: macos-15-intel, mc: '26.1.2' }
+          - { check: act, os: macos-26, mc: '26.1.2' }
 
     steps:
       - uses: actions/checkout@v5
@@ -406,7 +410,7 @@ jobs:
           fi
 
       - name: Fetch the MCP server and the agent plugin
-        if: contains(fromJSON('["attach", "pairing", "refusals", "diagnose"]'), matrix.check)
+        if: contains(fromJSON('["attach", "pairing", "refusals", "diagnose", "act"]'), matrix.check)
         uses: actions/download-artifact@v5
         with:
           name: client-jars
@@ -502,13 +506,13 @@ jobs:
           fi
           jars=()
           case "$CHECK" in
-            attach | pairing | refusals | diagnose)
+            attach | pairing | refusals | diagnose | act)
               jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")") ;;
           esac
           if [ "$CHECK" = "pairing" ]; then
             jars+=("-Pvelocity.jar=$(path "$PWD/velocity.jar")")
           fi
-          if [ "$CHECK" = "diagnose" ]; then
+          if [ "$CHECK" = "diagnose" ] || [ "$CHECK" = "act" ]; then
             jars+=("-Ptest.plugin.jar=$(path "$PWD/jars/vitaminmcp-test-plugin.jar")")
           fi
           status=0
