@@ -278,7 +278,13 @@ class GameHandsTest {
             assertTrue(slot(0, other[0], other[1]).getMessage().contains("cursor holds an item"), other[0]);
         }
         GameObjects.set(fake.pick, "key", InputConstants.getKey("key.keyboard.q"));
-        assertTrue(slot(0, "key.drop", "key.keyboard.q").getMessage().contains("cursor holds an item"));
+        for (ItemStack carried : List.of(new ItemStack(Items.DIAMOND), ItemStack.EMPTY)) {
+            menu.setCarried(carried);
+            Refusal shared = slot(0, "key.drop", "key.keyboard.q");
+            assertEquals("input_ignored", shared.code());
+            assertTrue(shared.getMessage().startsWith("key.drop shares its key with key.pickItem,"),
+                    shared.getMessage());
+        }
     }
 
     @Test
