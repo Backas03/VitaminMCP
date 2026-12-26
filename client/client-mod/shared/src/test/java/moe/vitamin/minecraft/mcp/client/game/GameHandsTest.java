@@ -9,11 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.GameVersion;
+import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.mixin.ContainerScreenAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
@@ -39,6 +41,8 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentContents;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -517,10 +521,37 @@ class GameHandsTest {
         assertTrue(refusal(() -> hands.pointAtWidget("Tell us", null)).getMessage().contains("no button"));
     }
 
+    @Test
+    void comparesALabelWithoutReadingALongerOneToItsEnd() throws ReflectiveOperationException {
+        String label = "a".repeat(300);
+        Component longer = Component.literal("a".repeat(PlainText.LONGEST_READ)).append("b").append(neverRead());
+        fake.show(PauseScreen.class, "Menu", widget(EditBox.class, label + "a", 10),
+                widget(EditBox.class, longer, 40), widget(MultiLineEditBox.class, longer, 70));
+        assertTrue(refusal(() -> hands.pointAtWidget(label, null)).getMessage().contains("no button"));
+
+        fake.show(PauseScreen.class, "Menu", widget(EditBox.class, label + "a", 10),
+                widget(EditBox.class, label, 40), widget(MultiLineEditBox.class, longer, 70));
+        hands.pointAtWidget(label, null);
+        assertEquals((40 + 10) * 2, fake.mouse.ypos());
+    }
+
+    private static Component neverRead() {
+        return MutableComponent.create((ComponentContents) Proxy.newProxyInstance(
+                GameHandsTest.class.getClassLoader(), new Class<?>[] {ComponentContents.class},
+                (contents, method, arguments) -> {
+                    throw new AssertionError("The label was read to its end.");
+                }));
+    }
+
     private static <T extends AbstractWidget> T widget(Class<T> type, String label, int y)
             throws ReflectiveOperationException {
+        return widget(type, Component.literal(label), y);
+    }
+
+    private static <T extends AbstractWidget> T widget(Class<T> type, Component label, int y)
+            throws ReflectiveOperationException {
         T widget = GameObjects.withoutConstructor(type);
-        GameObjects.set(AbstractWidget.class, widget, "message", Component.literal(label));
+        GameObjects.set(AbstractWidget.class, widget, "message", label);
         GameObjects.set(AbstractWidget.class, widget, "width", 100);
         GameObjects.set(AbstractWidget.class, widget, "height", 20);
         if (GameVersion.atLeast("26.1") && type == MultiLineEditBox.class) {
