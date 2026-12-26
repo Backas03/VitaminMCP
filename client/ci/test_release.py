@@ -244,11 +244,15 @@ class Proof(unittest.TestCase):
     def test_the_job_names_it_expects_are_those_the_workflow_gives(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/client.yml").read_text(encoding="utf-8")
         modules = "Module and launcher tests on "
+        driver = "Smoke driver tests ("
         for name in client_matrix.FIXED_JOBS:
-            if name.startswith(modules):
+            if name.startswith(driver):
+                self.assertIn(f"'{name[len(driver):-1]}'", job(workflow, "driver"))
+            elif name.startswith(modules):
                 self.assertIn(f"          - os: {name[len(modules):]}\n", job(workflow, "modules"))
             else:
                 self.assertIn(f"    name: {name}\n", workflow)
+        self.assertIn(f"    name: {driver}${{{{ matrix.part }}}})\n", workflow)
         self.assertIn(f"    name: {modules}${{{{ matrix.os }}}}\n", workflow)
         self.assertIn("    name: Mod tests ${{ matrix.mc }}\n", workflow)
         self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})\n",
@@ -277,7 +281,7 @@ class Workflows(unittest.TestCase):
         for text in (client, released):
             self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", text)
             self.assertIn("release.py collect --version", text)
-        self.assertIn("needs: [changes, jars, unit, modules, contract-windows, mod, client-mods, smoke]",
+        self.assertIn("needs: [changes, jars, unit, driver, modules, contract-windows, mod, client-mods, smoke]",
                       job(workflow("client.yml"), "client"))
 
 

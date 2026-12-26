@@ -214,9 +214,6 @@ jobs:
       - name: Test the scripts that list the game jobs and check a release
         run: python3 -m unittest discover -s client/ci -p 'test_*.py'
 
-      - name: Test the judge, the pack and the driver
-        run: ./gradlew -p client/smoke test --rerun pack --no-daemon
-
       - name: Test the contract, with the file permission tests that only run here
         run: |
           set -euo pipefail
@@ -265,9 +262,73 @@ jobs:
         with:
           name: client-unit
           path: |
+            client/test-plugin/build/reports/tests
+          if-no-files-found: warn
+
+  driver:
+    name: Smoke driver tests (${{ matrix.part }})
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['act guards', 'act human guards', 'act plan', 'pairing and terrain', 'the rest']
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Restore the libraries the test job keeps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-unit-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
+          restore-keys: client-unit-${{ runner.os }}-
+
+      - name: Download everything the tests need
+        run: bash client/ci/retry-downloads.sh ./gradlew -p client/smoke test --test-dry-run --no-daemon
+
+      - name: Test this part of the judge, the pack and the driver
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          mapfile -t classes < <(jq -r --arg part "$PART" '.[$part][]' client/ci/smoke-parts.json)
+          if [ "${#classes[@]}" -eq 0 ]; then
+            echo "no test class in the part $PART" >&2
+            exit 1
+          fi
+          filters=()
+          for class in "${classes[@]}"; do
+            filters+=(--tests "moe.vitamin.minecraft.mcp.smoke.${class}")
+          done
+          also=()
+          if [ "$PART" = "the rest" ]; then also=(pack); fi
+          ./gradlew -p client/smoke test --rerun -Ptest.forks=1 "${filters[@]}" ${also[@]+"${also[@]}"} --no-daemon
+          failed=0
+          for class in "${classes[@]}"; do
+            result="client/smoke/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.smoke.${class}.xml"
+            if [ ! -f "$result" ] || grep -q '<skipped' "$result"; then
+              echo "did not run whole: ${class}" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: client-driver-${{ matrix.part }}
+          path: |
             client/smoke/build/reports/tests
             client/smoke/build/samples
-            client/test-plugin/build/reports/tests
             client/test-pack/build/vitaminmcp-marker.zip
           if-no-files-found: warn
 
@@ -731,7 +792,7 @@ jobs:
 
   client:
     name: Client gate
-    needs: [changes, jars, unit, modules, contract-windows, mod, client-mods, smoke]
+    needs: [changes, jars, unit, driver, modules, contract-windows, mod, client-mods, smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
