@@ -63,9 +63,7 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
     public Stay stay() {
         long number = visits.get();
         Link<W> link = current;
-        return link == null || link.wire.memory()
-                ? new Stay(number, null, true)
-                : new Stay(number, link.visit, false);
+        return new Stay(number, link == null ? null : link.visit, link == null);
     }
 
     public Place look(Place.ScreenKind screen, boolean inWorld, boolean integratedServer) {

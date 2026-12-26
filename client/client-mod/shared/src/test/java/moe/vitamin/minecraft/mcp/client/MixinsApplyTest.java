@@ -30,6 +30,7 @@ import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -58,12 +59,12 @@ class MixinsApplyTest {
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("connecting", "dropForeignMove", "fontLookedUp", "frameDrawn",
-                "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened", "packPopped",
-                "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed", "staysActive",
-                "takeOwnPong", "tick"));
+        Set<String> expected = new TreeSet<>(Set.of("connecting", "dropForeignMove", "fontLookedUp", "fontsReplaced",
+                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened",
+                "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
+                "staysActive", "takeOwnPong", "tick"));
         if (!System.getProperty("client.minecraft.version").equals("1.21.1")) {
-            expected.add("itemModelAsked");
+            expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
         }
         assertEquals(expected, found);
     }
@@ -92,11 +93,13 @@ class MixinsApplyTest {
     }
 
     @Test
-    void theHiddenPartsOfTheGameCanBeRead() {
+    void theHiddenPartsOfTheGameCanBeRead() throws ClassNotFoundException {
         assertTrue(implementsInvoker(NativeImage.class, "NativeImageInvoker"));
         assertTrue(implementsInvoker(ClientLevel.class, "LightQueueAccessor"));
         assertTrue(implementsInvoker(ClientConfigurationPacketListenerImpl.class, "ConfigurationProfileAccessor"));
         assertTrue(implementsInvoker(AbstractContainerScreen.class, "ContainerScreenAccessor"));
+        assertTrue(implementsInvoker(
+                Class.forName(CreativeModeInventoryScreen.class.getName() + "$SlotWrapper"), "CreativeSlotAccessor"));
         assertTrue(implementsInvoker(DisconnectedScreen.class, "DisconnectedScreenAccessor"));
         assertTrue(implementsInvoker(BossHealthOverlay.class, "BossBarsAccessor"));
         assertTrue(implementsInvoker(Gui.class, "HudAccessor"));

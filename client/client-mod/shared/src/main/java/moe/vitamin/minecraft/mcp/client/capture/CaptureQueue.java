@@ -129,6 +129,10 @@ public final class CaptureQueue {
         return !started.isEmpty();
     }
 
+    public boolean wantsSlots() {
+        return started.stream().anyMatch(Request::wantsSlots);
+    }
+
     public long frameStarted(Object session) {
         frame++;
         for (Request<?> request = arrived.poll(); request != null; request = arrived.poll()) {
@@ -167,7 +171,7 @@ public final class CaptureQueue {
         boolean synced = place.phase() == ClientPhase.PLAY && request.countsFrom > 0;
         try {
             return request.finish(new Sighting(state, place, synced, request.waitedMillis()));
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             request.result.completeExceptionally(failure);
             return true;
         }
@@ -188,6 +192,10 @@ public final class CaptureQueue {
         }
 
         abstract boolean finish(Sighting now);
+
+        boolean wantsSlots() {
+            return false;
+        }
 
         String unseen() {
             return "The game did not respond for " + timeoutMillis + " ms. Try again when it does.";
@@ -289,6 +297,11 @@ public final class CaptureQueue {
         private Picture(int timeoutMillis, boolean slots) {
             super(timeoutMillis);
             this.slots = slots;
+        }
+
+        @Override
+        boolean wantsSlots() {
+            return slots;
         }
 
         @Override

@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +30,8 @@ public final class ServerAccess {
     private record Stamp(FileTime modified, long size) {
     }
 
+    static final int MOST_LEFT = 256;
+
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final int NAMES_MILLIS = 500;
     private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false);
@@ -38,7 +42,7 @@ public final class ServerAccess {
     private final Function<String, List<InetAddress>> names;
     private final Executor lookups;
 
-    private final List<Visit> left = new ArrayList<>();
+    private final Deque<Visit> left = new ArrayDeque<>();
 
     private Stamp stamp;
     private Visit current;
@@ -64,7 +68,10 @@ public final class ServerAccess {
 
     public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {
         if (current != null && current.access() != Visit.Access.RELAYED) {
-            left.add(current);
+            left.addLast(current);
+        }
+        if (left.size() > MOST_LEFT) {
+            left.removeFirst().judged(Visit.Access.NOT_LISTED);
         }
         current = new Visit(dialed, remote);
         judge(current, config);

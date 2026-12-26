@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
 import java.util.UUID;
@@ -62,10 +63,55 @@ class ServerPacksTest {
     }
 
     @Test
+    void keepsOnlyTheNewestPacks() {
+        for (int i = 0; i < ServerPacks.MOST_PACKS + 10; i++) {
+            packs.pushed(connection, new UUID(9, i), "http://127.0.0.1/" + i, true);
+        }
+        packs.reported(connection, new UUID(9, 0), PackStatus.FAILED_DOWNLOAD);
+        List<ClientDiagnostics.Pack> kept = packs.on(connection);
+        assertEquals(64, kept.size());
+        assertEquals("http://127.0.0.1/10", kept.getFirst().url());
+        assertEquals("http://127.0.0.1/73", kept.getLast().url());
+        assertFalse(packs.statuses(connection).contains(PackStatus.FAILED_DOWNLOAD));
+    }
+
+    @Test
     void cleansALineWithAnAddressThatHasSpaces() {
+        String address = "HTTP://user:pass word@127.0.0.1/my pack.zip?token=secret and more";
+        packs.pushed(connection, SHOP, " " + address, true);
+        packs.pushed(connection, MENU, address + " than that", true);
+        assertEquals("Failed to download HTTP://127.0.0.1/my pack.zip now",
+                packs.clean("Failed to download " + address.replace("HTTP", "http") + " now"));
+        assertEquals("HTTP://127.0.0.1/my pack.zip", packs.clean(address + " than that"));
+    }
+
+    @Test
+    void cutsALongAddressWithoutLettingItsEndOut() {
+        String address = "http://127.0.0.1/my pack" + "a".repeat(5_000) + "?token=secret";
+        packs.pushed(connection, SHOP, address, true);
+        String kept = packs.on(connection).getFirst().url();
+        assertEquals(ServerPacks.LONGEST_ADDRESS, kept.length());
+        assertEquals("Failed " + kept, packs.clean("Failed " + address + "\nmore"));
+    }
+
+    @Test
+    void cleansTheAddressOfAPackTheServerTookBack() {
         String address = "http://127.0.0.1/my pack.zip?token=secret and more";
         packs.pushed(connection, SHOP, address, true);
-        assertEquals("Failed to download http://127.0.0.1/my pack.zip now",
-                packs.clean("Failed to download " + address + " now"));
+        packs.popped(connection, SHOP);
+        assertEquals("http://127.0.0.1/my pack.zip", packs.clean(address));
+        packs.poppedAll(connection);
+        packs.pushed(new Object(), MENU, "http://127.0.0.1/menu.zip", true);
+        assertEquals("http://127.0.0.1/my pack.zip", packs.clean(address));
+    }
+
+    @Test
+    void remembersOnlyTheNewestAddressesWithSpaces() {
+        for (int i = 0; i <= ServerPacks.MOST_PACKS; i++) {
+            packs.pushed(connection, SHOP, "http://127.0.0.1/my pack?" + i + "=a b", true);
+        }
+        assertEquals("http://127.0.0.1/my pack?0=a b", packs.clean("http://127.0.0.1/my pack?0=a b"));
+        assertEquals("http://127.0.0.1/my pack", packs.clean("http://127.0.0.1/my pack?1=a b"));
+        assertEquals("http://127.0.0.1/my pack", packs.clean("http://127.0.0.1/my pack?64=a b"));
     }
 }

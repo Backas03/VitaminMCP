@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,6 +21,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.FakeWire;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
@@ -51,6 +53,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     private final List<Capture> grabbed = new ArrayList<>();
     private final CaptureQueue queue = new CaptureQueue(this, () -> TimeUnit.MILLISECONDS.toNanos(this.now));
 
+    private Supplier<List<SlotArea>> slots = () -> SLOTS;
     private Object currentSession;
     private long now;
     private long frame;
@@ -277,6 +280,29 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     }
 
     @Test
+    void aSlotThatCannotBeReadFailsOnlyThePictureThatAskedForIt() throws Exception {
+        CompletableFuture<Screenshot> plain = request(10_000);
+        frames(1, null, menu(), DISCONNECTED);
+        assertFalse(queue.wantsSlots());
+        for (Throwable broken : List.of(new IllegalStateException("broken"), new NoSuchMethodError("broken"))) {
+            slots = () -> {
+                if (broken instanceof RuntimeException failure) {
+                    throw failure;
+                }
+                throw (LinkageError) broken;
+            };
+            CompletableFuture<Screenshot> annotated = queue.picture(10_000, true).result;
+            queue.frameStarted(null);
+            assertTrue(queue.wantsSlots());
+            queue.frameFinished(menu(), DISCONNECTED);
+            frames(2, null, menu(), DISCONNECTED);
+            assertSame(broken, assertThrows(ExecutionException.class, annotated::get).getCause());
+            assertFalse(queue.wantsSlots());
+        }
+        assertNull(plain.get().slots());
+    }
+
+    @Test
     void refusesAMinimizedWindow() {
         CompletableFuture<Screenshot> shot = request(10_000);
         frames(1, null, new GameState(false, null, false, true, false, false, null, null, 0, "gpu"), DISCONNECTED);
@@ -364,7 +390,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Override
     public List<SlotArea> slots() {
-        return SLOTS;
+        return slots.get();
     }
 
     private CompletableFuture<Screenshot> request(int timeoutMillis) {

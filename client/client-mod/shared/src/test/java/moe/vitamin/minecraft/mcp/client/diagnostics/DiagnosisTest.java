@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.Stay;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
@@ -35,7 +37,8 @@ class DiagnosisTest {
 
     private final Stay allowed = Visits.on(3, Visit.Access.ALLOWED);
     private final Object connection = new Object();
-    private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here);
+    private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here,
+            new PrivateFolders(List.of("C:\\Users\\secret", "D:\\secret\\game")));
 
     private volatile Stay here = allowed;
 
@@ -141,15 +144,50 @@ class DiagnosisTest {
         diagnosis.fontMissing("marker:lost");
         diagnosis.glyphMissing("marker:lost", 'A');
         diagnosis.glyphMissing("marker:icons", 0x1F4E6);
-        diagnosis.glyphMissing("marker:icons", 0x1F4E6);
         assertEquals(List.of(new Problem("missing_font", "marker:lost", null, 1),
                 new Problem("missing_glyph", "marker:icons U+1F4E6", null, 1)), read().problems());
         diagnosis.reloadStarted(false);
         diagnosis.glyphMissing("marker:lost", 'A');
         assertEquals(List.of(), read().problems());
-        diagnosis.fontFound("marker:lost");
+        diagnosis.fontsReplaced();
         diagnosis.glyphMissing("marker:lost", 'A');
         assertEquals(List.of(new Problem("missing_glyph", "marker:lost U+0041", null, 1)), read().problems());
+    }
+
+    @Test
+    void forgetsWhatTheOldResourcesDrewWhenTheNewOnesTakeOver() {
+        drawWithTheOldResources();
+        diagnosis.reloadStarted(true);
+        assertEquals(List.of(), subjects());
+
+        GAME.error("Failed to load model {}", "marker:models/item/coin.json", new IllegalStateException("broken"));
+        GAME.warn("Missing block model: {}", "marker:gem");
+        drawWithTheOldResources();
+        assertEquals(List.of("marker:models/item/coin.json", "marker:gem", "marker:lost", "marker:icons U+E001"),
+                subjects());
+        assertEquals(2, read().problems().get(1).count());
+
+        diagnosis.fontsReplaced();
+        diagnosis.itemModelMissing("marker:gem");
+        assertEquals(List.of("marker:models/item/coin.json", "marker:gem"), subjects());
+        assertEquals(2, read().problems().get(1).count());
+
+        diagnosis.modelsReplaced();
+        assertEquals(List.of("marker:models/item/coin.json", "marker:gem"), subjects());
+        assertEquals(new Problem("missing_model", "marker:gem", null, 1), read().problems().get(1));
+
+        diagnosis.itemModelMissing("marker:ruby");
+        diagnosis.glyphMissing("marker:icons", 0xE001);
+        diagnosis.glyphMissing("marker:lost", 'A');
+        assertEquals(List.of("marker:models/item/coin.json", "marker:gem", "marker:ruby", "marker:icons U+E001",
+                "marker:lost U+0041"), subjects());
+    }
+
+    private void drawWithTheOldResources() {
+        diagnosis.itemModelMissing("marker:gem");
+        diagnosis.fontMissing("marker:lost");
+        diagnosis.glyphMissing("marker:lost", 'A');
+        diagnosis.glyphMissing("marker:icons", 0xE001);
     }
 
     @Test
@@ -179,10 +217,121 @@ class DiagnosisTest {
                 new UUID(1, 1).toString(), "https://cdn.example/pack.zip", true, "waiting")), read().packs());
     }
 
+    @Test
+    void hidesThePlayersFoldersInEveryText() {
+        String path = "C:\\Users\\Secret\\mods or d:/secret/game/logs";
+        GAME.warn("Cannot open {}", path, new IllegalStateException("no " + path));
+        diagnosis.reloadStarted(false);
+        GAME.error("Failed to load model {}", path, new IllegalStateException("broken " + path));
+        diagnosis.reloadFailed(new IllegalStateException(path));
+        ClientDiagnostics seen = read("Kicked for " + path);
+        assertFalse(seen.toString().toLowerCase(Locale.ROOT).contains("secret"), seen.toString());
+        assertEquals("Cannot open ~\\mods or ~/logs", seen.log().items().getFirst().message());
+        assertEquals("broken ~\\mods or ~/logs", seen.problems().getFirst().detail());
+        assertEquals("Kicked for ~\\mods or ~/logs", seen.disconnect());
+    }
+
+    @Test
+    void cleansAndCutsTheReasonForADisconnect() {
+        assertNull(read(null).disconnect());
+        assertEquals("You were kicked\nSee https://cdn.example/pack.zip",
+                read("\u00a7cYou were kicked\u0007\nSee ht\u00a7rtps" + ADDRESS.substring("https".length()))
+                        .disconnect());
+        assertEquals("a".repeat(181) + " https://cdn.exampl",
+                read("a".repeat(181) + " https://user:secret@cdn.example/x").disconnect());
+        assertEquals(20 * 200 + 19, read(("b".repeat(300) + "\n").repeat(30)).disconnect().length());
+
+        diagnosis.packs().pushed(connection, new UUID(1, 1), "http://cdn.example/my pack.zip?token=secret", true);
+        assertEquals("No http://cdn.example/my pack.zip",
+                read("No http://cdn.example/my pack.zip?token=secret").disconnect());
+    }
+
+    @Test
+    void writesWhatIsDrawnEveryFrameDownOnlyOnceOnEveryServer() {
+        AtomicInteger written = new AtomicInteger();
+        Object id = new Object() {
+            @Override
+            public String toString() {
+                written.incrementAndGet();
+                return "marker:icons";
+            }
+        };
+        for (int frame = 0; frame < 100; frame++) {
+            diagnosis.glyphMissing(id, 0xE001);
+            diagnosis.itemModelMissing(id);
+        }
+        assertEquals(2, written.get());
+        here = Visits.on(4, Visit.Access.NOT_LISTED);
+        diagnosis.glyphMissing(id, 0xE001);
+        assertEquals(3, written.get());
+        assertEquals(List.of(1L, 1L), read().problems().stream().map(Problem::count).toList());
+
+        for (int character = 0; character < 3 * Problems.MOST_KEPT; character++) {
+            diagnosis.glyphMissing(id, character);
+        }
+        assertEquals(2 + Problems.MOST_KEPT, written.get());
+        here = allowed;
+        diagnosis.glyphMissing(id, 0xE002);
+        assertEquals(List.of("marker:icons U+E001", "marker:icons", "marker:icons U+E002"), subjects());
+
+        written.set(0);
+        for (int frame = 0; frame < 100; frame++) {
+            diagnosis.fontMissing(id);
+        }
+        assertEquals(1, written.get());
+    }
+
+    @Test
+    void remembersOnlyTheNewestMissingFonts() {
+        for (int i = 0; i <= Diagnosis.MOST_FONTS; i++) {
+            diagnosis.fontMissing("marker:lost" + i);
+        }
+        diagnosis.glyphMissing("marker:lost1", 'A');
+        diagnosis.glyphMissing("marker:lost0", 'A');
+        assertEquals("marker:lost0 U+0041", subjects().getLast());
+        assertEquals(Diagnosis.MOST_FONTS + 2, subjects().size());
+    }
+
+    @Test
+    void leavesTheProblemsOfASingleplayerWorldThere() {
+        here = Stay.LOCAL;
+        diagnosis.reloadStarted(false);
+        here = new Stay(1, null, false);
+        GAME.error("Failed to load model {}", "marker:models/item/coin.json", new IllegalStateException("broken"));
+        diagnosis.itemModelMissing("world:gem");
+        diagnosis.fontMissing("world:lost");
+        diagnosis.glyphMissing("world:icons", 0xE001);
+        here = allowed;
+        assertEquals(List.of("marker:models/item/coin.json"), subjects());
+        diagnosis.glyphMissing("world:icons", 0xE001);
+        assertEquals(List.of("marker:models/item/coin.json", "world:icons U+E001"), subjects());
+    }
+
+    @Test
+    void holdsTheLogBackUntilTheNameOfTheServerIsKnown() {
+        here = Visits.on(4, Visit.Access.LOOKING_UP);
+        GAME.info("Connected");
+        assertEquals(List.of(), read().log().items());
+        Visits.judge(here.visit(), Visit.Access.NOT_LISTED);
+        diagnosis.frameStarted();
+        Visits.judge(here.visit(), Visit.Access.LOOKING_UP);
+        GAME.info("Loaded");
+        Visits.judge(here.visit(), Visit.Access.ALLOWED);
+        assertEquals(List.of("Loaded"), read().log().items().stream().map(LogLine::message).toList());
+    }
+
+    private List<String> subjects() {
+        return read().problems().stream().map(Problem::subject).toList();
+    }
+
     private ClientDiagnostics read() {
+        return read(null);
+    }
+
+    private ClientDiagnostics read(String disconnect) {
         GameState state = new GameState(true, null, false, false, false, true, null, null, 1, "gpu");
         Place place = new Place(ClientPhase.PLAY, 3, "localhost", allowed.visit(), null);
-        return diagnosis.read(new Sighting(state, place, true, 0), connection, DiagnosticsQuery.latest(), null);
+        return diagnosis.read(new Sighting(state, place, true, 0), connection, DiagnosticsQuery.latest(), disconnect);
     }
 
     private static Stay relayed() {

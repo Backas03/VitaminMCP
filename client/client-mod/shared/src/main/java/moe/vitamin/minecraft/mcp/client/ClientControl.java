@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
@@ -32,6 +33,7 @@ import moe.vitamin.minecraft.mcp.client.control.RecentUse;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.diagnostics.Diagnosis;
 import moe.vitamin.minecraft.mcp.client.diagnostics.LogTap;
+import moe.vitamin.minecraft.mcp.client.diagnostics.PrivateFolders;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameInput;
@@ -90,7 +92,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
     private final RecentUse use = new RecentUse(System::nanoTime);
     private final Terrain terrain = new Terrain();
-    private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay);
+    private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay, PrivateFolders.of(
+            FabricLoader.getInstance().getGameDir(), Path.of(System.getProperty("user.home"))));
     private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "VitaminMCP-client-writer");
         thread.setDaemon(true);
@@ -102,7 +105,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private long frame;
     private String renderer;
     private boolean marksTitle;
-    private List<SlotArea> drawnSlots = List.of();
+    private Supplier<List<SlotArea>> drawnSlots = List::of;
     private volatile GameState state = GameState.STARTING;
     private volatile Place place = Place.STARTING;
 
@@ -111,6 +114,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     static void start(boolean harness) throws IOException {
+        start(harness, diagnosis -> LogTap.open(diagnosis));
+    }
+
+    static void start(boolean harness, Consumer<Diagnosis> log) throws IOException {
         ClientControl control = new ClientControl(harness);
         byte[] secret = new byte[TOKEN_BYTES];
         new SecureRandom().nextBytes(secret);
@@ -130,7 +137,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             throw failure;
         }
         active = control;
-        LogTap.open(control.diagnosis);
+        try {
+            log.accept(control.diagnosis);
+        } catch (RuntimeException | LinkageError failure) {
+            LOGGER.error("VitaminMCP cannot read the game's log. Diagnostics will hold no log lines and no problems "
+                    + "that the game only logs; everything else works", failure);
+        }
     }
 
     public static ClientControl active() {
@@ -168,12 +180,24 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     public void frameStarted() {
         Place now = link.look();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
-        drawnSlots = List.of();
+        drawnSlots = List::of;
+        diagnosis.frameStarted();
     }
 
     public void frameDrawn() {
-        if (captures.waiting()) {
-            drawnSlots = ScreenReader.slots(Minecraft.getInstance().screen);
+        if (captures.wantsSlots()) {
+            drawnSlots = readNow(() -> ScreenReader.slots(Minecraft.getInstance().screen));
+        }
+    }
+
+    static <T> Supplier<T> readNow(Supplier<T> reader) {
+        try {
+            T read = reader.get();
+            return () -> read;
+        } catch (RuntimeException | LinkageError failure) {
+            return () -> {
+                throw failure;
+            };
         }
     }
 
@@ -203,7 +227,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 minecraft.getOverlay() != null,
                 terrainReady,
                 Crosshair.block(),
-                ScreenReader.hoveredSlot(minecraft.screen),
+                harness ? ScreenReader.hoveredSlot(minecraft.screen) : null,
                 frame,
                 renderer);
     }
@@ -343,7 +367,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public List<SlotArea> slots() {
-        return drawnSlots;
+        return drawnSlots.get();
     }
 
     @Override

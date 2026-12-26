@@ -84,6 +84,46 @@ class GameLogTest {
                 log.read(DiagnosticsQuery.latest()));
     }
 
+    @Test
+    void holdsBackTheLinesOfAServerWhoseNameIsStillBeingLookedUp() {
+        write(1);
+        Stay asked = Visits.on(4, Visit.Access.LOOKING_UP);
+        for (int i = 0; i < GameLog.MOST_HELD + 2; i++) {
+            log.add(asked, 2_000 + i, "info", "game", "held", null);
+        }
+        LogLine first = new LogLine(0, 1_000, 3, "info", "game", "line", null);
+        assertEquals(new Log(List.of(first), "client-0b7f:1", false, 0), log.read(DiagnosticsQuery.latest()));
+
+        Visits.judge(asked.visit(), Visit.Access.ALLOWED);
+        log.add(asked, 9_000, "info", "game", "after", null);
+        List<LogLine> lines = log.read(new DiagnosticsQuery(new ClientLogCursor(GAME, 1), null, 1)).items();
+        assertEquals(List.of(new LogLine(1, 2_002, 4, "info", "game", "held", null)), lines);
+        assertEquals(List.of(new LogLine(GameLog.MOST_HELD + 1, 9_000, 4, "info", "game", "after", null)),
+                log.read(new DiagnosticsQuery(null, 9_000L, 5)).items());
+    }
+
+    @Test
+    void throwsHeldLinesAwayOnceTheServerIsRefused() {
+        for (Visit.Access verdict : List.of(
+                Visit.Access.NOT_LISTED, Visit.Access.NAME_UNKNOWN, Visit.Access.LIST_UNREADABLE)) {
+            Stay asked = Visits.on(4, Visit.Access.LOOKING_UP);
+            log.add(asked, 100, "info", "game", "secret", null);
+            Visits.judge(asked.visit(), verdict);
+            log.settle();
+            Visits.judge(asked.visit(), Visit.Access.ALLOWED);
+            assertEquals(new Log(List.of(), "client-0b7f:0", false, 0), log.read(DiagnosticsQuery.latest()));
+        }
+    }
+
+    @Test
+    void throwsHeldLinesAwayWhenThePlayerMovesOn() {
+        Stay left = Visits.on(4, Visit.Access.LOOKING_UP);
+        log.add(left, 100, "info", "game", "secret", null);
+        log.add(Visits.on(5, Visit.Access.LOOKING_UP), 200, "info", "game", "secret", null);
+        Visits.judge(left.visit(), Visit.Access.ALLOWED);
+        assertEquals(new Log(List.of(), "client-0b7f:0", false, 0), log.read(DiagnosticsQuery.latest()));
+    }
+
     private void write(int lines) {
         for (int i = 0; i < lines; i++) {
             log.add(here, 1_000, "info", "game", "line", null);

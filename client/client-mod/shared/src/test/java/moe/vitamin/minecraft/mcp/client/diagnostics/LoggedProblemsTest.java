@@ -95,7 +95,12 @@ class LoggedProblemsTest {
 
     @Test
     void leavesOtherLinesAlone() {
-        assertEquals(List.of(), find("Resource reload finished after {} ms", 412));
+        assertEquals(List.of(), find("Resource reload finished after {} ms", new Object() {
+            @Override
+            public String toString() {
+                throw new AssertionError("nobody asked for this argument");
+            }
+        }));
         assertEquals(List.of(), find(null));
         assertEquals(List.of(), find(LoggedProblems.MODEL_FILE));
         LoggedProblems.find(LoggedProblems.MODEL_FILE, null, null, (kind, subject, detail) -> {
