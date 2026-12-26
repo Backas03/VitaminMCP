@@ -107,6 +107,26 @@ class ServerAccessTest {
     }
 
     @Test
+    void closesTheOldestOfVeryManyServersThePlayerHasLeft() throws IOException {
+        ServerAccess access = access(Runnable::run);
+        List<Visit> visits = new ArrayList<>();
+        for (int i = 0; i < ServerAccess.MOST_LEFT + 2; i++) {
+            visits.add(access.enter(HERE, HERE));
+        }
+        assertEquals(Access.NOT_LISTED, visits.getFirst().access());
+        assertEquals(Access.ALLOWED, visits.get(1).access());
+        assertEquals(Access.ALLOWED, visits.getLast().access());
+
+        write("allowed-servers=192.0.2.7\n");
+        access.refresh();
+        assertTrue(visits.stream().allMatch(visit -> visit.access() == Access.NOT_LISTED));
+        write("allowed-servers=localhost\n");
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, visits.getFirst().access());
+        assertEquals(Access.ALLOWED, visits.get(1).access());
+    }
+
+    @Test
     void readsTheFileOnlyWhenItsTimeOrSizeChanged() throws IOException {
         write("allowed-servers=localhost:25565\n");
         FileTime time = Files.getLastModifiedTime(file);

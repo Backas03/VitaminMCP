@@ -148,7 +148,7 @@ public final class ScreenReader {
 
     public static String disconnect(Screen screen) {
         return screen instanceof DisconnectedScreenAccessor disconnected
-                ? PlainText.lines(disconnected.vitaminmcp$details().reason().getString())
+                ? disconnected.vitaminmcp$details().reason().getString()
                 : null;
     }
 

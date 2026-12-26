@@ -33,6 +33,7 @@ import moe.vitamin.minecraft.mcp.client.control.RecentUse;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.diagnostics.Diagnosis;
 import moe.vitamin.minecraft.mcp.client.diagnostics.LogTap;
+import moe.vitamin.minecraft.mcp.client.diagnostics.PrivateFolders;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameInput;
@@ -91,7 +92,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
     private final RecentUse use = new RecentUse(System::nanoTime);
     private final Terrain terrain = new Terrain();
-    private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay);
+    private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay, PrivateFolders.of(
+            FabricLoader.getInstance().getGameDir(), Path.of(System.getProperty("user.home"))));
     private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "VitaminMCP-client-writer");
         thread.setDaemon(true);

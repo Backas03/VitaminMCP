@@ -179,7 +179,7 @@ class ScreenReaderTest {
     void tellsWhyTheServerDisconnectedOnlyOnTheScreenThatSaysSo() throws ReflectiveOperationException {
         Screen kicked = GameObjects.withoutConstructor(DisconnectedScreen.class);
         GameObjects.set(kicked, "details",
-                new DisconnectionDetails(Component.literal("\u00a7cYou were kicked\nfor testing\u0007")));
+                new DisconnectionDetails(Component.literal("You were kicked\nfor testing")));
         assertEquals("You were kicked\nfor testing", ScreenReader.disconnect(kicked));
         assertNull(ScreenReader.disconnect(GameObjects.withoutConstructor(PauseScreen.class)));
         assertNull(ScreenReader.disconnect(null));

@@ -1,43 +1,62 @@
 package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import java.lang.ref.WeakReference;
-import java.util.LinkedHashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.PackStatus;
 
 public final class ServerPacks {
 
-    private static final int LONGEST_ADDRESS = 2_000;
+    static final int MOST_PACKS = 64;
+    static final int LONGEST_ADDRESS = 2_000;
 
-    private record Pack(String url, boolean required, PackStatus status) {
+    private record Pack(String address, boolean required, PackStatus status) {
     }
 
-    private final Map<UUID, Pack> packs = new LinkedHashMap<>();
-    private final CopyOnWriteArrayList<String> addressesWithSpaces = new CopyOnWriteArrayList<>();
+    private record Spaced(Pattern logged, String address) {
+    }
 
+    private final Map<UUID, Pack> packs = new Newest<>(MOST_PACKS);
+    private final Map<String, Spaced> spaced = new Newest<>(MOST_PACKS);
+
+    private volatile List<Spaced> longestFirst = List.of();
     private WeakReference<Object> from = new WeakReference<>(null);
 
     public synchronized void pushed(Object connection, UUID id, String url, boolean required) {
         if (!sentBy(connection)) {
             packs.clear();
-            addressesWithSpaces.clear();
             from = new WeakReference<>(connection);
         }
-        if (url.chars().anyMatch(Character::isWhitespace)) {
-            addressesWithSpaces.addIfAbsent(url);
-        }
+        String address = PlainText.cut(WebAddresses.bare(url), LONGEST_ADDRESS);
         packs.remove(id);
-        packs.put(id, new Pack(url, required, PackStatus.WAITING));
+        packs.put(id, new Pack(address, required, PackStatus.WAITING));
+        String logged = url.trim();
+        if (logged.chars().anyMatch(Character::isWhitespace)) {
+            remember(logged, address.trim());
+        }
+    }
+
+    private void remember(String logged, String address) {
+        String start = PlainText.cut(logged, LONGEST_ADDRESS);
+        String pattern = Pattern.quote(start) + (start.length() < logged.length() ? ".*" : "");
+        spaced.remove(start);
+        spaced.put(start, new Spaced(
+                Pattern.compile(pattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.DOTALL), address));
+        longestFirst = spaced.entrySet().stream()
+                .sorted(Comparator.comparingInt((Map.Entry<String, Spaced> each) -> each.getKey().length()).reversed())
+                .map(Map.Entry::getValue)
+                .toList();
     }
 
     public synchronized void reported(Object connection, UUID id, PackStatus status) {
         if (sentBy(connection)) {
-            packs.computeIfPresent(id, (same, pack) -> new Pack(pack.url, pack.required, status));
+            packs.computeIfPresent(id, (same, pack) -> new Pack(pack.address, pack.required, status));
         }
     }
 
@@ -64,7 +83,7 @@ public final class ServerPacks {
         return packs.entrySet().stream()
                 .map(pack -> new ClientDiagnostics.Pack(
                         pack.getKey().toString(),
-                        PlainText.cut(WebAddresses.bare(pack.getValue().url), LONGEST_ADDRESS),
+                        pack.getValue().address,
                         pack.getValue().required,
                         pack.getValue().status.wire()))
                 .toList();
@@ -72,10 +91,10 @@ public final class ServerPacks {
 
     String clean(String text) {
         String cleaned = text;
-        for (String address : addressesWithSpaces) {
-            cleaned = cleaned.replace(address, WebAddresses.bare(address));
+        for (Spaced each : longestFirst) {
+            cleaned = each.logged.matcher(cleaned).replaceAll(Matcher.quoteReplacement(each.address));
         }
-        return WebAddresses.clean(cleaned);
+        return cleaned;
     }
 
     private boolean sentBy(Object connection) {

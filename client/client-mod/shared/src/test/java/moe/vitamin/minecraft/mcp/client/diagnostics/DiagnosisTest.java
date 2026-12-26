@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import moe.vitamin.minecraft.mcp.client.access.Place;
@@ -35,7 +36,8 @@ class DiagnosisTest {
 
     private final Stay allowed = Visits.on(3, Visit.Access.ALLOWED);
     private final Object connection = new Object();
-    private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here);
+    private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here,
+            new PrivateFolders(List.of("C:\\Users\\secret", "D:\\secret\\game")));
 
     private volatile Stay here = allowed;
 
@@ -180,6 +182,35 @@ class DiagnosisTest {
     }
 
     @Test
+    void hidesThePlayersFoldersInEveryText() {
+        String path = "C:\\Users\\Secret\\mods or d:/secret/game/logs";
+        GAME.warn("Cannot open {}", path, new IllegalStateException("no " + path));
+        diagnosis.reloadStarted(false);
+        GAME.error("Failed to load model {}", path, new IllegalStateException("broken " + path));
+        diagnosis.reloadFailed(new IllegalStateException(path));
+        ClientDiagnostics seen = read("Kicked for " + path);
+        assertFalse(seen.toString().toLowerCase(Locale.ROOT).contains("secret"), seen.toString());
+        assertEquals("Cannot open ~\\mods or ~/logs", seen.log().items().getFirst().message());
+        assertEquals("broken ~\\mods or ~/logs", seen.problems().getFirst().detail());
+        assertEquals("Kicked for ~\\mods or ~/logs", seen.disconnect());
+    }
+
+    @Test
+    void cleansAndCutsTheReasonForADisconnect() {
+        assertNull(read(null).disconnect());
+        assertEquals("You were kicked\nSee https://cdn.example/pack.zip",
+                read("\u00a7cYou were kicked\u0007\nSee ht\u00a7rtps" + ADDRESS.substring("https".length()))
+                        .disconnect());
+        assertEquals("a".repeat(181) + " https://cdn.exampl",
+                read("a".repeat(181) + " https://user:secret@cdn.example/x").disconnect());
+        assertEquals(20 * 200 + 19, read(("b".repeat(300) + "\n").repeat(30)).disconnect().length());
+
+        diagnosis.packs().pushed(connection, new UUID(1, 1), "http://cdn.example/my pack.zip?token=secret", true);
+        assertEquals("No http://cdn.example/my pack.zip",
+                read("No http://cdn.example/my pack.zip?token=secret").disconnect());
+    }
+
+    @Test
     void holdsTheLogBackUntilTheNameOfTheServerIsKnown() {
         here = Visits.on(4, Visit.Access.LOOKING_UP);
         GAME.info("Connected");
@@ -193,9 +224,13 @@ class DiagnosisTest {
     }
 
     private ClientDiagnostics read() {
+        return read(null);
+    }
+
+    private ClientDiagnostics read(String disconnect) {
         GameState state = new GameState(true, null, false, false, false, true, null, null, 1, "gpu");
         Place place = new Place(ClientPhase.PLAY, 3, "localhost", allowed.visit(), null);
-        return diagnosis.read(new Sighting(state, place, true, 0), connection, DiagnosticsQuery.latest(), null);
+        return diagnosis.read(new Sighting(state, place, true, 0), connection, DiagnosticsQuery.latest(), disconnect);
     }
 
     private static Stay relayed() {

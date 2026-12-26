@@ -20,18 +20,21 @@ public final class Diagnosis {
 
     private static final int LONGEST_TEXT = 2_000;
     private static final int MOST_TRACE_LINES = 20;
+    private static final int MOST_REASON_LINES = 20;
 
     private final Problems problems = new Problems();
     private final ServerPacks packs = new ServerPacks();
     private final Set<Object> missingFonts = ConcurrentHashMap.newKeySet();
     private final Supplier<Stay> here;
+    private final PrivateFolders folders;
     private final GameLog log;
 
     private volatile Stay reloadedOn = Stay.LOCAL;
 
-    public Diagnosis(String instanceId, Supplier<Stay> here) {
+    public Diagnosis(String instanceId, Supplier<Stay> here, PrivateFolders folders) {
         this.log = new GameLog(instanceId);
         this.here = here;
+        this.folders = folders;
     }
 
     public ServerPacks packs() {
@@ -104,17 +107,31 @@ public final class Diagnosis {
                 packs.on(connection),
                 found.problems(),
                 found.dropped(),
-                disconnect,
+                disconnect == null ? null : reason(disconnect),
                 log.read(query));
     }
 
     private String text(String text) {
-        return text == null ? null : PlainText.cut(packs.clean(text), LONGEST_TEXT);
+        return text == null ? null : PlainText.cut(clean(text), LONGEST_TEXT);
+    }
+
+    private String clean(String text) {
+        return WebAddresses.clean(folders.clean(packs.clean(text)));
+    }
+
+    private String reason(String shown) {
+        return shown.lines()
+                .limit(MOST_REASON_LINES)
+                .map(line -> PlainText.line(clean(PlainText.visible(line))))
+                .collect(Collectors.joining("\n"));
     }
 
     private String trace(Throwable thrown) {
         StringWriter written = new StringWriter();
         thrown.printStackTrace(new PrintWriter(written));
-        return written.toString().lines().limit(MOST_TRACE_LINES).map(this::text).collect(Collectors.joining("\n"));
+        return clean(written.toString()).lines()
+                .limit(MOST_TRACE_LINES)
+                .map(line -> PlainText.cut(line, LONGEST_TEXT))
+                .collect(Collectors.joining("\n"));
     }
 }
