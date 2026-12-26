@@ -89,13 +89,21 @@ class ClientReadingTest {
         String cursor = "client-" + StandInMod.FIRST + ":42";
 
         JsonNode text = text(inspect("{\"what\":\"diagnostics\"}"));
-        text(inspect("{\"what\":\"diagnostics\",\"cursor\":\"" + cursor + "\",\"limit\":7}"));
+        JsonNode readOn = text(inspect(
+                "{\"what\":\"diagnostics\",\"cursor\":\"" + cursor + "\",\"limit\":7}"));
 
         assertEquals("lobby", text.path("session").asText());
         for (String field : List.of("reload", "packs", "problems", "problemsDropped",
                 "disconnect", "log")) {
             assertEquals(mod.diagnostics.path(field), text.path(field), field);
         }
+        assertFalse(readOn.has("packs"));
+        assertFalse(readOn.has("problems"));
+        assertEquals(mod.diagnostics.path("packs").size(), readOn.path("packCount").asInt());
+        assertEquals(mod.diagnostics.path("problems").size()
+                + mod.diagnostics.path("problemsDropped").asInt(),
+                readOn.path("problemCount").asInt());
+        assertEquals(mod.diagnostics.path("log"), readOn.path("log"));
         assertEquals(List.of("GET /v1/diagnostics?limit=50 ",
                 "GET /v1/diagnostics?cursor=" + cursor + "&limit=7 "),
                 mod.asked("/v1/diagnostics"));

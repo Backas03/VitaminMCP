@@ -141,8 +141,8 @@ final class ClientTools {
         properties.putObject("cursor")
                 .put("type", "string")
                 .put("description", "For what='diagnostics': log.nextCursor from an earlier "
-                        + "answer, to read only the log lines since. Omit to start from the "
-                        + "oldest line kept.");
+                        + "answer, to read only the log lines since, with the packs and problems "
+                        + "as numbers. Omit to start from the oldest line kept.");
         properties.putObject("limit")
                 .put("type", "integer")
                 .put("description", "For what='diagnostics': most log lines to return. Default "
@@ -370,7 +370,8 @@ final class ClientTools {
                 client -> reading(link.diagnostics(client, query)));
         ClientDiagnostics found = taken.value();
         return ClientReport.diagnostics(about(taken, found.phase(), found.visit(),
-                found.synced(), found.syncSkipped(), asked.failures()), found);
+                found.synced(), found.syncSkipped(), asked.failures()), found,
+                query.cursor() != null);
     }
 
     private static ObjectNode about(Taken<?> taken, String phase, long visit, boolean synced,
@@ -443,7 +444,11 @@ final class ClientTools {
         Screenshot shot = taken.value();
         ObjectNode result = identified(taken.chosen());
         result.put("phase", shot.phase());
-        result.put("screen", ClientReport.printable(shot.screen(), MAX_SCREEN_CHARS));
+        String screen = ClientReport.printable(shot.screen(), MAX_SCREEN_CHARS);
+        result.put("screen", screen);
+        if (!Objects.equals(screen, ClientReport.printable(shot.screen(), Integer.MAX_VALUE))) {
+            result.putArray("shortened").add("'screen' to " + MAX_SCREEN_CHARS + " characters");
+        }
         result.put("width", original.getWidth());
         result.put("height", original.getHeight());
         result.put("frame", shot.frame());
