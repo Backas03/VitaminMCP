@@ -92,7 +92,6 @@ class SessionTest {
                     session.botsUnavailable());
             assertFalse(session.botsUnavailable().contains("\t"),
                     "the protocol framing leaked into the reason: " + session.botsUnavailable());
-            assertTrue(session.isRunning(), "a session without bots must not be pruned");
             assertTrue(session.describe().contains("agent only"), session.describe());
             assertEquals("26.3-200-abcdef (MC: 26.3)", session.serverInfo().path("version").asText());
 

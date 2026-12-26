@@ -13,6 +13,7 @@ import moe.vitamin.minecraft.mcp.bot.spi.MenuItem;
 import moe.vitamin.minecraft.mcp.contract.Cursor;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
 import moe.vitamin.minecraft.mcp.testkit.AgentClient;
+import moe.vitamin.minecraft.mcp.testkit.ClientSteps;
 import moe.vitamin.minecraft.mcp.testkit.ScenarioResult;
 
 /** The tools this server exposes, and nothing else. */
@@ -47,8 +48,9 @@ final class SessionTools {
                         + "per backend of a proxied network); starting one never disturbs the "
                         + "others, and naming an open session's server and agent replaces it. "
                         + "The response includes the server details, the real agent tool "
-                        + "definitions and the current session roster; sessions whose runner "
-                        + "process has exited are removed from that roster. If bots cannot "
+                        + "definitions and the current session roster; a session whose runner "
+                        + "process has exited stays in it for the agent tools, without bots until "
+                        + "session_reset. If bots cannot "
                         + "join this server — one newer than the bot runner supports, say — "
                         + "the session still opens for the agent tools, and 'bots' in the "
                         + "response says why."
@@ -172,19 +174,36 @@ final class SessionTools {
                 }));
 
         tools.add(tool("bot_run_scenario",
-                "Run a declarative scenario. Rejected while the connected agent is read-only. "
+                "Run a declarative scenario. While the connected agent is read-only, only a "
+                        + "scenario made entirely of wait_for, assert_block, assert_player, "
+                        + "assert_inventory"
+                        + (clients == null
+                                ? " and assert_event runs; "
+                                : ", assert_event and the client steps runs; ")
+                        + "any other step refuses the whole scenario before anything is run. "
+                        + "Steps that need no bot also run where bots are unavailable. "
                         + "Steps: spawn, despawn, move_to, break_block, "
                         + "attack_entity, use_block, use_entity, hold_item, drop_item, "
                         + "place_block, jump, sneak, sprint, look_at, assert_reachable, "
                         + "command, chat, console, click_slot, close_menu, wait_for, "
                         + "assert_block, assert_player, assert_event, assert_inventory, "
                         + "assert_message. There is no sleep step — use wait_for and name what "
-                        + "you are waiting for. move_to walks by default (mode 'teleport' for "
+                        + "you are waiting for. assert_player and assert_inventory take 'player' "
+                        + "instead of 'bot' to check a real player. "
+                        + (clients == null ? "" : "Steps for the real client paired with this "
+                                + "session: screenshot (annotate none/slots; 'detail' starts "
+                                + "with the path of the file), client_settled, "
+                                + "client_pack_loaded, client_screen_open (title); each takes "
+                                + "client and timeoutMillis, default 15000. ")
+                        + "move_to walks by default (mode 'teleport' for "
                         + "setup placement). To test a menu GUI: command, then wait_for "
                         + "inventory_open, then assert_inventory. use_entity right-clicks an "
                         + "NPC or villager named by the coordinates it stands at. On failure "
                         + "the response says which step failed, why, and what the server was "
-                        + "doing at that moment.",
+                        + "doing at that moment."
+                        + (clients == null ? "" : " When exactly one real client is paired with "
+                                + "the session, 'evidence' then ends with the path of a "
+                                + "screenshot of it and its log from that step."),
                 properties -> {
                     session(properties);
                     string(properties, "scenario",
@@ -239,18 +258,18 @@ final class SessionTools {
 
     private ToolResult inspectClient(JsonNode arguments) {
         if (clients == null) {
-            throw new IllegalStateException("client_inspect is off on the shared HTTP server, "
-                    + "where any local MCP client could read the screen. Restart it with the "
-                    + "environment variable VITAMINMCP_CLIENT_TOOLS=true, or use stdio.");
+            throw new IllegalStateException("client_inspect is off" + CLIENTS_OFF);
         }
-        pruneDeadSessions();
         return clients.inspect(
                 arguments == null || arguments.isNull() ? MAPPER.createObjectNode() : arguments,
                 sessions);
     }
 
+    private static final String CLIENTS_OFF = " on the shared HTTP server, "
+            + "where any local MCP client could read the screen. Restart it with the "
+            + "environment variable VITAMINMCP_CLIENT_TOOLS=true, or use stdio.";
+
     private JsonNode sessionStart(JsonNode args) {
-        pruneDeadSessions();
         Connection connection = resolveConnection(args);
         String token = connection.token();
 
@@ -378,25 +397,11 @@ final class SessionTools {
 
     /** What is open, so a caller never has to remember what it named things. */
     private ArrayNode roster() {
-        pruneDeadSessions();
         ArrayNode open = MAPPER.createArrayNode();
         sessions.forEach((name, session) -> open.addObject()
                 .put("session", name)
                 .put("connected", session.describe()));
         return open;
-    }
-
-    /** Removes runner processes that exited without a matching session_reset/close call. */
-    private void pruneDeadSessions() {
-        java.util.Iterator<java.util.Map.Entry<String, Session>> iterator =
-                sessions.entrySet().iterator();
-        while (iterator.hasNext()) {
-            java.util.Map.Entry<String, Session> entry = iterator.next();
-            if (!entry.getValue().isRunning()) {
-                iterator.remove();
-                entry.getValue().close();
-            }
-        }
     }
 
     private String nameOf(Session session) {
@@ -662,8 +667,10 @@ final class SessionTools {
         }
 
         Session session = require(args);
-        requireWritable(session.readOnly());
-        ScenarioResult result = session.runner().run(scenario);
+        ClientSteps clientSteps = clients == null
+                ? ClientSteps.unavailable("client steps are off" + CLIENTS_OFF)
+                : clients.steps(nameOf(session), sessions);
+        ScenarioResult result = session.runner(clientSteps).run(scenario);
 
         ObjectNode response = MAPPER.createObjectNode();
         response.put("passed", result.passed());
@@ -884,7 +891,6 @@ final class SessionTools {
 
     /** The session a call is about. */
     private Session require(JsonNode args) {
-        pruneDeadSessions();
         String name = args.path("session").asText("");
         if (!name.isBlank()) {
             Session named = sessions.get(name);

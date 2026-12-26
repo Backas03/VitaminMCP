@@ -1,0 +1,74 @@
+[
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":true,\"summary\":\"scenario passed (9 steps)\",\"steps\":[{\"step\":1,\"action\":\"spawn\",\"passed\":true,\"detail\":\"Tester1 joined at 0.0, 64.0, 0.0\"},{\"step\":2,\"action\":\"command\",\"passed\":true,\"detail\":\"sent\"},{\"step\":3,\"action\":\"console\",\"passed\":true,\"detail\":\"dispatched=true output=[\\\"Done\\\"]\"},{\"step\":4,\"action\":\"wait_for\",\"passed\":true,\"detail\":\"matched after 2 ticks\"},{\"step\":5,\"action\":\"assert_block\",\"passed\":true,\"detail\":\"STONE\"},{\"step\":6,\"action\":\"assert_player\",\"passed\":true,\"detail\":\"as expected\"},{\"step\":7,\"action\":\"assert_inventory\",\"passed\":true,\"detail\":\"CHEST 'Shop', 2 slot(s) as expected\"},{\"step\":8,\"action\":\"assert_event\",\"passed\":true,\"detail\":\"seen\"},{\"step\":9,\"action\":\"despawn\",\"passed\":true,\"detail\":\"disconnected\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 1 of 1 (assert_block): expected DIRT but found STONE\",\"steps\":[{\"step\":1,\"action\":\"assert_block\",\"passed\":false,\"detail\":\"expected DIRT but found STONE\",\"evidence\":\"events during this step=[{\\\"type\\\":\\\"PlayerJoinEvent\\\"}] logs=[{\\\"message\\\":\\\"hello\\\"}]\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 1 of 1 (assert_inventory): expected the title to contain 'Bank' but it was 'Shop'\",\"steps\":[{\"step\":1,\"action\":\"assert_inventory\",\"passed\":false,\"detail\":\"expected the title to contain 'Bank' but it was 'Shop'\",\"evidence\":\"{\\\"view\\\":\\\"CHEST\\\",\\\"title\\\":\\\"Shop\\\",\\\"size\\\":54,\\\"items\\\":[{\\\"slot\\\":13,\\\"material\\\":\\\"DIAMOND\\\",\\\"amount\\\":1,\\\"displayName\\\":\\\"Buy\\\"}]}\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 1 of 1 (use_block): no bot named Nobody — spawn it before acting with it\",\"steps\":[{\"step\":1,\"action\":\"use_block\",\"passed\":false,\"detail\":\"no bot named Nobody — spawn it before acting with it\",\"evidence\":\"events during this step=[{\\\"type\\\":\\\"PlayerJoinEvent\\\"}] logs=[{\\\"message\\\":\\\"hello\\\"}]\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 1 of 1 (sleep): there is no sleep step. Use wait_for and name what you are waiting for — a fixed wait is right on the machine that wrote it and wrong everywhere else.\",\"steps\":[{\"step\":1,\"action\":\"sleep\",\"passed\":false,\"detail\":\"there is no sleep step. Use wait_for and name what you are waiting for — a fixed wait is right on the machine that wrote it and wrong everywhere else.\",\"evidence\":\"events during this step=[{\\\"type\\\":\\\"PlayerJoinEvent\\\"}] logs=[{\\\"message\\\":\\\"hello\\\"}]\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 1 of 1 (dance): unknown action 'dance'\",\"steps\":[{\"step\":1,\"action\":\"dance\",\"passed\":false,\"detail\":\"unknown action 'dance'\",\"evidence\":\"events during this step=[{\\\"type\\\":\\\"PlayerJoinEvent\\\"}] logs=[{\\\"message\\\":\\\"hello\\\"}]\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 1 of 1 (?): step has no 'action'\",\"steps\":[{\"step\":1,\"action\":\"?\",\"passed\":false,\"detail\":\"step has no 'action'\",\"evidence\":\"{\\\"bot\\\":\\\"Tester1\\\"}\"}]}"
+      }
+    ],
+    "isError": false
+  },
+  {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"passed\":false,\"summary\":\"scenario failed at step 0 of 1 (parse): a scenario is an array of steps\",\"steps\":[{\"step\":0,\"action\":\"parse\",\"passed\":false,\"detail\":\"a scenario is an array of steps\"}]}"
+      }
+    ],
+    "isError": false
+  }
+]

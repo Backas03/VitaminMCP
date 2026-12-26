@@ -5,6 +5,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.testkit.AgentClient;
+import moe.vitamin.minecraft.mcp.testkit.ClientSteps;
 import moe.vitamin.minecraft.mcp.testkit.ScenarioRunner;
 
 /** One connected server: its agent, and the bots on it when bots can join. */
@@ -24,7 +25,7 @@ final class Session {
 
     /**
      * Replaced by {@link #reset()}, which restarts the process rather than reusing it. Null while
-     * the runner cannot start, and then {@link #botsUnavailable} says why.
+     * the runner cannot start or once it has exited, and then {@link #botsUnavailable} says why.
      */
     private BotRunner bots;
     private String botsUnavailable;
@@ -78,6 +79,7 @@ final class Session {
 
     /** The bot runner, or a refusal that says why there is none and what still works. */
     BotRunner bots() {
+        noticeExit();
         if (bots == null) {
             throw new IllegalStateException("Bots are unavailable in this session: "
                     + botsUnavailable + " The agent tools (server_info, logs_query, events_query, "
@@ -87,31 +89,35 @@ final class Session {
     }
 
     boolean botsAvailable() {
+        noticeExit();
         return bots != null;
     }
 
-    /** Why the runner did not start, or null when it did. */
+    /** Why there is no runner, or null when there is one. */
     String botsUnavailable() {
+        noticeExit();
         return botsUnavailable;
+    }
+
+    private void noticeExit() {
+        if (bots != null && !bots.isRunning()) {
+            bots.close();
+            bots = null;
+            botsUnavailable = "The bot runner exited while this session was open, and its bots "
+                    + "went with it. Call session_reset to start a new one.";
+        }
     }
 
     boolean readOnly() {
         return readOnly;
     }
 
-    /**
-     * Whether the session is still usable. One without bots stays open for its agent; one with
-     * bots ends when its runner exits.
-     */
-    boolean isRunning() {
-        return bots == null || bots.isRunning();
-    }
-
-    ScenarioRunner runner() {
-        return new ScenarioRunner(bots(), agent);
+    ScenarioRunner runner(ClientSteps clients) {
+        return new ScenarioRunner(this::bots, agent, clients, readOnly);
     }
 
     String describe() {
+        noticeExit();
         if (bots == null) {
             return host + ":" + port + " (agent only: bots unavailable)";
         }
