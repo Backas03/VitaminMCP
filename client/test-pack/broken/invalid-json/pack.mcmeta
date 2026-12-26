@@ -1,0 +1,9 @@
+{
+  "pack": {
+    "description": "VitaminMCP broken pack: invalid-json",
+    "min_format": 34,
+    "max_format": 84,
+    "pack_format": 34,
+    "supported_formats": [34, 84]
+  }
+}

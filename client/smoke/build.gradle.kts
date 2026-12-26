@@ -28,6 +28,8 @@ val testPack = layout.projectDirectory.dir("../test-pack")
 val specFile = testPack.file("marker-spec.json").asFile
 val formatsFile = testPack.file("pack-formats.json").asFile
 val fixtures = layout.projectDirectory.dir("../../contract/src/test/resources/client-wire").asFile
+val brokenPacks = testPack.dir("broken").asFile
+val menuFile = layout.projectDirectory.file("../test-plugin/src/main/resources/menu.json").asFile
 val packFile = testPack.file("build/vitaminmcp-marker.zip").asFile
 
 fun forwarded(name: String): String? =
@@ -39,8 +41,11 @@ tasks.test {
     systemProperty("smoke.spec", specFile.absolutePath)
     systemProperty("smoke.formats", formatsFile.absolutePath)
     systemProperty("smoke.fixtures", fixtures.absolutePath)
-    inputs.files(specFile, formatsFile)
+    systemProperty("smoke.broken", brokenPacks.absolutePath)
+    systemProperty("smoke.menu", menuFile.absolutePath)
+    inputs.files(specFile, formatsFile, menuFile)
     inputs.dir(fixtures)
+    inputs.dir(brokenPacks)
     testLogging {
         events("failed", "skipped")
     }
@@ -64,11 +69,13 @@ tasks.register<JavaExec>("smoke") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass = "moe.vitamin.minecraft.mcp.smoke.SmokeMain"
     systemProperty("smoke.spec", specFile.absolutePath)
+    systemProperty("smoke.broken", brokenPacks.absolutePath)
+    systemProperty("smoke.menu", menuFile.absolutePath)
     systemProperty("marker.pack", packFile.absolutePath)
     listOf(
         "mc", "shots", "checks", "commands", "eula",
         "marker.server", "marker.out", "marker.pack",
         "server.jar", "server.dir", "server.java", "client.dir", "client.java.home",
-        "mcp.jar", "agent.jar", "velocity.jar"
+        "mcp.jar", "agent.jar", "velocity.jar", "test.plugin.jar"
     ).forEach { name -> forwarded(name)?.let { systemProperty(name, it) } }
 }
