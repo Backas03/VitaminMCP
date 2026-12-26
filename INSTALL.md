@@ -366,7 +366,9 @@ there. If you set `VITAMINMCP_HOME` for one of the two, set it for both.
 
 ### Take the first screenshot
 
-Join your server in the game, then ask. A server on this computer is allowed already.
+Join your server in the game, then ask. A server on this computer is allowed already. **So is every
+server behind an SSH tunnel, because it counts as this computer too.** If you use tunnels,
+[choose the ports](#choose-which-servers-it-may-see) before you join.
 
 > **Prompt:** Connect to the Minecraft server on this machine, then show me a screenshot of my
 > Minecraft client.
@@ -495,6 +497,10 @@ follow:
 ```text
 Refused a request. To let VitaminMCP see this server, add 203.0.113.10:25565 to allowed-servers in ...
 ```
+
+This is for a server that is not on the list. If the answer gives another reason, there is no address to
+add, so follow the answer: a proxy mod relays the connection, a host name in `allowed-servers` could not
+be looked up, or the file could not be read.
 
 ### Update and remove
 

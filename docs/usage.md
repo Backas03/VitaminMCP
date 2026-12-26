@@ -718,8 +718,13 @@ in `pairedBy` how the two were matched:
 `couldNotAsk` lists the sessions whose agent did not answer.
 
 `shortened` appears when an answer was cut to stay small, and says what was left out: lines of
-tooltips, slots, packs, problems, log lines or long texts. Without it, the answer is complete. When log
-lines were left out, pass `nextCursor` as `cursor` to read on.
+tooltips, slots, packs, problems, log lines or long texts.
+
+`truncated` is a mark of its own, and can be `true` without `shortened`:
+
+- `log.truncated`: there are newer lines after these. A log ends at `limit`, 50 lines by default, and
+  starts with the oldest. Pass `log.nextCursor` as `cursor` until it is `false`.
+- `screen.truncated`: some slots, tooltip lines or boss bars of what is on screen are missing.
 
 ## The picture — `client_inspect`
 
