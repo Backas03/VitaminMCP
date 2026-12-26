@@ -3,8 +3,10 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import moe.vitamin.minecraft.mcp.client.OtherNames;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,10 +46,10 @@ class PrivateFoldersTest {
     @Test
     void hidesAFolderInsideAnotherOneByItsWholeLength() {
         String home = "C:\\Users\\Honggildong";
-        String temp = "\\AppData\\Local\\Temp";
-        PrivateFolders folders = new PrivateFolders(List.of(home, "C:\\Users\\HONGGI~1" + temp, home + temp));
-        assertEquals("~\\a.dll", folders.clean("C:\\Users\\HONGGI~1" + temp + "\\a.dll"));
-        assertEquals("~\\a.dll", folders.clean(home + temp + "\\a.dll"));
+        String game = "\\AppData\\Roaming\\.minecraft";
+        PrivateFolders folders = new PrivateFolders(List.of(home, "C:\\Users\\HONGGI~1" + game, home + game));
+        assertEquals("~\\a.dll", folders.clean("C:\\Users\\HONGGI~1" + game + "\\a.dll"));
+        assertEquals("~\\a.dll", folders.clean(home + game + "\\a.dll"));
         assertEquals("~\\AppData\\Local\\b", folders.clean(home + "\\AppData\\Local\\b"));
     }
 
@@ -73,7 +75,55 @@ class PrivateFoldersTest {
 
     @Test
     void hidesTheRealFolderBehindTheOneItWasGiven(@TempDir Path folder) throws IOException {
-        PrivateFolders folders = PrivateFolders.of(folder.resolve("gone"), folder.resolve("gone").resolve(".."));
-        assertEquals("~ ~", folders.clean(folder.toAbsolutePath() + " " + folder.toRealPath()));
+        Path gone = folder.resolve("gone");
+        for (PrivateFolders folders : List.of(PrivateFolders.of(gone.resolve(".."), gone.toString(), gone.toString()),
+                PrivateFolders.of(gone, gone.resolve("..").toString(), gone.toString()))) {
+            assertEquals("~ ~", folders.clean(folder.toAbsolutePath() + " " + folder.toRealPath()));
+        }
+    }
+
+    @Test
+    void hidesTheHomeFolderUnderTheNameAnotherFolderUsesForIt(@TempDir Path folder) throws Exception {
+        Path home = Files.createDirectory(folder.resolve("Honggildong of Seoul"));
+        Files.createDirectories(home.resolve("AppData/Temp"));
+        Path game = Files.createDirectory(folder.resolve("game"));
+        for (Path other : OtherNames.of(home)) {
+            for (PrivateFolders folders : List.of(
+                    PrivateFolders.of(game, home.toString(), other.resolve("AppData/Temp").toString()),
+                    PrivateFolders.of(game, home.toString(), other.resolve("AppData/gone/1").toString()),
+                    PrivateFolders.of(other.resolve("AppData"), home.toString(), folder.toString()))) {
+                for (Path hidden : List.of(home, other)) {
+                    assertEquals("in " + Path.of("~", ".minecraft", "a"),
+                            folders.clean("in " + hidden.resolve(".minecraft").resolve("a")));
+                }
+            }
+            String temporary = other.resolve("AppData/Temp").toString();
+            assertEquals(Path.of("~", "AppData", "Temp").toString(),
+                    PrivateFolders.of(game, home.toString(), temporary).clean(temporary));
+        }
+        OtherNames.unlink(home);
+    }
+
+    @Test
+    void leavesATemporaryFolderOutsideTheHomeFolderAlone(@TempDir Path folder) throws IOException {
+        Path home = Files.createDirectory(folder.resolve("steve"));
+        Path temporary = Files.createDirectory(folder.resolve("tmp"));
+        PrivateFolders folders = PrivateFolders.of(home.resolve("game"), home.toString(), temporary.toString());
+        String file = temporary.resolve("a.txt").toString();
+        assertEquals(file, folders.clean(file));
+        assertEquals("~", folders.clean(home.toString()));
+    }
+
+    @Test
+    void doesWithoutTheFoldersThatAreNotThere(@TempDir Path folder) {
+        Path home = folder.resolve("gone");
+        for (String temporary : new String[] {null, "", "\0", folder.resolve("lost/tmp").toString(), home + "/tmp"}) {
+            PrivateFolders folders = PrivateFolders.of(folder.resolve("game"), home.toString(), temporary);
+            assertEquals("~ ~", folders.clean(home + " " + folder.resolve("game")));
+        }
+        for (String nowhere : new String[] {null, "\0"}) {
+            assertEquals("~ " + home, PrivateFolders.of(folder.resolve("game"), nowhere, home.toString())
+                    .clean(folder.resolve("game") + " " + home));
+        }
     }
 }

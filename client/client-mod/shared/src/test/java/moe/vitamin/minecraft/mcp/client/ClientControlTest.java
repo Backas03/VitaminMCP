@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.common.net.InetAddresses;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
@@ -23,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -161,11 +161,24 @@ class ClientControlTest {
     }
 
     @Test
-    void hidesThePlayersFoldersInAFailure() throws Exception {
-        ClientControl.start(false);
-        for (String folder : List.of("user.home", "java.io.tmpdir")) {
-            Path file = Path.of(System.getProperty(folder)).resolve("a.txt");
-            assertEquals("no ~" + File.separator + "a.txt", ClientControl.active().inOneLine("no\n" + file));
+    void hidesThePlayersFoldersInAFailure(@TempDir Path folder) throws Exception {
+        Path home = Files.createDirectory(folder.resolve("Honggildong of Seoul"));
+        List<Path> others = OtherNames.of(home);
+        Map<String, String> before = Map.of(
+                "user.home", System.getProperty("user.home"), "java.io.tmpdir", System.getProperty("java.io.tmpdir"));
+        try {
+            for (Path other : others) {
+                System.setProperty("user.home", home.toString());
+                System.setProperty("java.io.tmpdir", other.resolve("tmp").toString());
+                ClientControl.start(false);
+                for (Path hidden : List.of(home, other, FabricLoader.getInstance().getGameDir().toAbsolutePath())) {
+                    assertEquals("no " + Path.of("~", "a.txt"),
+                            ClientControl.active().inOneLine("no\n" + hidden.resolve("a.txt")));
+                }
+            }
+        } finally {
+            before.forEach(System::setProperty);
+            OtherNames.unlink(home);
         }
     }
 
