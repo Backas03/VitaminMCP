@@ -384,7 +384,9 @@ jobs:
             !~/.gradle/caches/fabric-loom/assets
             ~/.gradle/wrapper
           key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
-          restore-keys: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+          restore-keys: |
+            client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            client-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
 
       - name: Download the game and its libraries
         shell: bash
@@ -401,7 +403,7 @@ jobs:
               (cd client/client-mod &&
                 JAVA_HOME="${CLIENT_JAVA_HOME:-${!java25}}" ./gradlew ":${MC}:downloadMarkerClient" --no-daemon)
           }
-          for wait in 20 60 120; do
+          for wait in 60 180 480; do
             if fetch; then exit 0; fi
             echo "::warning::the download failed, trying again in ${wait}s"
             sleep "$wait"
