@@ -316,6 +316,34 @@ class ClientActTest {
     }
 
     @Test
+    void aBotThatNeverConnectedIsForgottenAndOneThatMayHaveIsNot() throws Exception {
+        VitaminMcpServer server = server(true);
+        mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        String signedOut = "[{\"action\":\"spawn\",\"bot\":\"Backas\",\"auth\":\"microsoft\","
+                + "\"account\":\"signed-out\"}]";
+
+        start(server, "game", agent, 25566, runner());
+        JsonNode failed = scenario(server, signedOut);
+        assertTrue(failed.path("steps").path(0).path("detail").asText()
+                .contains("Microsoft login required"), failed.toString());
+        assertEquals("game", text(act(server, JUMP)).path("session").asText());
+
+        assertTrue(scenario(server, "[{\"action\":\"spawn\",\"bot\":\"Backas\"},"
+                + "{\"action\":\"despawn\",\"bot\":\"Backas\"}]").path("passed").asBoolean());
+        assertFalse(scenario(server, signedOut).path("passed").asBoolean());
+        assertTrue(refusal(act(server, JUMP)).startsWith("not_paired: "));
+
+        start(server, "game", agent, 25566, runner());
+        assertEquals("game", text(act(server, JUMP)).path("session").asText());
+        assertFalse(scenario(server, signedOut.replace("signed-out", "kicked")).path("passed")
+                .asBoolean());
+        String said = refusal(act(server, JUMP));
+        assertTrue(said.startsWith("not_paired: "), said);
+        assertTrue(said.contains("failed to spawn but may have reached the server"), said);
+    }
+
+    @Test
     void aProxyOrTunnelInFrontOfTheServerDoesNotKeepAClientFromBeingControlled()
             throws Exception {
         VitaminMcpServer server = server(true);
@@ -365,8 +393,13 @@ class ClientActTest {
                 + "controls for up to 58 more seconds. Nothing was pressed.");
         failures.put(StandInMod.failure("bad_request", "There is no key 'key.x'."),
                 "bad_request: There is no key 'key.x'. Nothing was pressed.");
-        for (String code : List.of("cancelled", "timeout", "internal", "not_rendering",
-                "server_not_allowed", "control_disabled", "from_a_later_mod")) {
+        for (String code : List.of("timeout", "internal", "image_too_large", "from_a_later_mod")) {
+            failures.put(StandInMod.failure(code, "It hung."), code + ": It hung. How far the steps "
+                    + "got cannot be told. Look with client_inspect before doing any of them "
+                    + "again.");
+        }
+        for (String code : List.of(
+                "cancelled", "not_rendering", "server_not_allowed", "control_disabled")) {
             failures.put(StandInMod.failure(code, "Stopped."), code + ": Stopped. Whether step 1 "
                     + "of 4 ('jump') was pressed cannot be told; the steps after it were not. "
                     + "client_inspect shows what the game shows now.");
@@ -740,10 +773,14 @@ class ClientActTest {
                 import { createInterface } from 'node:readline';
                 console.log('ready\\t772\\t0\\t3.2.3');
                 for await (const line of createInterface({input: process.stdin})) {
-                  const [verb, name, , auth] = line.split('\\t');
+                  const [verb, name, , auth, account] = line.split('\\t');
                   if (verb === 'shutdown') break;
                   if (verb !== 'spawn') console.log('ok\\t' + verb);
                   else if (auth === 'offline') console.log('ok\\tspawn\\t0\\t64\\t0');
+                  else if (account === 'signed-out') console.log('err\\tspawn\\t'
+                      + "Microsoft login required for account 'signed-out'. Open a page");
+                  else if (account === 'kicked') console.log('err\\tspawn\\t'
+                      + `Bot ${name} was kicked: Microsoft login required for account 'x'`);
                   else console.log('ok\\tspawn\\t0\\t64\\t0\\tBackas\\t%s');
                 }
                 process.exit(0);

@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -33,6 +34,10 @@ final class Session {
     private BotRunner bots;
     private String botsUnavailable;
     private final Set<String> playedByBots = new HashSet<>();
+    private static final List<String> FAILED_BEFORE_CONNECTING = List.of(
+            "Microsoft login required for account '", "Microsoft account '",
+            "clientIp forwarding is only available for offline bots", "Unknown bot auth '",
+            "This bot runner does not report its version");
 
     /** "(MC: 26.3)", which Paper and its forks append to {@code Bukkit.getVersion()}. */
     private static final Pattern MC_SUFFIX = Pattern.compile("\\(MC: ([0-9][^)\\s]*)\\)");
@@ -94,8 +99,18 @@ final class Session {
 
     BotRunner.BotHandle spawn(BotRunner runner, String name, String clientIp, String auth,
             String account) throws java.io.IOException {
-        playedByBots.add(name.toLowerCase(Locale.ROOT));
-        BotRunner.BotHandle bot = runner.spawn(name, clientIp, auth, account);
+        String player = name.toLowerCase(Locale.ROOT);
+        boolean isNew = playedByBots.add(player);
+        BotRunner.BotHandle bot;
+        try {
+            bot = runner.spawn(name, clientIp, auth, account);
+        } catch (java.io.IOException e) {
+            String why = String.valueOf(e.getMessage());
+            if (isNew && FAILED_BEFORE_CONNECTING.stream().anyMatch(why::startsWith)) {
+                playedByBots.remove(player);
+            }
+            throw e;
+        }
         playedByBots.add(bot.playerName().toLowerCase(Locale.ROOT));
         playedByBots.add(bot.uuid().toLowerCase(Locale.ROOT));
         return bot;
