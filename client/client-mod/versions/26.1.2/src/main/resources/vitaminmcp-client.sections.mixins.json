@@ -4,7 +4,6 @@
   "compatibilityLevel": "JAVA_${java}",
   "client": [
     "LayerBuffersAccessor",
-    "MissingItemModelMixin",
     "PickInvoker",
     "PreeditMixin",
     "SectionBuffersAccessor",

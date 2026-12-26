@@ -33,7 +33,7 @@ final class TextFields {
         if (typesItsOwnWay(screen.getClass())) {
             return TextField.UNREADABLE;
         }
-        TextField own = GameRules.ownField(screen);
+        TextField own = BookField.of(screen);
         if (own != null) {
             return own;
         }

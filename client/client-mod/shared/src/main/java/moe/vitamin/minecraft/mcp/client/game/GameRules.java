@@ -1,10 +1,8 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
-import moe.vitamin.minecraft.mcp.client.input.TextField;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ToggleKeyMapping;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 
 final class GameRules {
@@ -27,10 +25,6 @@ final class GameRules {
     }
 
     static String attackRefusedByItem(Minecraft minecraft, ActExpect expect) {
-        return null;
-    }
-
-    static TextField ownField(Screen screen) {
         return null;
     }
 
