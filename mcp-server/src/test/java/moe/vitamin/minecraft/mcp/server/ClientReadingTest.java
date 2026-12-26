@@ -229,6 +229,23 @@ class ClientReadingTest {
     }
 
     @Test
+    void aSlotTooSmallForItsNumberIsSaidAndTheRegionShowsIt() throws IOException {
+        startSession();
+        ObjectNode slot = (ObjectNode) mod.screenshot.path("slots").path(0);
+        mod.screenshot.putArray("slots").add(slot.put("slot", 13).put("x", 600).put("y", 300)
+                .put("width", 12).put("height", 12));
+
+        JsonNode whole = text(inspect("{\"annotate\":\"slots\"}")).path("shown");
+        assertEquals(1, whole.path("slotsWithoutNumber").asInt());
+        assertTrue(whole.path("note").asText().contains("'region'"), whole.toString());
+
+        JsonNode region = text(inspect("{\"annotate\":\"slots\",\"region\":"
+                + "{\"x\":550,\"y\":250,\"width\":200,\"height\":200}}")).path("shown");
+        assertFalse(region.has("slotsWithoutNumber"), region.toString());
+        assertFalse(region.has("note"), region.toString());
+    }
+
+    @Test
     void annotatingAScreenWithoutSlotsSaysThereAreNone() throws IOException {
         startSession();
         mod.screenshot.putArray("slots");

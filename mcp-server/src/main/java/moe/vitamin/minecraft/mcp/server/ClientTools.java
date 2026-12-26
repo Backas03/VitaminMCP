@@ -416,6 +416,11 @@ final class ClientTools {
                 .put("width", shown.region().width())
                 .put("height", shown.region().height());
         sent.put("scale", shown.scale());
+        if (shown.unnumbered() > 0) {
+            sent.put("slotsWithoutNumber", shown.unnumbered());
+            sent.put("note", "Slots too small here for their number have only an outline. Pass "
+                    + "'region' around them to get them larger and numbered.");
+        }
 
         ObjectNode record = result.deepCopy();
         record.set("shown", sent);

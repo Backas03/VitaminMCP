@@ -110,6 +110,46 @@ class SlotNumbersTest {
     }
 
     @Test
+    void aNumberNeverCoversTheSlotBesideIt() throws IOException {
+        BufferedImage image = plain(3840, 2160);
+        SlotArea[] row = new SlotArea[4];
+        for (int i = 0; i < row.length; i++) {
+            row[i] = new SlotArea(98 + i, 300 + i * 36, 600, 36, 36);
+        }
+
+        ShotImage.Shown whole = ShotImage.shown(png(image), image, null, List.of(row));
+        BufferedImage sent = ShotImage.decode(whole.png());
+        assertEquals(1280, sent.getWidth());
+        assertEquals(2, whole.unnumbered());
+        for (int i = 0; i < row.length; i++) {
+            int left = 100 + i * 12;
+            assertEquals(i < 2 ? 9 * 7 : 0, labelled(sent, left, 200, 12, 12), "slot " + i);
+            assertEquals(SlotNumbers.BORDER, at(sent, left + 11, 200), "slot " + i);
+        }
+        assertEquals(2 * 9 * 7, labelled(sent, 0, 0, sent.getWidth(), sent.getHeight()));
+
+        ShotImage.Region region = new ShotImage.Region(290, 590, 200, 60);
+        ShotImage.Shown close = ShotImage.shown(png(image), image, region, List.of(row));
+        assertEquals(0, close.unnumbered());
+        BufferedImage cropped = ShotImage.decode(close.png());
+        for (int i = 0; i < row.length; i++) {
+            assertTrue(labelled(cropped, 10 + i * 36, 10, 36, 36) > 0, "slot " + i);
+        }
+    }
+
+    @Test
+    void aNumberThatFitsAcrossButNotDownIsLeftOut() throws IOException {
+        BufferedImage image = plain(200, 100);
+        ShotImage.Shown shown = ShotImage.shown(png(image), image, null, List.of(
+                new SlotArea(1, 40, 20, 18, 6), new SlotArea(2, 40, 26, 18, 18)));
+
+        assertEquals(1, shown.unnumbered());
+        BufferedImage sent = ShotImage.decode(shown.png());
+        assertEquals(0, labelled(sent, 40, 20, 18, 6));
+        assertEquals(5 * 7, labelled(sent, 40, 26, 18, 18));
+    }
+
+    @Test
     void everyNumberASlotCanHaveLooksDifferent() throws IOException {
         Set<String> seen = new HashSet<>();
         for (int number = 0; number < 200; number++) {
@@ -169,6 +209,19 @@ class SlotNumbersTest {
 
     private static int at(BufferedImage image, int x, int y) {
         return image.getRGB(x, y) & 0xFFFFFF;
+    }
+
+    private static int labelled(BufferedImage image, int x, int y, int width, int height) {
+        int pixels = 0;
+        for (int i = 0; i < width; i++) {
+            for (int j = 0; j < height; j++) {
+                int colour = at(image, x + i, y + j);
+                if (colour == SlotNumbers.DIGIT || colour == SlotNumbers.BEHIND) {
+                    pixels++;
+                }
+            }
+        }
+        return pixels;
     }
 
     private static String[] rows(BufferedImage image, int x, int y, int width, int height) {
