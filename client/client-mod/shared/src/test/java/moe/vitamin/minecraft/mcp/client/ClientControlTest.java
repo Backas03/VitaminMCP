@@ -3,12 +3,15 @@ package moe.vitamin.minecraft.mcp.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.common.net.InetAddresses;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -18,17 +21,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import net.fabricmc.loader.api.FabricLoader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ClientControlTest {
 
@@ -64,6 +72,32 @@ class ClientControlTest {
 
         assertEquals(404, send(handshake, "GET", "/harness/state").statusCode());
         assertNull(ClientControl.active().state().screen());
+    }
+
+    @Test
+    void throwsAPictureAwayWhenItsServerIsNoLongerAllowed(@TempDir Path folder) throws IOException {
+        Path file = Files.writeString(folder.resolve(ModConfig.FILE_NAME), "allowed-servers=192.0.2.7\n");
+        InetSocketAddress server = new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
+        ServerAccess access = new ServerAccess(file, name -> List.of(), Runnable::run);
+        Place place = new Place(ClientPhase.PLAY, 2, "192.0.2.7", access.enter(server, server), null);
+        Screenshot picture = new Screenshot(
+                "", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 2, null, true, "gpu");
+        Function<Place, Refusal> refusal = refused -> new Refusal(ClientError.SERVER_NOT_ALLOWED, "not here");
+        assertSame(picture, ClientControl.whileAllowed(access, () -> place, refusal, () -> picture));
+
+        AtomicInteger taken = new AtomicInteger();
+        for (int expected : new int[] {1, 1}) {
+            assertThrows(Refusal.class, () -> ClientControl.whileAllowed(access, () -> place, refusal, () -> {
+                taken.incrementAndGet();
+                try {
+                    Files.writeString(file, "allowed-servers=localhost\n");
+                } catch (IOException failure) {
+                    throw new UncheckedIOException(failure);
+                }
+                return picture;
+            }));
+            assertEquals(expected, taken.get());
+        }
     }
 
     private static void assertRefusalsSayWhy(ClientControl control) throws IOException {
