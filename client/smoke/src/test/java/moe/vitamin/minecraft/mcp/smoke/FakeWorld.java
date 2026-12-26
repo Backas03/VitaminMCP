@@ -109,6 +109,7 @@ final class FakeWorld implements Mcp, Launcher {
         "#.# #.# ### ..# ..#", "### #.. ### ..# ###", "### #.. ### #.# ###", "### ..# ..# ..# ..#",
         "### #.# ### #.# ###", "### #.# ### ..# ###"};
     private static final int DOT = 2;
+    private static final BufferedImage WITHOUT_THE_MARKER = Screens.solid(new Color(0x7F7F7F), 1280, 720);
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"$");
     private static final Pattern COMPONENT = Pattern.compile("\\[minecraft:(\\w+)=(.*)]$");
     private static final Set<String> READING = Set.of("wait_for", "assert_block", "assert_player",
@@ -125,7 +126,7 @@ final class FakeWorld implements Mcp, Launcher {
     boolean acceptsPacks;
 
     private final Shots shots;
-    private final Map<String, BufferedImage> pictures = new HashMap<>();
+    private final Map<BufferedImage, BufferedImage> pictures = new HashMap<>();
     private final List<String> lines = new ArrayList<>();
     private final Map<String, Object> hud = new LinkedHashMap<>();
     private final Map<Integer, Map<String, Object>> carried = new TreeMap<>();
@@ -136,6 +137,7 @@ final class FakeWorld implements Mcp, Launcher {
     private final Set<String> glyphs = new TreeSet<>();
     private String font;
     private String failure;
+    private boolean markerIsOff;
     private boolean creative;
     private Runnable arriving = () -> {
     };
@@ -445,8 +447,8 @@ final class FakeWorld implements Mcp, Launcher {
             return Screens.titleScreen();
         }
         String set = where.shown.equals("none") ? "b" : where.shown;
-        return pictures.computeIfAbsent(set + (menuIsOpen() ? " with the menu" : ""),
-                key -> key.equals(set) ? Screens.normal(set) : menu(Screens.normal(set)));
+        BufferedImage world = markerIsOff ? WITHOUT_THE_MARKER : Screens.normal(set);
+        return menuIsOpen() ? pictures.computeIfAbsent(world, FakeWorld::menu) : world;
     }
 
     private static BufferedImage menu(BufferedImage behind) {
@@ -723,6 +725,7 @@ final class FakeWorld implements Mcp, Launcher {
 
     private void recover() {
         resources = Map.of();
+        markerIsOff = true;
         if (!has(Fault.FAILED_RELOAD_LEAVES_NO_LOG)) {
             log("Caught error loading resourcepacks, removing all selected resourcepacks");
         }
