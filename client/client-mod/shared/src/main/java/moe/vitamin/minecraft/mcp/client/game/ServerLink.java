@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
+import moe.vitamin.minecraft.mcp.client.access.Stay;
 import moe.vitamin.minecraft.mcp.client.access.Whereabouts;
 import moe.vitamin.minecraft.mcp.client.mixin.ConfigurationProfileAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
@@ -49,6 +50,15 @@ public final class ServerLink {
 
     public boolean onAllowedServer() {
         return whereabouts.onAllowedServer();
+    }
+
+    public Stay stay() {
+        return whereabouts.stay();
+    }
+
+    public Connection connection() {
+        GameConnection wire = whereabouts.wire();
+        return wire == null ? null : wire.connection;
     }
 
     public ClientPacketListener playing() {

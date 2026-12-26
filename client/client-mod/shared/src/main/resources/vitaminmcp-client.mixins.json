@@ -12,10 +12,14 @@
     "KeyboardHandlerInvoker",
     "LightQueueAccessor",
     "LostFocusMixin",
+    "MissingFontMixin",
+    "MissingGlyphMixin",
     "MouseHandlerInvoker",
     "MouseMoveMixin",
     "NativeImageInvoker",
     "PongMixin",
+    "ReloadMixin",
+    "ServerPackMixin",
     "TitleMixin"
   ],
   "injectors": {

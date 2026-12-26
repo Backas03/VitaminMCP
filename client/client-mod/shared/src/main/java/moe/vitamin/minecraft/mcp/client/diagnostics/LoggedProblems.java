@@ -1,0 +1,79 @@
+package moe.vitamin.minecraft.mcp.client.diagnostics;
+
+import java.util.Arrays;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics.Problem;
+
+final class LoggedProblems {
+
+    interface Sink {
+        void found(String kind, String subject, String detail);
+    }
+
+    static final String MISSING_TEXTURES = "Missing textures in model {}:\n{}";
+    static final String MISSING_REFERENCES = "Missing texture references in model {}:\n{}";
+    static final String MODEL_NOT_LOADED = "Unable to load model: '{}' referenced from: {}: {}";
+    static final String MODEL_NOT_FOUND = "Missing block model: {}";
+    static final String MODEL_FILE = "Failed to load model {}";
+    static final String BLOCK_STATE_FILE = "Failed to load blockstate {} from pack {}";
+    static final String BLOCK_STATE_VARIANT =
+            "Exception loading blockstate definition: '{}' in resourcepack: '{}' for variant: '{}': {}";
+    static final String BLOCK_STATE_FAILED = "Exception loading blockstate definition: '{}'";
+    static final String BLOCK_STATE_IN_PACK = "Failed to load blockstate definition {} from pack {}";
+    static final String BLOCK_STATE = "Failed to load blockstate definition {}";
+    static final String ITEM_NOT_PARSED = "Couldn't parse item model '{}' from pack '{}': {}";
+    static final String ITEM_FILE = "Failed to open item model {} from pack '{}'";
+    static final String FONT_FILE = "Unable to load font '{}' in {} in resourcepack: '{}'";
+    static final String ATLAS_FILE = "Failed to parse atlas definition {} in pack {}";
+
+    private LoggedProblems() {
+    }
+
+    static void find(String format, Object[] arguments, Throwable thrown, Sink sink) {
+        if (format == null || arguments == null || arguments.length == 0) {
+            return;
+        }
+        String first = String.valueOf(arguments[0]);
+        switch (format) {
+            case MISSING_TEXTURES -> last(arguments).lines().forEach(line ->
+                    sink.found(Problem.MISSING_TEXTURE, textureId(line.strip()), "used by " + first));
+            case MISSING_REFERENCES -> last(arguments).lines().forEach(line ->
+                    sink.found(Problem.MISSING_TEXTURE, first + "#" + line.strip(),
+                            first + " names no texture for #" + line.strip()));
+            case MODEL_NOT_LOADED -> sink.found(Problem.MISSING_MODEL, first,
+                    "used by " + arguments[Math.min(1, arguments.length - 1)] + ": " + last(arguments));
+            case MODEL_NOT_FOUND -> sink.found(Problem.MISSING_MODEL, first, null);
+            case MODEL_FILE, BLOCK_STATE_FILE, BLOCK_STATE_FAILED, ITEM_FILE, ATLAS_FILE ->
+                    sink.found(Problem.INVALID_JSON, first, reason(arguments, thrown));
+            case BLOCK_STATE_VARIANT -> sink.found(Problem.INVALID_JSON, first, last(arguments));
+            case BLOCK_STATE_IN_PACK, BLOCK_STATE ->
+                    sink.found(Problem.INVALID_JSON, file("blockstates", first), reason(arguments, thrown));
+            case ITEM_NOT_PARSED -> sink.found(Problem.INVALID_JSON, file("items", first), last(arguments));
+            case FONT_FILE -> sink.found(Problem.INVALID_JSON, file("font", first), reason(arguments, thrown));
+            default -> { }
+        }
+    }
+
+    static String reason(Throwable failure) {
+        return failure.getMessage() == null ? failure.getClass().getName() : failure.getMessage();
+    }
+
+    private static String reason(Object[] arguments, Throwable thrown) {
+        Throwable failure = thrown != null ? thrown : Arrays.stream(arguments)
+                .filter(Throwable.class::isInstance).map(Throwable.class::cast).findFirst().orElse(null);
+        return failure == null ? null : reason(failure);
+    }
+
+    private static String last(Object[] arguments) {
+        return String.valueOf(arguments[arguments.length - 1]);
+    }
+
+    private static String textureId(String line) {
+        int path = line.lastIndexOf(':');
+        return line.substring(line.lastIndexOf(':', path - 1) + 1);
+    }
+
+    private static String file(String folder, String id) {
+        int path = id.indexOf(':') + 1;
+        return id.substring(0, path) + folder + "/" + id.substring(path) + ".json";
+    }
+}

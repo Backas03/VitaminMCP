@@ -21,10 +21,16 @@ import moe.vitamin.minecraft.mcp.client.game.DialedConnection;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
+import net.minecraft.client.ResourceLoadStateTracker;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.font.FontManager;
+import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import org.junit.jupiter.api.Test;
@@ -37,7 +43,9 @@ class MixinsApplyTest {
     void everyInjectionLandsInTheRealClasses() {
         Set<String> found = new TreeSet<>();
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
-                Connection.class, ConnectScreen.class, ClientPacketListener.class)) {
+                Connection.class, ConnectScreen.class, ClientPacketListener.class,
+                ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
+                Font.class, ModelManager.class)) {
             for (Method method : target.getDeclaredMethods()) {
                 String name = method.getName();
                 if (name.startsWith("handler$") && name.contains(PREFIX)) {
@@ -45,8 +53,14 @@ class MixinsApplyTest {
                 }
             }
         }
-        assertEquals(new TreeSet<>(Set.of("connecting", "dropForeignMove", "frameFinished", "frameStarted",
-                "heldByControl", "markTitle", "opened", "rememberDialed", "staysActive", "takeOwnPong", "tick")), found);
+        Set<String> expected = new TreeSet<>(Set.of("connecting", "dropForeignMove", "fontLookedUp", "frameFinished",
+                "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened", "packPopped",
+                "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed", "staysActive",
+                "takeOwnPong", "tick"));
+        if (!System.getProperty("client.minecraft.version").equals("1.21.1")) {
+            expected.add("itemModelAsked");
+        }
+        assertEquals(expected, found);
     }
 
     @Test

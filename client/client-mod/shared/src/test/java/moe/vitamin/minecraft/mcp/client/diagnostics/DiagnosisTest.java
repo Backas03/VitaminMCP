@@ -1,0 +1,191 @@
+package moe.vitamin.minecraft.mcp.client.diagnostics;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import moe.vitamin.minecraft.mcp.client.access.Place;
+import moe.vitamin.minecraft.mcp.client.access.Stay;
+import moe.vitamin.minecraft.mcp.client.access.Visit;
+import moe.vitamin.minecraft.mcp.client.access.Visits;
+import moe.vitamin.minecraft.mcp.client.capture.Sighting;
+import moe.vitamin.minecraft.mcp.client.control.GameState;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics.LogLine;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics.Problem;
+import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+class DiagnosisTest {
+
+    private static final Logger GAME = LoggerFactory.getLogger("game");
+    private static final Logger OWN = LoggerFactory.getLogger("vitaminmcp-client");
+    private static final String ADDRESS = "https://user:secret@cdn.example/pack.zip?token=secret#secret";
+
+    private final Stay allowed = Visits.on(3, Visit.Access.ALLOWED);
+    private final Object connection = new Object();
+    private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here);
+
+    private volatile Stay here = allowed;
+
+    @BeforeEach
+    void listen() {
+        LogTap.open(diagnosis);
+    }
+
+    @AfterEach
+    void stopListening() {
+        ((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger().removeAppender(LogTap.NAME);
+    }
+
+    @Test
+    void keepsWhatTheGameLogsOnAnAllowedServer() {
+        GAME.warn("Failed to download {}", ADDRESS, new IllegalStateException("no answer from " + ADDRESS));
+        OWN.warn("VitaminMCP took a screenshot");
+        GAME.info("second line");
+
+        List<LogLine> lines = read().log().items();
+        assertEquals(2, lines.size());
+        LogLine first = lines.getFirst();
+        assertEquals(0, first.sequence());
+        assertEquals(3, first.visit());
+        assertEquals("warn", first.level());
+        assertEquals("game", first.logger());
+        assertEquals("Failed to download https://cdn.example/pack.zip", first.message());
+        assertTrue(first.thrown().startsWith(
+                "java.lang.IllegalStateException: no answer from https://cdn.example/pack.zip\n\tat "), first.thrown());
+        assertEquals(20, first.thrown().lines().count());
+        assertFalse(first.toString().contains("secret"), first.toString());
+        assertEquals("info", lines.get(1).level());
+        assertNull(lines.get(1).thrown());
+        assertEquals("client-0b7f:2", read().log().nextCursor());
+    }
+
+    @Test
+    void hearsNothingOnAnyOtherServer() {
+        for (Visit.Access access : Visit.Access.values()) {
+            if (access != Visit.Access.ALLOWED) {
+                here = access == Visit.Access.RELAYED ? relayed() : Visits.on(1, access);
+                GAME.error("secret of {}", access);
+            }
+        }
+        here = new Stay(1, null, false);
+        GAME.error("secret before the server is known");
+        here = Stay.LOCAL;
+        GAME.error("secret of the title screen");
+        here = allowed;
+        assertEquals(new ClientDiagnostics.Log(List.of(), "client-0b7f:0", false, 0), read().log());
+    }
+
+    @Test
+    void cutsALongLine() {
+        GAME.info("a".repeat(3_000));
+        GAME.info("x".repeat(1_990) + " https://user:secret@cdn.example/pack.zip");
+        List<LogLine> lines = read().log().items();
+        assertEquals("a".repeat(2_000), lines.getFirst().message());
+        assertEquals("x".repeat(1_990) + " https://c", lines.get(1).message());
+    }
+
+    @Test
+    void findsProblemsInWhatTheGameLogsWhileItReloads() {
+        here = Stay.LOCAL;
+        diagnosis.reloadStarted(false);
+        GAME.error("Failed to load model {}", "marker:models/item/coin.json",
+                new IllegalStateException("see " + ADDRESS));
+        GAME.warn("Missing textures in model {}:\n{}", "marker:item/bag", "    marker:item/coin");
+        GAME.warn("Missing textures in model {}:\n{}", "marker:item/box", "    marker:item/coin");
+        here = allowed;
+        assertEquals(List.of(
+                new Problem("invalid_json", "marker:models/item/coin.json", "see https://cdn.example/pack.zip", 1),
+                new Problem("missing_texture", "marker:item/coin", "used by marker:item/bag", 2)), read().problems());
+        assertEquals(List.of(), read().log().items());
+    }
+
+    @Test
+    void startsOverWithEveryReloadButKeepsTheListThroughARecovery() {
+        diagnosis.reloadStarted(true);
+        GAME.error("Failed to load model {}", "marker:models/item/coin.json", new IllegalStateException("broken"));
+        diagnosis.itemModelMissing("marker:gem");
+        diagnosis.fontMissing("marker:lost");
+        diagnosis.glyphMissing("marker:icons", 0xE001);
+        diagnosis.reloadFailed(new CompletionException(new IllegalStateException("no " + ADDRESS)));
+        GAME.error("Failed to load model {}", "marker:models/item/coin.json", new IllegalStateException("broken"));
+
+        ClientDiagnostics failed = read();
+        assertEquals(List.of("invalid_json", "missing_model", "missing_font", "missing_glyph", "reload_failed"),
+                failed.problems().stream().map(Problem::kind).toList());
+        assertEquals(2, failed.problems().getFirst().count());
+        assertEquals(new Problem("missing_glyph", "marker:icons U+E001", null, 1), failed.problems().get(3));
+        assertEquals(new Problem("reload_failed", "java.lang.IllegalStateException",
+                "no https://cdn.example/pack.zip", 1), failed.problems().getLast());
+        assertEquals("java.lang.IllegalStateException: no https://cdn.example/pack.zip", failed.reload().failure());
+
+        diagnosis.reloadStarted(false);
+        assertEquals(List.of(), read().problems());
+        assertNull(read().reload().failure());
+    }
+
+    @Test
+    void namesAGlyphOnlyInAFontThatExists() {
+        diagnosis.fontMissing("marker:lost");
+        diagnosis.glyphMissing("marker:lost", 'A');
+        diagnosis.glyphMissing("marker:icons", 0x1F4E6);
+        diagnosis.glyphMissing("marker:icons", 0x1F4E6);
+        assertEquals(List.of(new Problem("missing_font", "marker:lost", null, 1),
+                new Problem("missing_glyph", "marker:icons U+1F4E6", null, 1)), read().problems());
+        diagnosis.reloadStarted(false);
+        diagnosis.glyphMissing("marker:lost", 'A');
+        assertEquals(List.of(), read().problems());
+        diagnosis.fontFound("marker:lost");
+        diagnosis.glyphMissing("marker:lost", 'A');
+        assertEquals(List.of(new Problem("missing_glyph", "marker:lost U+0041", null, 1)), read().problems());
+    }
+
+    @Test
+    void keepsAnotherServersPackProblemsToItself() {
+        here = Visits.on(1, Visit.Access.NOT_LISTED);
+        diagnosis.reloadStarted(true);
+        GAME.error("Failed to load model {}", "secret:models/item/coin.json", new IllegalStateException("secret"));
+        diagnosis.itemModelMissing("secret:gem");
+        diagnosis.reloadFailed(new IllegalStateException("secret"));
+        diagnosis.packs().pushed(new Object(), new UUID(1, 1), ADDRESS, true);
+        here = allowed;
+        ClientDiagnostics seen = read();
+        assertFalse(seen.toString().contains("secret"), seen.toString());
+        assertEquals(List.of(), seen.problems());
+        assertEquals(List.of(), seen.packs());
+
+        here = new Stay(4, null, true);
+        diagnosis.reloadStarted(true);
+        GAME.error("Failed to load model {}", "secret:models/item/coin.json", new IllegalStateException("secret"));
+        assertEquals(List.of(), read().problems());
+    }
+
+    @Test
+    void reportsThePacksOfThisConnection() {
+        diagnosis.packs().pushed(connection, new UUID(1, 1), ADDRESS, true);
+        assertEquals(List.of(new ClientDiagnostics.Pack(
+                new UUID(1, 1).toString(), "https://cdn.example/pack.zip", true, "waiting")), read().packs());
+    }
+
+    private ClientDiagnostics read() {
+        GameState state = new GameState(true, null, false, false, false, true, null, 1, "gpu");
+        Place place = new Place(ClientPhase.PLAY, 3, "localhost", allowed.visit(), null);
+        return diagnosis.read(new Sighting(state, place, true, 0), connection, DiagnosticsQuery.latest(), null);
+    }
+
+    private static Stay relayed() {
+        return new Stay(1, new Visit(null, Visits.judged(Visit.Access.ALLOWED).remote()), false);
+    }
+}

@@ -35,6 +35,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import net.fabricmc.loader.api.FabricLoader;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LoggerContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -69,6 +71,8 @@ class ClientControlTest {
         assertTrue(Files.exists(FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME)));
 
         assertRefusalsSayWhy(ClientControl.active());
+        assertTrue(((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger().getAppenders()
+                .containsKey("VitaminMCP-client"));
 
         assertEquals(404, send(handshake, "GET", "/harness/state").statusCode());
         assertNull(ClientControl.active().state().screen());
