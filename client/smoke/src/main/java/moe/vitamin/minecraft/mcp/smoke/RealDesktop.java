@@ -4,6 +4,9 @@ import java.awt.AWTException;
 import java.awt.Color;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
+import java.awt.MouseInfo;
+import java.awt.Point;
+import java.awt.PointerInfo;
 import java.awt.Rectangle;
 import java.awt.Robot;
 import java.awt.event.InputEvent;
@@ -156,6 +159,21 @@ final class RealDesktop implements Desktop {
             run(command, "could not ask the game for its threads");
             robot.delay(1000);
         }
+    }
+
+    @Override
+    public Point pointer() {
+        PointerInfo pointer = MouseInfo.getPointerInfo();
+        if (pointer == null) {
+            throw new SmokeException("this desktop does not say where the cursor is");
+        }
+        return pointer.getLocation();
+    }
+
+    @Override
+    public void movePointer(Point to) {
+        robot.mouseMove(to.x, to.y);
+        robot.waitForIdle();
     }
 
     @Override

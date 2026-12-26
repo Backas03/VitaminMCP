@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -52,9 +55,58 @@ class PairingRunTest {
         clients.values().forEach(FakeClient::close);
     }
 
+    private final CountDownLatch sent = new CountDownLatch(1);
+    private volatile boolean walking;
+    private volatile boolean keepsWalkingAfterTheSwitch;
+    private volatile String endsWith = "cancelled";
+    private double walked;
+
+    private ModConfigFile config() {
+        return new ModConfigFile(out.resolve("config").resolve(ModConfigFile.NAME));
+    }
+
+    private boolean control() {
+        try {
+            return Files.readString(config().file()).contains("control=true");
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private ClientControl.Response act(String method, String body) {
+        walking = true;
+        try {
+            sent.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        walking = keepsWalkingAfterTheSwitch;
+        return new ClientControl.Response(409, "{\"error\":\"" + endsWith + "\",\"message\":\"moved\"}");
+    }
+
+    private void console(String command) {
+        if (command.startsWith("send " + PairingRun.BEHIND_PROXY + " ")) {
+            where.put(PairingRun.BEHIND_PROXY, command.substring(command.lastIndexOf(' ') + 1));
+            clients.get(PairingRun.BEHIND_PROXY).visit++;
+            sent.countDown();
+        }
+    }
+
+    private synchronized String stands(FakeTransport transport) {
+        if (!transport.position.equals("unknown")) {
+            return transport.position;
+        }
+        walked += walking ? 1.5 : 0;
+        return "has the following entity data: [0.5d, 150.0d, " + walked + "d]";
+    }
+
     private RunningClient start(Launch launch) {
         try {
             FakeClient client = new FakeClient(number -> Screens.titleScreen());
+            if (launch.username().equals(PairingRun.BEHIND_PROXY)) {
+                client.control = this::control;
+                client.onAct = this::act;
+            }
             clients.put(launch.username(), client);
             where.put(launch.username(), "a");
             if (launch.username().equals(PairingRun.DIRECT)) {
@@ -159,8 +211,10 @@ class PairingRunTest {
             opened.add(mcp);
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
-                Duration.ofSeconds(5), joining, patient));
+                Duration.ofSeconds(5), joining, patient), launched -> config(), this::console,
+                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)));
         for (FakeTransport transport : transports.values()) {
+            transport.whereabouts = () -> stands(transport);
             transport.onCommand = command -> {
                 if (command.startsWith("transfer localhost ") && promptOpens) {
                     where.put(PairingRun.TRANSFERRED, "pack");
@@ -192,9 +246,10 @@ class PairingRunTest {
     void passesWhenEverySessionSeesItsOwnClient() {
         Checks checks = pairing();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(13, checks.results().size(), checks.results().toString());
+        assertEquals(14, checks.results().size(), checks.results().toString());
         assertEquals(4, opened.size());
-        assertEquals(7, switches);
+        assertEquals(8, switches);
+        assertTrue(control());
         List<?> moves = (List<?>) checks.notes().get("switchAnswers");
         assertEquals(4, moves.size());
         for (Object move : moves) {
@@ -412,6 +467,20 @@ class PairingRunTest {
         Checks checks = pairing();
         assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
                 checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheMoveDoesNotCancelTheAction() {
+        endsWith = "timeout";
+        Checks checks = pairing();
+        assertEquals(List.of("serverSwitchStopsTheAction"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheKeyStaysDownOnTheNewServer() {
+        keepsWalkingAfterTheSwitch = true;
+        Checks checks = pairing();
+        assertEquals(List.of("serverSwitchStopsTheAction"), checks.failed(), checks.results().toString());
     }
 
     @Test

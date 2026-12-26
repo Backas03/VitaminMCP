@@ -11,7 +11,20 @@ interface Mcp extends AutoCloseable {
     record Reply(boolean error, String text, List<Image> images) {
     }
 
+    interface Pending {
+
+        boolean done();
+
+        Reply await();
+
+        void cancel();
+    }
+
     List<String> tools();
+
+    default Pending begin(String tool, Map<String, Object> arguments) {
+        throw new SmokeException("this MCP client cannot leave a call running");
+    }
 
     Reply call(String tool, Map<String, Object> arguments);
 

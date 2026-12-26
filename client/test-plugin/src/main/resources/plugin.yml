@@ -1,7 +1,7 @@
 name: VitaminMCPTest
 version: '1'
 main: moe.vitamin.minecraft.mcp.testplugin.TestPlugin
-description: Opens a chest menu and sends resource packs for the client smoke test. Never released.
+description: Menus, screens and resource packs for the client smoke test. Never released.
 api-version: '1.21'
 commands:
   vmcpgui:
@@ -10,3 +10,21 @@ commands:
   vmcppack:
     description: Replaces the resource packs a player was sent with the one at a URL.
     usage: 'Usage: /vmcppack <player> <true|false: required> <url>'
+  vmcpshop:
+    description: Opens a menu that logs every click.
+    usage: 'Usage: /vmcpshop'
+  vmcpfake:
+    description: Opens a menu that exists only in packets.
+    usage: 'Usage: /vmcpfake'
+  vmcpanvil:
+    description: Opens an anvil and logs the name typed into it.
+    usage: 'Usage: /vmcpanvil'
+  vmcpsign:
+    description: Opens a sign editor and logs what was written.
+    usage: 'Usage: /vmcpsign'
+  vmcpbench:
+    description: Opens a crafting table.
+    usage: 'Usage: /vmcpbench'
+  vmcpdialog:
+    description: Logs what a dialog button sent.
+    usage: 'Usage: /vmcpdialog <value>'

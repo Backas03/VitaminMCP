@@ -80,7 +80,47 @@ final class McpClient implements Mcp {
 
     @Override
     public Reply call(String tool, Map<String, Object> arguments) {
-        Map<String, Object> result = request("tools/call", Map.of("name", tool, "arguments", arguments));
+        return reply(request("tools/call", Map.of("name", tool, "arguments", arguments)));
+    }
+
+    @Override
+    public Pending begin(String tool, Map<String, Object> arguments) {
+        long id = ++sequence;
+        send(Map.of("jsonrpc", "2.0", "id", id, "method", "tools/call",
+                "params", Map.of("name", tool, "arguments", arguments)));
+        return new Pending() {
+
+            private Reply answer;
+
+            @Override
+            public boolean done() {
+                for (String line = lines.poll(); line != null && answer == null; line = lines.poll()) {
+                    Map<String, Object> result = answered(line, id, "tools/call");
+                    if (result != null) {
+                        answer = reply(result);
+                        return true;
+                    }
+                }
+                return answer != null;
+            }
+
+            @Override
+            public Reply await() {
+                if (answer == null) {
+                    answer = reply(McpClient.this.await(id, "tools/call"));
+                }
+                return answer;
+            }
+
+            @Override
+            public void cancel() {
+                send(Map.of("jsonrpc", "2.0", "method", "notifications/cancelled",
+                        "params", Map.of("requestId", id)));
+            }
+        };
+    }
+
+    private static Reply reply(Map<String, Object> result) {
         StringBuilder text = new StringBuilder();
         List<Image> images = new ArrayList<>();
         for (Object element : Json.array(result.get("content"))) {
@@ -123,6 +163,25 @@ final class McpClient implements Mcp {
     private Map<String, Object> request(String method, Map<String, Object> parameters) {
         long id = ++sequence;
         send(Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", parameters));
+        return await(id, method);
+    }
+
+    private Map<String, Object> answered(String line, long id, String method) {
+        if (CLOSED.equals(line)) {
+            lines.add(CLOSED);
+            throw new SmokeException("the MCP server exited before answering " + method);
+        }
+        Map<String, Object> message = Json.object(Json.parse(line));
+        if (message.get("id") instanceof Number number && number.longValue() == id) {
+            if (message.get("error") != null) {
+                throw new SmokeException(method + ": " + Json.write(message.get("error")));
+            }
+            return Json.object(message.get("result"));
+        }
+        return null;
+    }
+
+    private Map<String, Object> await(long id, String method) {
         long deadline = System.nanoTime() + reply.toNanos();
         try {
             while (true) {
@@ -130,16 +189,9 @@ final class McpClient implements Mcp {
                 if (line == null) {
                     throw new SmokeException("the MCP server did not answer " + method + " in " + reply.toSeconds() + "s");
                 }
-                if (CLOSED.equals(line)) {
-                    lines.add(CLOSED);
-                    throw new SmokeException("the MCP server exited before answering " + method);
-                }
-                Map<String, Object> message = Json.object(Json.parse(line));
-                if (message.get("id") instanceof Number number && number.longValue() == id) {
-                    if (message.get("error") != null) {
-                        throw new SmokeException(method + ": " + Json.write(message.get("error")));
-                    }
-                    return Json.object(message.get("result"));
+                Map<String, Object> result = answered(line, id, method);
+                if (result != null) {
+                    return result;
                 }
             }
         } catch (InterruptedException e) {

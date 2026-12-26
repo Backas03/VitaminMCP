@@ -18,6 +18,7 @@ class FakeTransport implements Transport {
     Predicate<String> reaches = condition -> true;
     final Map<String, Duration> waited = new LinkedHashMap<>();
     String position = "unknown";
+    java.util.function.Supplier<String> whereabouts = () -> position;
 
     @Override
     public void run(List<String> commands) {
@@ -58,7 +59,7 @@ class FakeTransport implements Transport {
 
     @Override
     public String whereIs(String player) {
-        return position;
+        return whereabouts.get();
     }
 
     @Override

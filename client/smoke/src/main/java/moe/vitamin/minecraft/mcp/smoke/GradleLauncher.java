@@ -53,6 +53,11 @@ final class GradleLauncher implements Launcher {
         put(properties, "marker.run", launch.run());
         put(properties, "marker.username", launch.username());
         put(properties, "marker.allowed", launch.allowed());
+        if (!launch.options().isEmpty()) {
+            command.add("--init-script");
+            command.add(settings.clientDirectory().resolveSibling("ci").resolve("marker-options.gradle").toString());
+            properties.put("marker.options", String.join(",", launch.options()));
+        }
         properties.forEach((name, value) -> command.add("-P" + name + "=" + value));
         return command;
     }

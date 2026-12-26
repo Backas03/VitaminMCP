@@ -67,6 +67,14 @@ final class ClientControl implements AutoCloseable {
         return send("POST", "/harness/input", Json.write(Map.of("steps", steps)));
     }
 
+    Response act(String body) {
+        return probe("POST", "/v1/act", body, null, Map.of());
+    }
+
+    void release(String holder) {
+        send("DELETE", "/v1/act", Json.write(Map.of("holder", holder)));
+    }
+
     void quit() {
         send("POST", "/harness/quit", "");
     }

@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
+import java.awt.Point;
 import java.nio.file.Path;
 
 final class FakeDesktop implements Desktop {
@@ -48,6 +49,22 @@ final class FakeDesktop implements Desktop {
     @Override
     public void dumpGameThreads() {
         dumped = true;
+    }
+
+    Point pointer = new Point(100, 100);
+    boolean movable = true;
+    boolean trappedByTheGame;
+
+    @Override
+    public Point pointer() {
+        return new Point(pointer);
+    }
+
+    @Override
+    public void movePointer(Point to) {
+        if (movable) {
+            pointer = new Point(to);
+        }
     }
 
     @Override

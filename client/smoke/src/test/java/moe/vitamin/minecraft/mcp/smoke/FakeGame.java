@@ -1,0 +1,670 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+
+final class FakeGame implements Mcp, Launcher, Transport, Hands {
+
+    enum Fault {
+        ACT_IS_NOT_OFFERED,
+        CONTROL_OFF_STILL_ACTS,
+        READ_ONLY_STILL_ACTS,
+        ONLY_THE_FIRST_BLOCK_IS_NAMED,
+        SECOND_CALLER_ACTS,
+        CLICKS_NEVER_REACH_THE_SERVER,
+        THE_MENU_PICTURE_DOES_NOT_CHANGE,
+        PACKET_MENU_STAYS_SILENT,
+        SHIFT_IS_LOST,
+        ANVIL_DROPS_TEXT,
+        SIGN_DROPS_TEXT,
+        DIALOG_BUTTON_DOES_NOTHING,
+        BREAK_DOES_NOTHING,
+        PROTECTED_BLOCK_IS_REPORTED_BROKEN,
+        FAR_BLOCK_IS_USED,
+        ENTITY_IS_USED_THROUGH_THE_WALL,
+        TEXT_GOES_NOWHERE_SILENTLY,
+        CHEST_SWALLOWS_TEXT,
+        SAME_TICK_ATTACK_IS_ACCEPTED,
+        LATER_ATTACK_IS_IGNORED,
+        LEVER_STAYS,
+        SCROLL_DOES_NOTHING,
+        LOOK_DOES_NOT_TURN,
+        FAILURE_LEAVES_THE_WALK_KEY,
+        FAILURE_LEAVES_SNEAK,
+        CURSOR_JUMPS,
+        OFF_SCREEN_SLOT_IS_CLICKED,
+        COVERED_SLOT_IS_CLICKED,
+        CLICK_AT_MISSES,
+        NUMBERS_ARE_WRONG,
+        HUMAN_SHIFT_LEAKS,
+        HUMAN_WALK_LEAKS,
+        ESCAPE_IS_IGNORED,
+        DELETE_LEAVES_THE_KEY,
+        CANCEL_IS_IGNORED,
+        KEYS_ARE_NOT_REBOUND
+    }
+
+    final Set<Fault> faults = EnumSet.noneOf(Fault.class);
+    final FakeDesktop desktop;
+    final FakeClient client;
+    final Path out;
+    final List<String> started = new ArrayList<>();
+
+    private final Spec spec = Screens.spec();
+    private final Set<String> blocks = new HashSet<>();
+    private final Set<String> ended = new HashSet<>();
+    private volatile String screen;
+    private volatile String holder;
+    private volatile boolean toolWalks;
+    private volatile boolean acting;
+    private boolean humanWalks;
+    private boolean humanShift;
+    private boolean sneakStuck;
+    private boolean marked;
+    private boolean wall;
+    private boolean villager;
+    private boolean control = true;
+    boolean readOnly;
+    private boolean rebound;
+    private boolean book;
+    private int hotbar;
+    private double walked;
+    private int yaw;
+    private String anvil = "";
+    private String sign = "";
+    private int[] window = {1280, 720};
+    private String cancelling;
+    private volatile String latestHolder;
+    private int shots;
+
+    FakeGame(Path out) throws IOException {
+        this.out = out;
+        Files.createDirectories(out.resolve("home/shots"));
+        Files.writeString(log(), "");
+        client = new FakeClient(number -> picture());
+        client.features = List.of("screenshot", "annotate", "state", "diagnostics", "wait", "act");
+        client.control = () -> readConfig();
+        client.onInput = this::input;
+        client.onAct = this::wire;
+        client.focused = true;
+        desktop = new FakeDesktop(client);
+    }
+
+    FakeGame with(Fault... broken) {
+        faults.addAll(List.of(broken));
+        if (has(Fault.ACT_IS_NOT_OFFERED)) {
+            client.features = List.of("screenshot");
+        }
+        return this;
+    }
+
+    Path log() {
+        return out.resolve("server.log");
+    }
+
+    Path config() {
+        return out.resolve("config").resolve(ModConfigFile.NAME);
+    }
+
+    private boolean has(Fault fault) {
+        return faults.contains(fault);
+    }
+
+    private boolean readConfig() {
+        try {
+            control = Files.readString(config()).contains("control=true");
+        } catch (IOException e) {
+            control = false;
+        }
+        return control;
+    }
+
+    private void logged(String line) {
+        try {
+            Files.writeString(log(), "[Server] [VitaminMCPTest] vmcp-act " + line + "\n", StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Override
+    public RunningClient start(Launch launch) {
+        started.add(launch.run());
+        rebound = !launch.options().isEmpty() && !has(Fault.KEYS_ARE_NOT_REBOUND);
+        screen = null;
+        readOnly = false;
+        return client.running();
+    }
+
+    @Override
+    public List<String> tools() {
+        return has(Fault.ACT_IS_NOT_OFFERED)
+                ? List.of("session_start", "client_inspect")
+                : List.of("session_start", "client_inspect", "client_act", "bot_run_scenario");
+    }
+
+    @Override
+    public synchronized Reply call(String tool, Map<String, Object> arguments) {
+        return switch (tool) {
+            case "session_start" -> text(Map.of("bots", Map.of("available", false), "clients", List.of()));
+            case "client_act" -> act(Json.array(arguments.get("steps")).stream().map(Json::object).toList());
+            case "client_inspect" -> inspect(arguments);
+            case "bot_run_scenario" -> scenario((String) arguments.get("scenario"));
+            default -> throw new AssertionError(tool);
+        };
+    }
+
+    @Override
+    public Pending begin(String tool, Map<String, Object> arguments) {
+        List<Map<String, Object>> actions = Json.array(arguments.get("steps")).stream().map(Json::object).toList();
+        boolean walks = actions.getFirst().get("action").equals("press_key");
+        boolean waits = actions.getFirst().get("action").equals("wait_ticks");
+        if (walks) {
+            toolWalks = true;
+        }
+        acting = waits;
+        return new Pending() {
+
+            private Reply answer;
+            private int asked;
+
+            @Override
+            public boolean done() {
+                if (waits) {
+                    return answer != null;
+                }
+                if (++asked > 1) {
+                    await();
+                    return true;
+                }
+                if (has(Fault.CURSOR_JUMPS)) {
+                    desktop.pointer.translate(5, 0);
+                }
+                return false;
+            }
+
+            @Override
+            public Reply await() {
+                if (answer == null) {
+                    answer = walks ? text(Map.of()) : act(actions);
+                    acting = false;
+                }
+                return answer;
+            }
+
+            @Override
+            public void cancel() {
+                if (!has(Fault.CANCEL_IS_IGNORED)) {
+                    toolWalks = false;
+                }
+            }
+        };
+    }
+
+    private static Reply text(Object value) {
+        return new Reply(false, Json.write(value), List.of());
+    }
+
+    private static Reply error(String message) {
+        return new Reply(true, message, List.of());
+    }
+
+    private String blocked() {
+        readConfig();
+        List<String> reasons = new ArrayList<>();
+        if (!control && !has(Fault.CONTROL_OFF_STILL_ACTS)) {
+            reasons.add("control is off in " + config() + ", a person at the game has to turn it on");
+        }
+        if (readOnly && !has(Fault.READ_ONLY_STILL_ACTS)) {
+            reasons.add("the agent is read-only");
+        }
+        if (has(Fault.ONLY_THE_FIRST_BLOCK_IS_NAMED) && reasons.size() > 1) {
+            reasons.removeLast();
+        }
+        return String.join("; ", reasons);
+    }
+
+    private Reply act(List<Map<String, Object>> actions) {
+        String blocked = blocked();
+        if (!blocked.isEmpty()) {
+            return error("refused: " + blocked);
+        }
+        if (holder != null && !has(Fault.SECOND_CALLER_ACTS)) {
+            return error("busy: another caller holds the controls");
+        }
+        int attacks = 0;
+        for (Map<String, Object> action : actions) {
+            Reply refused = perform(action, attacks);
+            client.screenTitle = screen;
+            if (refused != null) {
+                return refused;
+            }
+            if (action.get("action").equals("press_key") && "key.attack".equals(action.get("key"))) {
+                attacks++;
+            }
+        }
+        return text(Map.of("ticks", 1));
+    }
+
+    private Reply perform(Map<String, Object> action, int attacks) {
+        switch ((String) action.get("action")) {
+            case "command" -> {
+                sign = "";
+                screen = switch ((String) action.get("command")) {
+                case "vmcpshop" -> ActChecks.SHOP;
+                case "vmcpfake" -> ActChecks.PACKET_SHOP;
+                case "vmcpanvil" -> "Repair & Name";
+                case "vmcpsign" -> "Edit Sign Message";
+                case "vmcpbench" -> "Crafting";
+                default -> throw new AssertionError(action);
+                };
+            }
+            case "click_slot" -> {
+                return click(number(action, "slot"), (String) action.get("click"));
+            }
+            case "close_menu" -> {
+                if (ActChecks.PACKET_SHOP.equals(screen)) {
+                    logged("packet-close MarkerClient");
+                }
+                if ("Edit Sign Message".equals(screen)) {
+                    logged("sign MarkerClient lines=" + (has(Fault.SIGN_DROPS_TEXT) ? "|" : sign));
+                    sign = "";
+                }
+                screen = null;
+                marked = false;
+            }
+            case "type_text" -> {
+                String text = (String) action.get("text");
+                if (screen == null && !has(Fault.TEXT_GOES_NOWHERE_SILENTLY)
+                        || ActChecks.SHOP.equals(screen) && !has(Fault.CHEST_SWALLOWS_TEXT)) {
+                    return error("input_ignored: nothing takes the text");
+                }
+                anvil = has(Fault.ANVIL_DROPS_TEXT) ? "" : text;
+                sign = sign.isEmpty() ? text : sign + text;
+                if ("Repair & Name".equals(screen)) {
+                    logged("anvil MarkerClient name=" + anvil);
+                }
+            }
+            case "press_key" -> {
+                if ("key.keyboard.enter".equals(action.get("key"))) {
+                    sign = sign + "|";
+                }
+                if ("key.attack".equals(action.get("key")) && attacks > 0) {
+                    if (!has(Fault.SAME_TICK_ATTACK_IS_ACCEPTED)) {
+                        return error("input_ignored: the game drops an attack right after a miss");
+                    }
+                }
+            }
+            case "attack_entity" -> {
+                if (attacks > 0 && has(Fault.LATER_ATTACK_IS_IGNORED)) {
+                    return error("input_ignored: the game drops an attack right after a miss");
+                }
+                logged("damage MarkerClient");
+            }
+            case "use_entity" -> {
+                if (wall && !has(Fault.ENTITY_IS_USED_THROUGH_THE_WALL)) {
+                    return error("target_mismatch: minecraft:stone is in the way");
+                }
+            }
+            case "use_block" -> {
+                if (number(action, "z") > 6 && !has(Fault.FAR_BLOCK_IS_USED)) {
+                    return error("target_mismatch: it is 11.0 blocks away and the reach is 4.5");
+                }
+                if (!has(Fault.LEVER_STAYS)) {
+                    blocks.add("powered");
+                }
+            }
+            case "break_block" -> {
+                if (blocks.contains("sponge")) {
+                    logged("protected MarkerClient");
+                    if (!has(Fault.PROTECTED_BLOCK_IS_REPORTED_BROKEN)) {
+                        return error("target_mismatch: the server put the block back");
+                    }
+                } else if (!has(Fault.BREAK_DOES_NOTHING)) {
+                    blocks.add("broken");
+                }
+            }
+            case "look_at" -> yaw = has(Fault.LOOK_DOES_NOT_TURN) ? 0 : -90;
+            case "click_widget" -> {
+                if ("vmcp-confirm".equals(action.get("label")) && !has(Fault.DIALOG_BUTTON_DOES_NOTHING)) {
+                    logged("dialog MarkerClient value=" + anvil);
+                }
+            }
+            case "click_at" -> {
+                int slot = has(Fault.CLICK_AT_MISSES) ? 14 : ActChecks.BUY;
+                logged("click MarkerClient slot=" + slot + " type=LEFT");
+            }
+            case "wait_ticks" -> {
+            }
+            default -> throw new AssertionError(action);
+        }
+        return null;
+    }
+
+    private Reply click(int slot, String button) {
+        if (slot == 0 && window[1] == 160 && !has(Fault.OFF_SCREEN_SLOT_IS_CLICKED)) {
+            return error("target_mismatch: slot 0 is outside the window");
+        }
+        if ("Crafting".equals(screen)) {
+            return book && !has(Fault.COVERED_SLOT_IS_CLICKED)
+                    ? error("target_mismatch: the recipe book takes the click")
+                    : null;
+        }
+        if ("Repair & Name".equals(screen)) {
+            logged("anvil-taken MarkerClient name=" + anvil);
+        } else if (ActChecks.PACKET_SHOP.equals(screen)) {
+            if (!has(Fault.PACKET_MENU_STAYS_SILENT)) {
+                logged("packet-click MarkerClient slot=" + slot + " button=0 type=PICKUP");
+                marked = true;
+            }
+        } else if (!has(Fault.CLICKS_NEVER_REACH_THE_SERVER)) {
+            boolean shift = "shift_left".equals(button) && !has(Fault.SHIFT_IS_LOST)
+                    || sneakStuck || humanShift && has(Fault.HUMAN_SHIFT_LEAKS);
+            logged("click MarkerClient slot=" + slot + " type=" + (shift ? "SHIFT_LEFT" : "LEFT"));
+            marked = !has(Fault.THE_MENU_PICTURE_DOES_NOT_CHANGE);
+        }
+        return null;
+    }
+
+    private static int number(Map<String, Object> action, String name) {
+        return ((Number) action.get(name)).intValue();
+    }
+
+    private synchronized ClientControl.Response wire(String method, String body) {
+        Map<String, Object> request = Json.object(Json.parse(body));
+        String who = (String) request.get("holder");
+        if (method.equals("DELETE")) {
+            ended.add(who);
+            cancelling = who;
+            holder = null;
+            if (!has(Fault.DELETE_LEAVES_THE_KEY)) {
+                toolWalks = false;
+            }
+            notifyAll();
+            return new ClientControl.Response(200, "{}");
+        }
+        if (!readConfig()) {
+            return refusal(403, "control_disabled");
+        }
+        if (ended.contains(who)) {
+            return refusal(409, "cancelled");
+        }
+        for (Object element : Json.array(request.get("steps"))) {
+            Map<String, Object> step = Json.object(element);
+            switch ((String) step.get("type")) {
+                case "scroll" -> hotbar += has(Fault.SCROLL_DOES_NOTHING) ? 0 : 1;
+                case "text" -> {
+                    toolWalks = has(Fault.FAILURE_LEAVES_THE_WALK_KEY);
+                    sneakStuck = has(Fault.FAILURE_LEAVES_SNEAK);
+                    return refusal(409, "input_ignored");
+                }
+                case "press" -> {
+                    if (((Number) step.get("ticks")).intValue() == Walker.LONG_PRESS) {
+                        return held(who);
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        if (((Number) request.get("holdMillis")).intValue() > 0) {
+            holder = who;
+        }
+        return new ClientControl.Response(200, "{}");
+    }
+
+    private ClientControl.Response held(String who) {
+        cancelling = null;
+        latestHolder = who;
+        toolWalks = true;
+        long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        try {
+            while (!who.equals(cancelling) && System.nanoTime() < deadline) {
+                wait(20);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return who.equals(cancelling) ? refusal(409, "cancelled") : new ClientControl.Response(200, "{}");
+    }
+
+    private static ClientControl.Response refusal(int status, String code) {
+        return new ClientControl.Response(status, "{\"error\":\"" + code + "\",\"message\":\"no\"}");
+    }
+
+    private synchronized void input() {
+        String body = client.inputs.getLast();
+        if (body.contains("key.keyboard.escape")) {
+            screen = null;
+            marked = false;
+        } else if (body.contains("key.keyboard.y") && rebound) {
+            screen = "Chat";
+        } else if (body.contains("key.keyboard.1\"")) {
+            hotbar = 0;
+        } else if (body.contains("key.mouse.left")) {
+            book = !book;
+        }
+        client.screenTitle = screen;
+    }
+
+    private synchronized BufferedImage picture() {
+        BufferedImage image = Screens.solid(new Color(0x7F7F7F), window[0], window[1]);
+        Graphics2D graphics = image.createGraphics();
+        graphics.setColor(new Color(94, 168, 24));
+        if (marked) {
+            for (int slot = 0; slot < ActChecks.MARKED; slot++) {
+                graphics.fillRect(x(slot), y(slot), 32, 32);
+            }
+        }
+        graphics.dispose();
+        return image;
+    }
+
+    private static int x(int slot) {
+        return 400 + slot % 9 * 36;
+    }
+
+    private int y(int slot) {
+        return 200 + slot / 9 * 36 - (window[1] == 160 ? 240 : 0);
+    }
+
+    private Reply inspect(Map<String, Object> arguments) {
+        if ("state".equals(arguments.get("what"))) {
+            List<Object> slots = new ArrayList<>();
+            for (int slot = 0; slot < 54; slot++) {
+                slots.add(Map.of("slot", slot, "x", x(slot), "y", y(slot), "width", 32, "height", 32,
+                        "item", Map.of("id", "minecraft:paper")));
+            }
+            return text(Map.of("synced", true, "screen", Map.of("title", "menu", "slots", slots)));
+        }
+        double scale = 1280.0 / window[0];
+        BufferedImage sent = Screens.solid(new Color(0x7F7F7F), 1280, 720);
+        Graphics2D graphics = sent.createGraphics();
+        for (int slot = 0; slot < 54; slot++) {
+            MenuPicture.Area area = ActHumanChecks.scaled(
+                    new MenuPicture.Area(slot, x(slot), y(slot), 32, 32), scale);
+            draw(graphics, area.x(), area.y(), has(Fault.NUMBERS_ARE_WRONG) ? slot + 1 : slot);
+        }
+        graphics.dispose();
+        try {
+            Path file = out.resolve("home/shots/annotated.png");
+            Files.write(file, Screens.png(sent));
+            return new Reply(false, Json.write(Map.of("settled", true, "file", file.toString())),
+                    List.of(new Image("image/png", Screens.png(sent))));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void draw(Graphics2D graphics, int left, int top, int number) {
+        String[] digits = {
+            "####.##.##.####", ".#.##..#..#.###", "###..#####..###", "###..####..####",
+            "#.##.####..#..#", "####..###..####", "####..####.####", "###..#..#..#..#",
+            "####.#####.####", "####.####..####"};
+        String written = Integer.toString(number);
+        graphics.setColor(Color.BLACK);
+        graphics.fillRect(left, top, written.length() * 4 + 1, 7);
+        graphics.setColor(Color.WHITE);
+        for (int i = 0; i < written.length(); i++) {
+            String dots = digits[written.charAt(i) - '0'];
+            for (int at = 0; at < dots.length(); at++) {
+                if (dots.charAt(at) == '#') {
+                    graphics.fillRect(left + 1 + i * 4 + at % 3, top + 1 + at / 3, 1, 1);
+                }
+            }
+        }
+    }
+
+    private Reply scenario(String written) {
+        List<Object> done = new ArrayList<>();
+        for (Object element : Json.array(Json.parse(written))) {
+            Map<String, Object> step = Json.object(element);
+            String detail = "done";
+            boolean passed = true;
+            switch ((String) step.get("action")) {
+                case "command", "click_slot" -> passed = !act(List.of(step)).error();
+                case "client_screen_open" -> passed = screen != null && screen.equals(step.get("title"));
+                case "assert_event" -> passed = !has(Fault.CLICKS_NEVER_REACH_THE_SERVER);
+                case "screenshot" -> detail = shot();
+                default -> throw new AssertionError(step);
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("passed", passed);
+            result.put("detail", detail);
+            done.add(result);
+            if (!passed) {
+                return text(Map.of("passed", false, "steps", done));
+            }
+        }
+        return text(Map.of("passed", true, "steps", done));
+    }
+
+    private String shot() {
+        try {
+            Path file = out.resolve("home/shots/" + ++shots + ".png");
+            Files.write(file, Screens.png(picture()));
+            return "saved " + file;
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Override
+    public void run(List<String> commands) {
+        for (String command : commands) {
+            if (command.startsWith("setblock ")) {
+                blocks.remove("broken");
+                if (command.contains("sponge")) {
+                    blocks.add("sponge");
+                }
+                if (command.contains("lever")) {
+                    blocks.remove("powered");
+                }
+            } else if (command.startsWith("fill -1 150 3")) {
+                wall = true;
+            } else if (command.startsWith("fill -6 150 -6")) {
+                wall = false;
+                blocks.clear();
+                yaw = 0;
+            } else if (command.startsWith("dialog show")) {
+                screen = "vmcp";
+                client.screenTitle = screen;
+            } else if (command.startsWith("transfer ")) {
+                readOnly = true;
+            }
+        }
+    }
+
+    @Override
+    public void awaitPlayer(String name) {
+    }
+
+    @Override
+    public void awaitPlayerAt(String name, double x, double y, double z) {
+    }
+
+    @Override
+    public void awaitBlock(int x, int y, int z, String block) {
+    }
+
+    @Override
+    public void awaitTicks(int ticks) {
+    }
+
+    @Override
+    public synchronized boolean reaches(String condition, Duration within) {
+        if (condition.startsWith("block 0 151 2 minecraft:air")) {
+            return blocks.contains("broken");
+        }
+        if (condition.contains("lever")) {
+            return blocks.contains("powered");
+        }
+        if (condition.contains("SelectedItemSlot")) {
+            return condition.contains("SelectedItemSlot:" + hotbar + "}");
+        }
+        if (condition.contains("y_rotation")) {
+            return yaw == -90;
+        }
+        return true;
+    }
+
+    @Override
+    public String whereIs(String player) {
+        boolean walking = toolWalks || humanWalks && (!acting || has(Fault.HUMAN_WALK_LEAKS));
+        walked += walking ? 1.5 : 0;
+        return "has the following entity data: [0.5d, 150.0d, " + walked + "d]";
+    }
+
+    @Override
+    public void close() {
+    }
+
+    @Override
+    public void focusGame() {
+        client.focused = true;
+    }
+
+    @Override
+    public void down(String key) {
+        humanWalks |= key.equals("w");
+        humanShift |= key.equals("shift");
+    }
+
+    @Override
+    public void up(String key) {
+        humanWalks &= !key.equals("w");
+        humanShift &= !key.equals("shift");
+    }
+
+    @Override
+    public synchronized void tap(String key) {
+        if (!has(Fault.ESCAPE_IS_IGNORED)) {
+            toolWalks = false;
+            cancelling = latestHolder;
+            notifyAll();
+        }
+    }
+
+    @Override
+    public void resizeGame(int width, int height) {
+        window = new int[] {width, height};
+    }
+
+    Function<String, ModConfigFile> configs() {
+        return run -> new ModConfigFile(config());
+    }
+}

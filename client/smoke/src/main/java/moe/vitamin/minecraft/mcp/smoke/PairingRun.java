@@ -10,8 +10,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
@@ -36,12 +39,19 @@ final class PairingRun {
     private final Path out;
     private final Path pack;
     private final SmokeRun.Timeouts timeouts;
+    private final Function<String, ModConfigFile> configs;
+    private final Consumer<String> proxyConsole;
+    private final Scene.Patience patience;
     private final Checks checks = new Checks();
     private int unsettledRetries;
     private final List<Object> switchAnswers = new ArrayList<>();
 
     PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
-            SmokeRun.Timeouts timeouts) {
+            SmokeRun.Timeouts timeouts, Function<String, ModConfigFile> configs, Consumer<String> proxyConsole,
+            Scene.Patience patience) {
+        this.configs = configs;
+        this.proxyConsole = proxyConsole;
+        this.patience = patience;
         this.spec = spec;
         this.launcher = launcher;
         this.servers = servers;
@@ -126,6 +136,11 @@ final class PairingRun {
                         });
                         checks.run("visitStaysThroughRespawnAndDimensions",
                                 () -> respawnAndTravel(moving, at[0]));
+                        checks.run("serverSwitchStopsTheAction", () -> {
+                            Backend origin = at[0];
+                            at[0] = origin == first ? second : first;
+                            switchStopsTheAction(moving, origin, at[0]);
+                        });
                         checks.run("packScreenBehindTheProxyIsTheLastPair", () -> {
                             if (at[0] != second) {
                                 switchServer(moving, second);
@@ -162,6 +177,18 @@ final class PairingRun {
             checks.run("packScreenOfAnotherAddressIsNotTheFirstServer",
                     () -> packAfterATransfer(first, packed));
         });
+    }
+
+    private void switchStopsTheAction(RunningClient moving, Backend origin, Backend target) {
+        configs.apply("pairing-proxy").apply(true, moving, patience);
+        Walker from = new Walker(origin.transport(), BEHIND_PROXY, moving.control(), patience.answers());
+        Walker to = new Walker(target.transport(), BEHIND_PROXY, moving.control(), patience.answers());
+        CompletableFuture<ClientControl.Response> walking = from.walking(Walker.holder());
+        proxyConsole.accept("send " + BEHIND_PROXY + " " + target.session());
+        target.transport().awaitPlayer(BEHIND_PROXY);
+        Walker.cancelled(walking, "after the proxy moved the player");
+        game(target, moving).join(BEHIND_PROXY);
+        to.standsStill("the player to stand still on " + target.session() + " after the switch");
     }
 
     private void packBehindTheProxy(Mcp mcp, Backend home, Backend packed, int proxyPort) throws IOException {
