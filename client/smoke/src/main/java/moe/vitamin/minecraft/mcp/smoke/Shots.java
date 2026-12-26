@@ -18,6 +18,10 @@ final class Shots {
         this.directory = directory.toAbsolutePath().normalize();
     }
 
+    Path beside(String name) {
+        return directory.resolveSibling(name);
+    }
+
     Set<Path> all() {
         if (!Files.isDirectory(directory)) {
             return Set.of();

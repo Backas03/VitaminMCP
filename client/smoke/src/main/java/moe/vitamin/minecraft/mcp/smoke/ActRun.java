@@ -101,6 +101,10 @@ final class ActRun {
         return plan.full() ? null : "only 1.21.8 on Linux and Windows runs the full plan";
     }
 
+    private String noPacketMenu() {
+        return plan.mc().equals("1.21.8") ? null : "the packet menu is built for 1.21.8 only";
+    }
+
     private String notCommon() {
         return plan.full() || plan.linux() ? null : "outside the full plan these run on Linux only";
     }
@@ -148,7 +152,7 @@ final class ActRun {
     }
 
     private void full(ActChecks act) {
-        check(notFull(), "packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
+        check(noPacketMenu(), "packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
         check(notCommon(), "shiftClickIsRecordedAsShiftLeft", act::shiftClick);
         check(notCommon(), "signTextReachesTheServer", act::sign);
         check(noDialogs(), "dialogButtonReachesTheServer", act::dialog);
