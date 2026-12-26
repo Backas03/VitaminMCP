@@ -65,18 +65,20 @@ public final class ClientLink implements AutoCloseable {
     public record Client(ClientHandshake handshake, ClientHello hello) {
     }
 
-    public record Discovery(List<Client> clients, List<String> problems, String blocked) {
+    public record Discovery(
+            List<Client> clients, List<String> problems, List<String> unanswered, String blocked) {
 
         public Discovery {
             clients = List.copyOf(clients);
             problems = List.copyOf(problems);
+            unanswered = List.copyOf(unanswered);
         }
     }
 
     public Discovery discover(Duration wait) {
         String blocked = blocked();
         if (blocked != null) {
-            return new Discovery(List.of(), List.of(), blocked);
+            return new Discovery(List.of(), List.of(), List.of(), blocked);
         }
         List<ClientHandshake> handshakes = ClientHandshake.readAll();
         List<CompletableFuture<ClientHello>> probes = new ArrayList<>();
@@ -86,6 +88,7 @@ public final class ClientLink implements AutoCloseable {
 
         List<Client> clients = new ArrayList<>();
         List<String> problems = new ArrayList<>();
+        List<String> unanswered = new ArrayList<>();
         long deadline = System.nanoTime() + wait.toNanos();
         for (int i = 0; i < handshakes.size(); i++) {
             ClientHandshake handshake = handshakes.get(i);
@@ -96,10 +99,14 @@ public final class ClientLink implements AutoCloseable {
                     clients.add(new Client(handshake, hello));
                 }
             } catch (TimeoutException e) {
+                unanswered.add(handshake.instanceId());
                 problems.add(handshake.instanceId() + " did not answer within "
                         + wait.toMillis() + " ms");
             } catch (ExecutionException e) {
                 if (Files.exists(ClientHandshake.fileFor(handshake.instanceId()))) {
+                    if (e.getCause() instanceof HttpTimeoutException) {
+                        unanswered.add(handshake.instanceId());
+                    }
                     ClientException failure = failure(e.getCause(), PROBE_TIMEOUT);
                     problems.add(handshake.instanceId() + ": "
                             + (WIRE_MISMATCH.equals(failure.code())
@@ -112,7 +119,7 @@ public final class ClientLink implements AutoCloseable {
                         "Interrupted looking for clients", e);
             }
         }
-        return new Discovery(clients, problems, null);
+        return new Discovery(clients, problems, unanswered, null);
     }
 
     @SuppressWarnings("try")

@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -621,6 +622,63 @@ class ClientToolsTest {
         assertRefused(refused, "server_not_allowed", "thrown away");
         assertEquals(1, refused.path("content").size());
         assertFalse(Files.exists(home.resolve(".vitaminmcp").resolve("shots")));
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void aClientTooSlowForSessionStartIsNamedWithWhatToDo() throws IOException {
+        try (ServerSocket silent = silent(SECOND)) {
+            JsonNode started = startSession(server(true), "lobby", agent(), 25565);
+
+            assertTrue(started.path("clients").isEmpty());
+            String note = started.path("clientsNote").asText();
+            assertTrue(note.contains(SECOND), note);
+            assertTrue(note.contains("call client_inspect, or session_start again"), note);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void aSlowClientIsNamedBesideTheOnesThatAnswered() throws IOException {
+        mod(FIRST, hello(FIRST), 4, 4);
+        try (ServerSocket silent = silent(SECOND)) {
+            JsonNode started = startSession(server(true), "lobby", agent(), 25565);
+
+            assertEquals(FIRST, started.path("clients").path(0).path("client").asText());
+            assertEquals(1, started.path("clients").size());
+            String note = started.path("clientsNote").asText();
+            assertTrue(note.contains(SECOND), note);
+            assertFalse(note.contains(FIRST), note);
+        }
+    }
+
+    @Test
+    void aClientOfAnotherWireVersionIsNotToldToBeWaitedFor() throws IOException {
+        mod(FIRST, hello(FIRST), 4, 4);
+        ClientHandshake real = ClientHandshake.readAll().get(0);
+        new ClientHandshake(FIRST, real.port(), "secret", ClientWire.VERSION + 1, "9.0.0",
+                "1.21.8").write();
+
+        String note = startSession(server(true), "lobby", agent(), 25565)
+                .path("clientsNote").asText();
+
+        assertTrue(note.contains(FIRST) && note.contains("Update VitaminMCP"), note);
+        assertFalse(note.contains("session_start again"), note);
+    }
+
+    @Test
+    void thereIsNoNoteWhenThereIsNothingToSay() throws IOException {
+        JsonNode started = startSession(server(true), "lobby", agent(), 25565);
+
+        assertTrue(started.path("clients").isEmpty());
+        assertFalse(started.has("clientsNote"), started.toString());
+    }
+
+    private static ServerSocket silent(String id) throws IOException {
+        ServerSocket silent = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
+        new ClientHandshake(id, silent.getLocalPort(), "secret", ClientWire.VERSION, "0.1.0",
+                "1.21.8").write();
+        return silent;
     }
 
     @Test

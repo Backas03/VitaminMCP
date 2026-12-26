@@ -113,6 +113,15 @@ final class ClientTools {
         found.clients().forEach(client -> list.add(summary(client.hello())));
         if (found.blocked() != null) {
             result.put("clientsNote", found.blocked());
+        } else if (!found.problems().isEmpty()) {
+            String note = "Not listed: " + found.problems().stream()
+                    .map(problem -> printable(problem, MAX_MESSAGE_CHARS))
+                    .collect(Collectors.joining("; "));
+            if (!found.unanswered().isEmpty()) {
+                note += ". A client that did not answer may belong to a game that is still "
+                        + "starting up: call client_inspect, or session_start again.";
+            }
+            result.put("clientsNote", note);
         }
     }
 
