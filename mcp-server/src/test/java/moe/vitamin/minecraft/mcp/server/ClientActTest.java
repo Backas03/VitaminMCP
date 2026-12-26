@@ -214,6 +214,94 @@ class ClientActTest {
     }
 
     @Test
+    void aBotWithThePlayersNameDoesNotPairAGameOnAnotherServer() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        String jump = "{\"action\":\"jump\",\"client\":\"paired\"}";
+        String joins = "{\"action\":\"spawn\",\"bot\":\"";
+
+        for (String scenario : List.of(
+                joins + "Backas\"}",
+                joins + "backas\"}",
+                joins + "Backas\"},{\"action\":\"despawn\",\"bot\":\"Backas\"}",
+                joins + "Helper\",\"auth\":\"microsoft\"}")) {
+            start(server, "game", agent, 25566, runner());
+            JsonNode answer = scenario(server, "[" + scenario + "," + jump + "]");
+
+            assertFalse(answer.path("passed").asBoolean(), answer.toString());
+            String detail = answer.path("steps").path(answer.path("steps").size() - 1)
+                    .path("detail").asText();
+            assertTrue(detail.startsWith("not_paired: "), detail);
+            for (String client : new String[] {null, StandInMod.FIRST}) {
+                String said = refusal(act(server, JUMP, client));
+                assertTrue(said.startsWith("not_paired: "), said);
+                assertTrue(said.contains("not connected to the address of session 'game', and "
+                        + "session 'game' has had a bot with the same player"), said);
+            }
+        }
+
+        start(server, "game", agent, 25566, runner());
+        agent.online = false;
+        text(call(server, "bot_spawn", MAPPER.createObjectNode().put("name", "Backas")));
+        agent.online = true;
+        assertTrue(refusal(act(server, JUMP)).contains("has had a bot with the same player"));
+        assertEquals(List.of(), mod.asked("/v1/act"));
+
+        start(server, "game", agent, 25565, runner());
+        assertTrue(scenario(server, "[" + joins + "Backas\"}," + jump + "]").path("passed")
+                .asBoolean());
+    }
+
+    @Test
+    void anotherGameWithTheSamePlayerDoesNotPairThisOne() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod here = mod(StandInMod.FIRST);
+        StandInMod there = mod(StandInMod.SECOND);
+        JsonNode player = there.hello.path("player");
+        start(server, "game", agent(), 25566);
+        ((ObjectNode) there.hello.path("server")).put("connected", "127.0.0.1:25566");
+
+        String same = refusal(act(server, JUMP, StandInMod.FIRST));
+        assertTrue(same.startsWith("not_paired: "), same);
+        assertTrue(same.contains("client '" + StandInMod.SECOND + "' has the same player"), same);
+        assertEquals(StandInMod.SECOND,
+                text(act(server, JUMP, StandInMod.SECOND)).path("client").asText());
+
+        JsonNode at = there.hello.path("server");
+        there.hello.set("server", StandInMod.fixture("hello-not-allowed").path("server"));
+        there.hello.putNull("player");
+        for (String client : new String[] {null, StandInMod.FIRST}) {
+            String hidden = refusal(act(server, JUMP, client));
+            assertTrue(hidden.startsWith("not_paired: "), hidden);
+            assertTrue(hidden.contains("client '" + StandInMod.SECOND + "' does not say who its "
+                    + "player is"), hidden);
+        }
+        assertEquals(List.of(), here.asked("/v1/act"));
+
+        there.hello.set("server", at);
+        there.hello.set("player", player);
+        ((ObjectNode) player).put("name", "Other").put("uuid", UUID.randomUUID().toString());
+        assertEquals("uuid",
+                text(act(server, JUMP, StandInMod.FIRST)).path("pairedBy").asText());
+    }
+
+    @Test
+    void aProxyOrTunnelInFrontOfTheServerDoesNotKeepAClientFromBeingControlled()
+            throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "game", agent(), 25566, runner());
+
+        assertEquals("game", text(act(server, JUMP)).path("session").asText());
+        JsonNode passed = scenario(server, "[{\"action\":\"spawn\",\"bot\":\"Tester1\"},"
+                + "{\"action\":\"jump\",\"client\":\"paired\"}]");
+
+        assertTrue(passed.path("passed").asBoolean(), passed.toString());
+        assertEquals(2, acts(mod).size());
+    }
+
+    @Test
     void whichOfSeveralClientsIsNeverGuessed() throws Exception {
         VitaminMcpServer server = server(true);
         StandInMod first = mod(StandInMod.FIRST);
@@ -246,11 +334,25 @@ class ClientActTest {
         Map<ObjectNode, String> failures = new LinkedHashMap<>();
         failures.put(StandInMod.fixture("error-act-busy"), "busy: Another caller holds the "
                 + "controls for up to 58 more seconds. Nothing was pressed.");
+        failures.put(StandInMod.failure("bad_request", "There is no key 'key.x'."),
+                "bad_request: There is no key 'key.x'. Nothing was pressed.");
+        for (String code : List.of("cancelled", "timeout", "internal", "not_rendering",
+                "server_not_allowed", "control_disabled", "from_a_later_mod")) {
+            failures.put(StandInMod.failure(code, "Stopped."), code + ": Stopped. Whether step 1 "
+                    + "of 4 ('jump') was pressed cannot be told; the steps after it were not. "
+                    + "client_inspect shows what the game shows now.");
+        }
+        failures.put(MAPPER.createObjectNode().put("error", "cancelled").put("message", "Old."),
+                "cancelled: Old. How far the steps got cannot be told. Look with client_inspect "
+                        + "before doing any of them again.");
         failures.put(StandInMod.failure("target_mismatch", "A screen is open."),
                 "target_mismatch: step 1 of 4 ('jump') failed: A screen is open. The steps after "
                         + "it were not.");
         failures.put(StandInMod.failure("input_ignored", "No.", "press"), "input_ignored: step 2 "
                 + "of 4 ('hold_item') failed: No. Step 1 was done. The steps after it were not.");
+        failures.put(StandInMod.failure("control_disabled", "It was turned off.", "press"),
+                "control_disabled: step 2 of 4 ('hold_item') failed: It was turned off. Step 1 was "
+                        + "done. The steps after it were not.");
         failures.put(StandInMod.failure("input_ignored", "Cut off.", "press", "press", "press",
                 "press", "press"), "input_ignored: step 3 of 4 ('command') failed: Cut off. Of this "
                 + "step, press key.chat, press key.keyboard.end, press key.keyboard.home was "
@@ -411,7 +513,11 @@ class ClientActTest {
         start(off, "lobby", agent());
         mod.requests.clear();
 
-        assertTrue(refusal(act(off, JUMP)).startsWith("client_act is off"));
+        String said = refusal(act(off, JUMP));
+        assertTrue(said.startsWith("client_act is off"), said);
+        assertTrue(said.contains("everyone who can reach its port on this machine could then see "
+                + "the client's screen and control the client"), said);
+        assertTrue(said.contains("ask them, and do not do it for them"), said);
         JsonNode scenario = text(call(off, "bot_run_scenario", MAPPER.createObjectNode()
                 .put("scenario", "[{\"action\":\"jump\",\"client\":\"paired\"}]")));
         assertFalse(scenario.path("passed").asBoolean());
@@ -456,6 +562,33 @@ class ClientActTest {
     }
 
     @Test
+    void thePairedClientIsCalledPairedEverywhere() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+
+        JsonNode passed = scenario(server, """
+                [{"action":"client_settled","client":"paired"},
+                 {"action":"client_pack_loaded","client":"paired"},
+                 {"action":"client_screen_open","client":"paired","title":"Shop"},
+                 {"action":"screenshot","client":"paired"}]
+                """);
+
+        assertTrue(passed.path("passed").asBoolean(), passed.toString());
+        assertEquals(3, mod.asked("/v1/wait").size());
+        assertEquals(1, mod.asked("/v1/screenshot").size());
+        assertEquals(StandInMod.FIRST,
+                text(act(server, JUMP, "paired")).path("client").asText());
+
+        mod(StandInMod.SECOND);
+        assertTrue(refusal(act(server, JUMP, "paired")).startsWith("ambiguous_client: "));
+        assertTrue(scenario(server, "[{\"action\":\"client_screen_open\",\"title\":\"Shop\","
+                + "\"client\":\"paired\"}]").path("steps").path(0).path("detail").asText()
+                .startsWith("ambiguous_client: "));
+        assertEquals(1, acts(mod).size());
+    }
+
+    @Test
     void howeverAScenarioEndsTheControlsAreGivenBack() throws Exception {
         VitaminMcpServer server = server(true);
         StandInMod mod = mod(StandInMod.FIRST);
@@ -481,6 +614,11 @@ class ClientActTest {
         assertEquals("target_mismatch: It is too far. Of this step, look_block was already done.",
                 failed.path("steps").path(0).path("detail").asText());
         assertEquals(1, releases(mod).size());
+
+        mod.actFailure = StandInMod.failure("cancelled", "The person pressed Esc.");
+        assertEquals("cancelled: The person pressed Esc. Whether it was pressed cannot be told. "
+                        + "client_inspect shows what the game shows now.",
+                scenario(server, "[" + jump + "]").path("steps").path(0).path("detail").asText());
 
         mod.requests.clear();
         mod.actFailure = null;
@@ -567,15 +705,37 @@ class ClientActTest {
         start(server, name, agent, 25565);
     }
 
+    private Path runner() throws IOException {
+        Path runner = home.resolve("runner.mjs");
+        Files.writeString(runner, """
+                import { createInterface } from 'node:readline';
+                console.log('ready\\t772\\t0\\t3.2.3');
+                for await (const line of createInterface({input: process.stdin})) {
+                  const [verb, name, , auth] = line.split('\\t');
+                  if (verb === 'shutdown') break;
+                  if (verb !== 'spawn') console.log('ok\\t' + verb);
+                  else if (auth === 'offline') console.log('ok\\tspawn\\t0\\t64\\t0');
+                  else console.log('ok\\tspawn\\t0\\t64\\t0\\tBackas\\t%s');
+                }
+                process.exit(0);
+                """.formatted(StandInAgent.PLAYER_UUID));
+        return runner;
+    }
+
     private void start(VitaminMcpServer server, String name, StandInAgent agent, int port)
             throws IOException {
+        start(server, name, agent, port, home.resolve("no-runner"));
+    }
+
+    private void start(VitaminMcpServer server, String name, StandInAgent agent, int port,
+            Path runner) throws IOException {
         text(call(server, "session_start", MAPPER.createObjectNode()
                 .put("session", name)
                 .put("host", "127.0.0.1")
                 .put("port", port)
                 .put("mcpPort", agent.port())
                 .put("token", "agent-token")
-                .put("runnerJar", home.resolve("no-runner").toString())));
+                .put("runnerJar", runner.toString())));
     }
 
     private static JsonNode act(VitaminMcpServer server, String steps) {

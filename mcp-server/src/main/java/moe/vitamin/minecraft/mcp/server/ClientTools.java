@@ -95,13 +95,15 @@ final class ClientTools {
     private static final String READ_ONLY = "read_only";
     private static final Set<String> BY_UUID =
             Set.of(ClientPairing.UUID, ClientPairing.UUID_AND_ADDRESS);
-    private static final Set<String> NO_ANSWER = Set.of(ClientLink.NO_CLIENT,
-            ClientError.TIMEOUT.wire(), ClientError.TOO_LARGE.wire(), ClientError.INTERNAL.wire());
+    private static final Set<String> BEFORE_ANY_INPUT = Set.of(ClientLink.WIRE_MISMATCH,
+            ClientError.BAD_REQUEST.wire(), ClientError.UNAUTHORIZED.wire(),
+            ClientError.ORIGIN_NOT_ALLOWED.wire(), ClientError.HOST_NOT_ALLOWED.wire(),
+            ClientError.NOT_FOUND.wire(), ClientError.BUSY.wire());
     private static final Set<String> ABOUT_A_STEP = Set.of(
             ClientError.TARGET_MISMATCH.wire(), ClientError.INPUT_IGNORED.wire());
     private static final String ADD_THE_SERVER = "Usually the user has to add the server to "
             + "allowed-servers in the mod's config file, config/vitaminmcp-client.properties in "
-            + "the game folder.";
+            + "the game folder: ask them, and do not change that file for them.";
     private static final int SYNC_TICKS = 2;
     private static final int SYNC_TIMEOUT_MILLIS = 5_000;
     private static final int MAX_SCREEN_CHARS = 200;
@@ -369,9 +371,9 @@ final class ClientTools {
         Fit fit = near.isEmpty() ? fits.get(0) : near.get(0);
         ClientHello hello = fit.client().hello();
         ClientPairing.Decision decision = fit.decision();
-        String unheard = whoseAgentWasNotAsked(hello, decision, asked);
+        String doubt = whyItMayBeSomeoneElse(fit.client(), decision, asked, found);
         boolean paired = decision.session() != null && BY_UUID.contains(decision.pairedBy())
-                && fit.on(wanted) && unheard == null;
+                && fit.on(wanted) && doubt == null;
 
         List<String> reasons = new ArrayList<>();
         if (!hello.features().contains(ClientHello.FEATURE_ACT)) {
@@ -383,7 +385,7 @@ final class ClientTools {
             reasons.add(ClientError.CONTROL_DISABLED.wire() + ": " + CONTROL_IS_OFF);
         }
         if (!paired) {
-            reasons.add(whyNotPaired(asked, hello, decision, unheard));
+            reasons.add(whyNotPaired(asked, hello, decision, doubt));
         }
         String agent = paired ? decision.session()
                 : !wanted.isEmpty() ? wanted
@@ -410,19 +412,45 @@ final class ClientTools {
                 + why.substring(why.indexOf(": ") + 2);
     }
 
-    private static String whoseAgentWasNotAsked(
-            ClientHello hello, ClientPairing.Decision decision, Asked asked) {
-        if (decision.session() == null
-                || isAt(hello, decision.session(), asked.sessions().get(decision.session()))) {
+    private static String whyItMayBeSomeoneElse(ClientLink.Client client,
+            ClientPairing.Decision decision, Asked asked, ClientLink.Discovery found) {
+        ClientHello hello = client.hello();
+        String session = decision.session();
+        if (session == null || hello.player() == null
+                || isAt(hello, session, asked.sessions().get(session))) {
             return null;
         }
-        return asked.failures().keySet().stream()
-                .filter(name -> isAt(hello, name, asked.sessions().get(name)))
-                .findFirst().orElse(null);
+        for (String name : asked.failures().keySet()) {
+            if (isAt(hello, name, asked.sessions().get(name))) {
+                return "the game is connected to the address of session '" + name + "', whose "
+                        + "agent could not be asked.";
+            }
+        }
+        String elsewhere = "the game is not connected to the address of session '" + session
+                + "', and ";
+        for (Map.Entry<String, Session> each : asked.sessions().entrySet()) {
+            if (each.getValue().hadBotPlaying(hello.player())) {
+                return elsewhere + "session '" + each.getKey() + "' has had a bot with the same "
+                        + "player, so the one its agent sees may be the bot. Open a session for "
+                        + "the server the game is on, and give bots other names.";
+            }
+        }
+        for (ClientLink.Client other : found.clients()) {
+            ClientHello.Player player = other.hello().player();
+            boolean hidden = disallowed(other.hello());
+            if (!other.hello().instanceId().equals(hello.instanceId()) && (hidden
+                    || player != null && player.uuid().equalsIgnoreCase(hello.player().uuid()))) {
+                return elsewhere + "client '" + other.hello().instanceId() + "' "
+                        + (hidden ? "does not say who its player is" : "has the same player")
+                        + ", so the one the agent sees may be that. Open a session for the server "
+                        + "the game is on, or ask the user to close the other game.";
+            }
+        }
+        return null;
     }
 
     private static String whyNotPaired(Asked asked, ClientHello hello,
-            ClientPairing.Decision decision, String unheard) {
+            ClientPairing.Decision decision, String doubt) {
         if (disallowed(hello)) {
             return ClientError.SERVER_NOT_ALLOWED.wire() + ": the game is on a server its mod does "
                     + "not allow. " + ADD_THE_SERVER;
@@ -436,9 +464,8 @@ final class ClientTools {
         } else if (!decision.ambiguous().isEmpty()) {
             why = "the agents of sessions " + decision.ambiguous() + " all have its player online, "
                     + "so which server it is on cannot be told.";
-        } else if (unheard != null) {
-            why = "the game is connected to the address of session '" + unheard + "', whose agent "
-                    + "could not be asked.";
+        } else if (doubt != null) {
+            why = doubt;
         } else if (decision.session() != null) {
             why = "it plays on session '" + decision.session() + "', not on '" + asked.session()
                     + "'.";
@@ -458,17 +485,24 @@ final class ClientTools {
                 ClientReport.printable(failed.getMessage(), MAX_MESSAGE_CHARS)) + ".";
         ActFailure act = failed.act();
         if (act == null) {
-            return said + (NO_ANSWER.contains(failed.code())
-                    ? " How far the steps got cannot be told. Look with client_inspect before "
-                            + "doing any of them again."
-                    : " Nothing was pressed.");
+            return said + (BEFORE_ANY_INPUT.contains(failed.code())
+                    ? " Nothing was pressed."
+                    : " How far the steps got cannot be told. Look with client_inspect before "
+                            + "doing any of them again.");
         }
         int done = Math.min(act.results().size(), plan.inputs().size());
-        if (done == 0 && act.ticks() == 0 && !ABOUT_A_STEP.contains(failed.code())) {
-            return said + " Nothing was pressed.";
-        }
         int step = plan.actionAt(done);
         int all = plan.actions().size();
+        if (done == 0 && act.ticks() == 0 && !ABOUT_A_STEP.contains(failed.code())) {
+            return said + (BEFORE_ANY_INPUT.contains(failed.code())
+                    ? " Nothing was pressed."
+                    : " Whether " + (named
+                                    ? "step 1 of " + all + " ('" + plan.actions().get(0) + "')"
+                                    : "it")
+                            + " was pressed cannot be told"
+                            + (all == 1 ? "" : "; the steps after it were not")
+                            + ". client_inspect shows what the game shows now.");
+        }
         String partly = plan.of(step, act.results()).isEmpty() ? "" : " Of this step, "
                 + inputs(plan, step, done) + " was already done.";
         if (!named) {
@@ -531,8 +565,7 @@ final class ClientTools {
             public Acted act(String client, JsonNode step) {
                 ShotPictures pictures = new ShotPictures(store);
                 ClientActions.Plan plan = ClientActions.one(step, pictures);
-                Asked asked = asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session,
-                        true, sessions);
+                Asked asked = asked(client, session, true, sessions);
                 if (hold == null) {
                     hold = control.open(call);
                 }
@@ -576,7 +609,8 @@ final class ClientTools {
     private Asked asked(String client, String session, boolean onlyPaired,
             Map<String, Session> sessions) {
         remembered.values().removeIf(pair -> !sessions.containsValue(pair.identity()));
-        return new Asked(client, session, onlyPaired, sessions, new LinkedHashMap<>());
+        return new Asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session, onlyPaired,
+                sessions, new LinkedHashMap<>());
     }
 
     private static <T> T said(Supplier<T> work) {

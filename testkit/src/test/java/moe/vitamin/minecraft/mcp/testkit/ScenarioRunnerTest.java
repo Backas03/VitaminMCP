@@ -117,6 +117,10 @@ class ScenarioRunnerTest {
                     refused.getMessage());
             assertTrue(refused.getMessage().contains("Nothing was run"), refused.getMessage());
             assertTrue(refused.getMessage().contains("read-only: false"), refused.getMessage());
+            assertTrue(refused.getMessage().contains("Only the person who runs the server"),
+                    refused.getMessage());
+            assertTrue(refused.getMessage().contains("do not change that file for them"),
+                    refused.getMessage());
             assertEquals(List.of(), calls, step);
             assertEquals(List.of(), client.asked, step);
         }
