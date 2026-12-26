@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.mixin.KeyRoutesAccessor;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Camera;
@@ -37,8 +38,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 final class FakeMinecraft implements AutoCloseable {
-
-    static final String VERSION = System.getProperty("client.minecraft.version");
 
     final Minecraft game;
     final MouseHandler mouse;
@@ -91,7 +90,7 @@ final class FakeMinecraft implements AutoCloseable {
     static void load() throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        if (VERSION.equals("26.1.2")) {
+        if (GameVersion.atLeast("26.1")) {
             GameObjects.set(BuiltInRegistries.ITEM.wrapAsHolder(Items.DIAMOND), "components", DataComponentMap.EMPTY);
         }
     }
@@ -124,7 +123,7 @@ final class FakeMinecraft implements AutoCloseable {
 
     void route(KeyMapping mapping) {
         KeyRoutesAccessor.vitaminmcp$routes().put(InputConstants.getKey(mapping.saveString()),
-                VERSION.equals("26.1.2") ? List.of(mapping) : mapping);
+                GameVersion.atLeast("1.21.11") ? List.of(mapping) : mapping);
     }
 
     static KeyMapping mapping(String name, String key) {
@@ -135,7 +134,7 @@ final class FakeMinecraft implements AutoCloseable {
             throws ReflectiveOperationException {
         ToggleKeyMapping mapping = named(ToggleKeyMapping.class, name, key);
         GameObjects.set(mapping, "needsToggle", toggles);
-        if (VERSION.equals("26.1.2")) {
+        if (GameVersion.atLeast("1.21.11")) {
             GameObjects.set(mapping, "shouldRestore", true);
         }
         return mapping;

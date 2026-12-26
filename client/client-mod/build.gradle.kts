@@ -21,9 +21,35 @@ abstract class MarkerClientTask @Inject constructor() : ClientProductionRunTask(
 }
 
 val sharedSource = layout.projectDirectory.dir("shared/src")
+val groupsDirectory = layout.projectDirectory.dir("groups")
 val contractSource = layout.projectDirectory.dir("../../contract/src")
 val contractPackage = "moe/vitamin/minecraft/mcp/contract"
 val markerSpec = layout.projectDirectory.file("../test-pack/marker-spec.json").asFile
+val versionRules = layout.projectDirectory.file("../../build-logic/src/main/kotlin/vitaminmcp.java-conventions.gradle.kts")
+val releaseVersion = Regex("^version = \"(.+)\"", RegexOption.MULTILINE)
+    .find(providers.fileContents(versionRules).asText.get())?.groupValues?.get(1)
+    ?: throw GradleException("${versionRules.asFile} names no version")
+
+val checkOverlays = tasks.register("checkOverlays") {
+    group = "verification"
+    description = "Fails when one file has equal copies in shared, a group or a version."
+    val root = layout.projectDirectory.asFile
+    val layers = files(sharedSource) + files(listOf("groups", "versions").flatMap { folder ->
+        root.resolve(folder).listFiles().orEmpty().map { it.resolve("src") }.filter { it.isDirectory }
+    })
+    inputs.files(layers).withPathSensitivity(PathSensitivity.RELATIVE)
+    doLast {
+        val copies = layers.files.sorted()
+            .flatMap { layer -> layer.walk().filter { it.isFile }.map { it.relativeTo(layer).invariantSeparatorsPath to it } }
+            .groupBy({ it.first }, { it.second })
+            .values.flatMap { files -> files.groupBy { it.readText().replace("\r\n", "\n") }.values }
+            .filter { it.size > 1 }
+        if (copies.isNotEmpty()) {
+            throw GradleException("Equal copies of one file; keep it once, in a folder under groups:\n"
+                + copies.joinToString("\n") { files -> files.joinToString(" = ") { it.relativeTo(root).invariantSeparatorsPath } })
+        }
+    }
+}
 
 subprojects {
     val minecraftVersion = name
@@ -34,10 +60,14 @@ subprojects {
     apply(plugin = if (obfuscated) "net.fabricmc.fabric-loom-remap" else "net.fabricmc.fabric-loom")
 
     group = "moe.vitamin.minecraft.mcp"
-    version = "0.1.0"
+    version = releaseVersion
 
     extensions.configure<BasePluginExtension> {
         archivesName = "vitaminmcp-client-mod-$minecraftVersion"
+    }
+
+    tasks.withType<AbstractArchiveTask>().configureEach {
+        archiveVersion = ""
     }
 
     extensions.configure<JavaPluginExtension> {
@@ -58,18 +88,29 @@ subprojects {
         "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
     }
 
-    fun overlay(shared: SourceDirectorySet, local: File, sharedRoot: File) {
-        shared.srcDir(sharedRoot)
-        shared.exclude { element ->
-            !element.isDirectory
-                && element.file.startsWith(sharedRoot)
-                && local.resolve(element.path).exists()
+    val groups = findProperty("client.groups")?.toString().orEmpty()
+        .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        .map { group ->
+            groupsDirectory.dir("$group/src").asFile.also {
+                if (!it.isDirectory) {
+                    throw GradleException("versions/$minecraftVersion names the group $group, and groups/$group/src is not there")
+                }
+            }
+        }
+    val layers = listOf(sharedSource.asFile) + groups + file("src")
+
+    fun overlay(sources: SourceDirectorySet, kind: String) {
+        val roots = layers.map { it.resolve(kind) }
+        sources.setSrcDirs(roots)
+        sources.exclude { element ->
+            val last = roots.lastOrNull { it.resolve(element.path).isFile }
+            last != null && !element.isDirectory && !element.file.startsWith(last)
         }
     }
 
     extensions.configure<SourceSetContainer> {
         named("main") {
-            overlay(java, file("src/main/java"), sharedSource.dir("main/java").asFile)
+            overlay(java, "main/java")
             val contractRoot = contractSource.dir("main/java").asFile
             java.srcDir(contractRoot)
             java.exclude { element ->
@@ -78,10 +119,10 @@ subprojects {
                     && !element.path.startsWith("$contractPackage/client/")
                     && element.path != "$contractPackage/LocalHandshake.java"
             }
-            overlay(resources, file("src/main/resources"), sharedSource.dir("main/resources").asFile)
+            overlay(resources, "main/resources")
         }
         named("test") {
-            overlay(java, file("src/test/java"), sharedSource.dir("test/java").asFile)
+            overlay(java, "test/java")
         }
     }
 
@@ -97,12 +138,16 @@ subprojects {
             "minecraft" to minecraftVersion,
             "java" to javaRelease.toString(),
             "loader" to loaderVersion,
+            "mixins" to JsonOutput.toJson(layers.flatMap { layer ->
+                layer.resolve("main/resources").list().orEmpty().filter { it.endsWith(".mixins.json") }
+            }.distinct().sorted()),
         )
         inputs.properties(values)
         filesMatching(listOf("fabric.mod.json", "vitaminmcp-client*.mixins.json")) { expand(values) }
     }
 
     tasks.withType<Test>().configureEach {
+        dependsOn(checkOverlays)
         useJUnitPlatform()
         val fixtures = contractSource.dir("test/resources/client-wire")
         inputs.dir(fixtures).withPathSensitivity(PathSensitivity.RELATIVE)

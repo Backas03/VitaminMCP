@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.input.TextField;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -55,7 +56,7 @@ class TextFieldsTest {
         assertFalse(TextFields.typesItsOwnWay(ChatScreen.class));
         assertFalse(TextFields.typesItsOwnWay(OtherScreen.class));
         OtherField other = GameObjects.withoutConstructor(OtherField.class);
-        assertEquals(!FakeMinecraft.VERSION.equals("26.1.2"), TextFields.typesItsOwnWay(OtherField.class));
+        assertEquals(!GameVersion.atLeast("1.21.11"), TextFields.typesItsOwnWay(OtherField.class));
         focus(chat, other);
         if (TextFields.typesItsOwnWay(OtherField.class)) {
             assertSame(TextField.UNREADABLE, TextFields.receiving(chat));

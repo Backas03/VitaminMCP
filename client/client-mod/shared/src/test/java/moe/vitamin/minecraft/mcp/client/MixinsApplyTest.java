@@ -66,7 +66,7 @@ class MixinsApplyTest {
                 MultiPlayerGameMode.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
                 Font.class, ModelManager.class, KeyboardHandler.class,
-                Class.forName(System.getProperty("client.minecraft.version").equals("26.1.2")
+                Class.forName(GameVersion.atLeast("1.21.11")
                         ? "net.minecraft.util.Util$OS" : "net.minecraft.Util$OS"))) {
             for (Method method : target.getDeclaredMethods()) {
                 String name = method.getName();
@@ -82,10 +82,10 @@ class MixinsApplyTest {
                 "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
                 "staysActive", "takeOwnPong", "tick"));
-        if (!System.getProperty("client.minecraft.version").equals("1.21.1")) {
+        if (GameVersion.atLeast("1.21.3")) {
             expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
         }
-        if (System.getProperty("client.minecraft.version").equals("26.1.2")) {
+        if (GameVersion.atLeast("26.1")) {
             expected.add("dropForeignPreedit");
         }
         assertEquals(expected, found);
@@ -145,9 +145,9 @@ class MixinsApplyTest {
                 Map.entry(CreativeModeInventoryScreen.class, "CreativeSearchAccessor")).entrySet()) {
             assertTrue(implementsInvoker(hidden.getKey(), hidden.getValue()), hidden.getValue());
         }
-        assertEquals(System.getProperty("client.minecraft.version").equals("1.21.1"),
+        assertEquals(!GameVersion.atLeast("1.21.6"),
                 implementsInvoker(BookEditScreen.class, "BookEditAccessor"));
-        assertEquals(System.getProperty("client.minecraft.version").equals("26.1.2"),
+        assertEquals(GameVersion.atLeast("26.1"),
                 implementsInvoker(Minecraft.class, "PickInvoker"));
     }
 

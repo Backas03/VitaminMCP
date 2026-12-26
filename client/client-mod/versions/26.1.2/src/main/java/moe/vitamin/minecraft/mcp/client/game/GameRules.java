@@ -1,12 +1,10 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
-import moe.vitamin.minecraft.mcp.client.input.TextField;
 import moe.vitamin.minecraft.mcp.client.mixin.PickInvoker;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ToggleKeyMapping;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
@@ -50,10 +48,6 @@ final class GameRules {
                 && !range.isInRange(player, hit.getLocation())
                 ? "The entity is outside the range the held item attacks in."
                 : null;
-    }
-
-    static TextField ownField(Screen screen) {
-        return null;
     }
 
     static boolean takeToggled(ToggleKeyMapping key) {

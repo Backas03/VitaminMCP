@@ -1,12 +1,8 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
-import java.util.List;
-import moe.vitamin.minecraft.mcp.client.input.TextField;
-import moe.vitamin.minecraft.mcp.client.mixin.BookEditAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ToggleKeyMapping;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 
 final class GameRules {
@@ -30,21 +26,6 @@ final class GameRules {
 
     static String attackRefusedByItem(Minecraft minecraft, ActExpect expect) {
         return null;
-    }
-
-    static TextField ownField(Screen screen) {
-        if (!(screen instanceof BookEditAccessor book)) {
-            return null;
-        }
-        return book.vitaminmcp$signing()
-                ? TextFields.of(book.vitaminmcp$titleField(), book::vitaminmcp$title)
-                : TextFields.of(book.vitaminmcp$pageField(), () -> page(book));
-    }
-
-    private static String page(BookEditAccessor book) {
-        List<String> pages = book.vitaminmcp$pages();
-        int page = book.vitaminmcp$page();
-        return page >= 0 && page < pages.size() ? pages.get(page) : "";
     }
 
     static boolean takeToggled(ToggleKeyMapping key) {
