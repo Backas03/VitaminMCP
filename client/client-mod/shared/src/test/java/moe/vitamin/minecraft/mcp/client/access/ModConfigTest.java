@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.access;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -14,8 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ModConfigTest {
-
-    private static final ModConfig CLOSED = new ModConfig(AllowedServers.NONE, false);
 
     @TempDir
     Path game;
@@ -49,15 +48,14 @@ class ModConfigTest {
     @Test
     void allowsNothingWhenTheListIsEmpty() throws IOException {
         write("allowed-servers=\n");
-        assertEquals(CLOSED, ModConfig.load(file));
+        assertEquals(ModConfig.CLOSED, ModConfig.load(file));
     }
 
     @Test
-    void allowsNothingWhenTheListOrTheFileIsMissing() throws IOException {
-        assertEquals(CLOSED, ModConfig.load(file));
+    void allowsNothingWhenTheListIsMissing() throws IOException {
         for (String text : new String[] {"", "control=true\n"}) {
             write(text);
-            assertEquals(CLOSED, ModConfig.load(file), text);
+            assertEquals(ModConfig.CLOSED, ModConfig.load(file), text);
         }
     }
 
@@ -66,17 +64,17 @@ class ModConfigTest {
         for (String text : new String[] {"allowed-servers=localhost,http://a", "allowed-servers=localhost\ncontrol=yes",
                 "allowed-servers=\\u00zz"}) {
             write(text);
-            assertEquals(CLOSED, ModConfig.load(file), text);
+            assertEquals(ModConfig.CLOSED, ModConfig.load(file), text);
         }
         Files.write(file, new byte[] {(byte) 0xff, (byte) 0xfe, 0});
-        assertEquals(CLOSED, ModConfig.load(file));
+        assertEquals(ModConfig.CLOSED, ModConfig.load(file));
     }
 
     @Test
-    void allowsNothingWhenTheFileCannotBeRead() throws IOException {
+    void tellsAFileThatCannotBeReadFromOneThatIsWrong() throws IOException {
+        assertThrows(IOException.class, () -> ModConfig.load(file));
         Files.createDirectories(file);
-        assertEquals(CLOSED, ModConfig.load(file));
-        assertFalse(Files.isRegularFile(file));
+        assertThrows(IOException.class, () -> ModConfig.load(file));
     }
 
     private void write(String text) throws IOException {

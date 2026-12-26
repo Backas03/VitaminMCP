@@ -21,6 +21,10 @@ import org.slf4j.LoggerFactory;
 
 public final class ServerAccess {
 
+    interface Reader {
+        ModConfig read(Path file) throws IOException;
+    }
+
     private record Stamp(FileTime modified, long size) {
     }
 
@@ -29,6 +33,7 @@ public final class ServerAccess {
 
     private final Object reading = new Object();
     private final Path file;
+    private final Reader reader;
     private final Function<String, List<InetAddress>> names;
     private final Executor lookups;
 
@@ -38,12 +43,16 @@ public final class ServerAccess {
     private volatile CompletableFuture<Void> lookup = CompletableFuture.completedFuture(null);
 
     public ServerAccess(Path file, Function<String, List<InetAddress>> names, Executor lookups) {
+        this(file, ModConfig::load, names, lookups);
+    }
+
+    ServerAccess(Path file, Reader reader, Function<String, List<InetAddress>> names, Executor lookups) {
         this.file = file;
+        this.reader = reader;
         this.names = names;
         this.lookups = lookups;
         ModConfig.createIfMissing(file);
-        this.stamp = stamp();
-        this.config = ModConfig.load(file);
+        this.config = read(stamp());
     }
 
     public boolean control() {
@@ -60,8 +69,7 @@ public final class ServerAccess {
         synchronized (reading) {
             Stamp now = stamp();
             if (!Objects.equals(now, stamp)) {
-                stamp = now;
-                apply(ModConfig.load(file));
+                apply(read(now));
             } else {
                 retryUnknownNames();
             }
@@ -74,6 +82,18 @@ public final class ServerAccess {
             LOGGER.warn("The names in allowed-servers could not be looked up", failure.getCause());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private ModConfig read(Stamp now) {
+        try {
+            ModConfig read = reader.read(file);
+            stamp = now;
+            return read;
+        } catch (IOException unreadable) {
+            stamp = null;
+            LOGGER.error("No server is allowed because {} cannot be read: {}", file, unreadable.toString());
+            return ModConfig.CLOSED;
         }
     }
 
