@@ -61,11 +61,13 @@ class MixinsApplyTest {
     @Test
     void everyInjectionLandsInTheRealClasses() throws ClassNotFoundException {
         Set<String> found = new TreeSet<>();
+        Class<?> itemModels = GameVersion.atLeast("1.21.3") && !GameVersion.atLeast("1.21.4")
+                ? Class.forName("net.minecraft.client.renderer.ItemModelShaper") : ModelManager.class;
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
                 MultiPlayerGameMode.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
-                Font.class, ModelManager.class, KeyboardHandler.class,
+                Font.class, itemModels, KeyboardHandler.class,
                 Class.forName(GameVersion.atLeast("1.21.11")
                         ? "net.minecraft.util.Util$OS" : "net.minecraft.Util$OS"))) {
             for (Method method : target.getDeclaredMethods()) {
