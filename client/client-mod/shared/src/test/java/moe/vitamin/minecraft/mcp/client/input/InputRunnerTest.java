@@ -7,10 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActStep;
@@ -31,7 +33,8 @@ class InputRunnerTest {
 
     private final AtomicLong nanos = new AtomicLong(5_000);
     private final FakeHands hands = new FakeHands();
-    private final InputRunner runner = new InputRunner(hands, nanos::get);
+    private final List<CompletableFuture<Boolean>> pings = new ArrayList<>();
+    private InputRunner runner = new InputRunner(hands, nanos::get);
     private Refusal guard;
 
     @Test
@@ -577,6 +580,116 @@ class InputRunnerTest {
         hands.frames++;
         runner.tick();
         return result;
+    }
+
+    @Test
+    void aSlotAfterASlotWaitsForTheServerAndTwoTicks() {
+        CompletableFuture<RunReport> result = startAnswered(slot(11), slot(15));
+        assertEquals(List.of("point at slot 11"), hands.events);
+        hands.frames++;
+        runner.tick();
+        assertEquals(1, pings.size());
+        runner.tick();
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+        assertEquals(2, pings.size());
+        assertSecondSlotWaits(result);
+    }
+
+    @Test
+    void aSlotAlsoWaitsForTheClickOfAnEarlierRequest() {
+        CompletableFuture<RunReport> first = startAnswered(slot(11));
+        hands.frames++;
+        ticks(2);
+        done(first);
+        assertEquals(2, pings.size());
+        CompletableFuture<RunReport> second = runner.submit(answered(slot(15)));
+        runner.tick();
+        pings.getLast().complete(true);
+        assertSecondSlotWaits(second);
+
+        startAnswered(slot(16));
+        assertFalse(hands.events.contains("point at slot 16"));
+        runner.release(HOLDER);
+        runner.frame();
+        pings.get(3).complete(true);
+        ticks(SlotPause.TICKS);
+        runner.submit(answered(OTHER, slot(17)));
+        runner.tick();
+        pings.getLast().complete(true);
+        ticks(2);
+        assertEquals("point at slot 17", hands.events.getLast());
+    }
+
+    private void assertSecondSlotWaits(CompletableFuture<RunReport> result) {
+        ticks(30);
+        assertFalse(hands.events.contains("point at slot 15"));
+        pings.get(1).complete(true);
+        ticks(SlotPause.TICKS - 1);
+        assertFalse(hands.events.contains("point at slot 15"));
+        runner.tick();
+        assertEquals("point at slot 15", hands.events.getLast());
+        assertEquals(2, hands.pressed().size());
+        hands.frames++;
+        ticks(2);
+        assertEquals(4, hands.pressed().size());
+        done(result);
+    }
+
+    @Test
+    void aSlotGoesOnWhenTheServerDoesNotAnswerForTheClickBefore() {
+        for (Consumer<CompletableFuture<Boolean>> end : List.<Consumer<CompletableFuture<Boolean>>>of(
+                ping -> ping.complete(false),
+                ping -> ping.completeExceptionally(new Refusal(ClientError.SERVER_NOT_ALLOWED, "left")))) {
+            runner = new InputRunner(hands, nanos::get);
+            pings.clear();
+            hands.events.clear();
+            CompletableFuture<RunReport> result = startAnswered(slot(11), slot(15));
+            hands.frames++;
+            ticks(20);
+            assertFalse(hands.events.contains("point at slot 15"));
+            end.accept(pings.get(1));
+            runner.tick();
+            assertEquals("point at slot 15", hands.events.getLast());
+            hands.frames++;
+            ticks(2);
+            assertEquals(4, hands.pressed().size());
+            done(result);
+        }
+    }
+
+    @Test
+    void aClickThatWasCutShortIsWaitedForToo() {
+        startAnswered(slot(11));
+        hands.frames++;
+        runner.tick();
+        assertEquals(1, pings.size());
+        runner.release(HOLDER);
+        runner.frame();
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+        assertEquals(2, pings.size());
+    }
+
+    private CompletableFuture<RunReport> startAnswered(ActStep... steps) {
+        CompletableFuture<RunReport> result = runner.submit(answered(steps));
+        runner.tick();
+        pings.getLast().complete(true);
+        ticks(2);
+        return result;
+    }
+
+    private InputOrder answered(ActStep... steps) {
+        return answered(HOLDER, steps);
+    }
+
+    private InputOrder answered(String holder, ActStep... steps) {
+        return new InputOrder(holder, 0, nanos.get(), List.of(steps), null, null, () -> guard, () -> {
+            pings.add(new CompletableFuture<>());
+            return pings.getLast();
+        });
+    }
+
+    private static ActStep slot(int number) {
+        return new ActStep.Slot(number, CLICK, List.of());
     }
 
     @Test

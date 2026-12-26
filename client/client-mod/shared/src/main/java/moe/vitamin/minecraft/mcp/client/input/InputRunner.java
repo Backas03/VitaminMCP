@@ -19,6 +19,7 @@ public final class InputRunner {
     private final Hands hands;
     private final LongSupplier nanos;
     private final Lease lease;
+    private final SlotPause pause = new SlotPause();
 
     private Run current;
 
@@ -65,6 +66,7 @@ public final class InputRunner {
     }
 
     public void tick() {
+        pause.tick();
         advance(true);
     }
 
@@ -122,7 +124,7 @@ public final class InputRunner {
         private boolean finished() {
             if (steps == null) {
                 if (caughtUp()) {
-                    InputSteps started = new InputSteps(hands, order);
+                    InputSteps started = new InputSteps(hands, order, pause);
                     steps = started;
                     hands.take(order.holder());
                 }

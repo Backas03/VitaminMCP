@@ -218,10 +218,8 @@ public final class GameHands implements Hands {
         List<KeyMapping> routes = KeyRoutes.of(key);
         KeyMapping action = action(name);
         if (action != null && !routes.contains(action)) {
-            throw ignored(name + " shares its key with " + (routes.isEmpty() ? "another action"
-                    : String.join(" and ", routes.stream().map(KeyMapping::getName).toList()))
-                    + ", and the game gives the key to that one. "
-                    + "Ask the person at the game to change one of them in the controls.");
+            throw shared(name, routes.isEmpty() ? "another action"
+                    : String.join(" and ", routes.stream().map(KeyMapping::getName).toList()));
         }
         if (routes.contains(minecraft.options.keyAttack)) {
             requireAttack(minecraft, expect);
@@ -483,6 +481,8 @@ public final class GameHands implements Hands {
             throw ignored("A text field takes the keys now, so " + name + " would not reach the slot.");
         } else if (bound(minecraft.options.keyInventory, key)) {
             throw ignored(name + " shares its key with the inventory key, which closes the screen instead.");
+        } else if (drops && bound(minecraft.options.keyPickItem, key)) {
+            throw shared(name, minecraft.options.keyPickItem.getName());
         } else if (drops && !slot.hasItem()) {
             throw ignored("Slot " + number + " is empty, so there is nothing to drop.");
         }
@@ -490,6 +490,11 @@ public final class GameHands implements Hands {
             throw ignored("The cursor holds an item, and until it is put down the game ignores " + name
                     + " on a slot.");
         }
+    }
+
+    private static Refusal shared(String name, String other) {
+        return ignored(name + " shares its key with " + other + ", and the game gives the key to that one. "
+                + "Ask the person at the game to change one of them in the controls.");
     }
 
     private static boolean bound(KeyMapping mapping, String key) {

@@ -17,14 +17,17 @@ final class InputSteps {
 
     private final Hands hands;
     private final InputOrder order;
+    private final SlotPause pause;
     private final Set<String> held = new LinkedHashSet<>();
 
     private int ticks = -1;
     private String looked;
+    private String clicking;
 
-    InputSteps(Hands hands, InputOrder order) {
+    InputSteps(Hands hands, InputOrder order, SlotPause pause) {
         this.hands = hands;
         this.order = order;
+        this.pause = pause;
         for (ActStep step : order.steps()) {
             String name = switch (step) {
                 case ActStep.Press press -> press.key();
@@ -101,6 +104,12 @@ final class InputSteps {
     private void release(String key) {
         held.remove(key);
         hands.key(key, false, Modifiers.of(held));
+        if (key.equals(clicking)) {
+            clicking = null;
+            if (order.sync() != null) {
+                pause.clicked(order.sync().get());
+            }
+        }
     }
 
     private List<String> press(List<String> modifiers, String key) {
@@ -388,6 +397,9 @@ final class InputSteps {
             String key = bound(step.key());
             hands.requireInput();
             if (movedAt < 0) {
+                if (!pause.over()) {
+                    return false;
+                }
                 hands.pointAtSlot(step.slot());
                 movedAt = hands.framesDrawn();
                 return false;
@@ -398,6 +410,7 @@ final class InputSteps {
             hands.requireSlot(step.slot(), step.key(), key);
             if (!hands.clickedJustNow(step.slot(), key)) {
                 at = new ActTarget(null, null, null, null, step.slot(), null);
+                clicking = key;
                 pressed = press(step.modifiers(), key);
                 hands.requireSlotClicked(step.slot(), key);
             }
