@@ -1,7 +1,9 @@
 package moe.vitamin.minecraft.mcp.contract.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
@@ -15,7 +17,9 @@ import java.nio.file.attribute.UserPrincipal;
 import java.nio.file.attribute.UserPrincipalLookupService;
 import java.nio.file.attribute.UserPrincipalNotFoundException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,47 +55,97 @@ class OwnerOnlyTest {
     }
 
     @Test
-    void anAccountItsDomainDoesNotKnowIsFoundByNameAlone() throws IOException {
-        Accounts accounts = new Accounts("kim");
-        assertEquals("kim", OwnerOnly.user(accounts, "OFFICE", "kim").getName());
-        assertEquals(List.of("OFFICE\\kim", "kim"), accounts.asked);
-
-        Accounts domain = new Accounts("OFFICE\\kim", "kim");
-        assertEquals("OFFICE\\kim", OwnerOnly.user(domain, "OFFICE", "kim").getName());
-        assertEquals("kim", OwnerOnly.user(domain, " ", "kim").getName());
-        assertEquals("kim", OwnerOnly.user(domain, null, "kim").getName());
-        assertEquals(List.of("OFFICE\\kim", "kim", "kim"), domain.asked);
+    void withoutAKnownDomainAFolderStillBelongsToThisUserAlone() throws IOException {
+        for (String domain : Arrays.asList("no-such-domain", " ", null)) {
+            Path parent = Files.createTempDirectory(home, "parent");
+            Path directory = parent.resolve("clients");
+            if (newFilesBelongToAGroup()) {
+                assertThrows(IOException.class, () -> OwnerOnly.createDirectory(directory, domain));
+                assertEquals(List.of(), children(parent));
+                continue;
+            }
+            OwnerOnly.createDirectory(directory, domain);
+            assertPrivate(directory, "rwx------");
+            assertPrivate(OwnerOnly.createTempFile(directory, "a", ".tmp"), "rw-------");
+            assertEquals(List.of(directory), children(parent));
+        }
     }
 
     @Test
-    void anAccountNobodyKnowsIsAnError() {
-        Accounts accounts = new Accounts();
-        assertThrows(UserPrincipalNotFoundException.class, () -> OwnerOnly.user(accounts, "OFFICE", "kim"));
-        assertThrows(UserPrincipalNotFoundException.class, () -> OwnerOnly.user(accounts, null, "kim"));
-        assertEquals(List.of("OFFICE\\kim", "kim", "kim"), accounts.asked);
+    void anAccountIsNeverLookedUpByItsNameAlone() throws IOException {
+        Accounts accounts = new Accounts(new Account("OFFICE\\kim"), new Account("kim"));
+        UserPrincipal owner = new Account("HOME\\kim");
+        assertEquals("OFFICE\\kim", OwnerOnly.user(accounts, "OFFICE", "kim", () -> {
+            throw new AssertionError("the domain knows this account");
+        }).getName());
+        for (String domain : Arrays.asList("ELSEWHERE", " ", null)) {
+            assertSame(owner, OwnerOnly.user(accounts, domain, "kim", () -> owner));
+        }
+        assertEquals(List.of("OFFICE\\kim", "ELSEWHERE\\kim"), accounts.asked);
+    }
+
+    @Test
+    void aGroupNeverGetsAFolder() throws IOException {
+        Accounts accounts = new Accounts(new Group("OFFICE\\users"));
+        UserPrincipal owner = new Account("OFFICE\\kim");
+        assertSame(owner, OwnerOnly.user(accounts, "OFFICE", "users", () -> owner));
+
+        UserPrincipal administrators = new Group("BUILTIN\\Administrators");
+        for (String domain : Arrays.asList("OFFICE", "ELSEWHERE", null)) {
+            IOException refused = assertThrows(IOException.class,
+                    () -> OwnerOnly.user(accounts, domain, "users", () -> administrators));
+            assertTrue(refused.getMessage().contains("BUILTIN\\Administrators"), refused.getMessage());
+        }
+    }
+
+    private static class Account implements UserPrincipal {
+        private final String name;
+
+        private Account(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+    }
+
+    private static final class Group extends Account implements GroupPrincipal {
+        private Group(String name) {
+            super(name);
+        }
     }
 
     private static final class Accounts extends UserPrincipalLookupService {
-        private final List<String> known;
+        private final List<Account> known;
         private final List<String> asked = new ArrayList<>();
 
-        private Accounts(String... known) {
+        private Accounts(Account... known) {
             this.known = List.of(known);
         }
 
         @Override
         public UserPrincipal lookupPrincipalByName(String name) throws IOException {
             asked.add(name);
-            if (!known.contains(name)) {
-                throw new UserPrincipalNotFoundException(name);
-            }
-            return () -> name;
+            return known.stream().filter(account -> account.getName().equals(name)).findFirst()
+                    .orElseThrow(() -> new UserPrincipalNotFoundException(name));
         }
 
         @Override
         public GroupPrincipal lookupPrincipalByGroupName(String group) {
             throw new UnsupportedOperationException();
         }
+    }
+
+    private static List<Path> children(Path folder) throws IOException {
+        try (Stream<Path> children = Files.list(folder)) {
+            return children.toList();
+        }
+    }
+
+    private boolean newFilesBelongToAGroup() throws IOException {
+        return !posix() && Files.getOwner(Files.createTempFile(home, "mine", ".tmp")) instanceof GroupPrincipal;
     }
 
     private boolean posix() {

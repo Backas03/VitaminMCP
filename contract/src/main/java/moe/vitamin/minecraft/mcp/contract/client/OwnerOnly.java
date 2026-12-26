@@ -11,6 +11,7 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
@@ -24,11 +25,19 @@ public final class OwnerOnly {
     private static final Set<PosixFilePermission> DIRECTORY = PosixFilePermissions.fromString("rwx------");
     private static final Set<PosixFilePermission> FILE = PosixFilePermissions.fromString("rw-------");
 
+    interface NewFile {
+        UserPrincipal owner() throws IOException;
+    }
+
     private OwnerOnly() {
     }
 
     public static void createDirectory(Path directory) throws IOException {
-        Files.createDirectories(directory.toAbsolutePath().getParent());
+        createDirectory(directory, System.getenv("USERDOMAIN"));
+    }
+
+    static void createDirectory(Path directory, String domain) throws IOException {
+        Path parent = Files.createDirectories(directory.toAbsolutePath().getParent());
         if (posix(directory)) {
             create(directory, PosixFilePermissions.asFileAttribute(DIRECTORY));
             if (!Files.getPosixFilePermissions(directory).equals(DIRECTORY)) {
@@ -36,7 +45,9 @@ public final class OwnerOnly {
             }
             return;
         }
-        List<AclEntry> acl = List.of(everythingFor(currentUser(directory)));
+        UserPrincipal user = user(directory.getFileSystem().getUserPrincipalLookupService(),
+                domain, System.getProperty("user.name"), () -> ownerOfANewFile(parent));
+        List<AclEntry> acl = List.of(everythingFor(user));
         create(directory, new FileAttribute<List<AclEntry>>() {
             @Override
             public String name() {
@@ -80,24 +91,33 @@ public final class OwnerOnly {
                 .build();
     }
 
-    private static UserPrincipal currentUser(Path path) throws IOException {
-        return user(path.getFileSystem().getUserPrincipalLookupService(),
-                System.getenv("USERDOMAIN"), System.getProperty("user.name"));
+    static UserPrincipal user(UserPrincipalLookupService accounts, String domain, String name, NewFile file)
+            throws IOException {
+        IOException unknown = null;
+        if (domain != null && !domain.isBlank()) {
+            try {
+                UserPrincipal account = accounts.lookupPrincipalByName(domain + "\\" + name);
+                if (!(account instanceof GroupPrincipal)) {
+                    return account;
+                }
+            } catch (IOException failure) {
+                unknown = failure;
+            }
+        }
+        UserPrincipal owner = file.owner();
+        if (owner instanceof GroupPrincipal) {
+            throw new IOException("New files belong to the group " + owner.getName()
+                    + ", so no folder can be kept to one account. Run this without administrator rights.", unknown);
+        }
+        return owner;
     }
 
-    static UserPrincipal user(UserPrincipalLookupService accounts, String domain, String name) throws IOException {
-        if (domain == null || domain.isBlank()) {
-            return accounts.lookupPrincipalByName(name);
-        }
+    private static UserPrincipal ownerOfANewFile(Path folder) throws IOException {
+        Path file = Files.createTempFile(folder, "owner", ".tmp");
         try {
-            return accounts.lookupPrincipalByName(domain + "\\" + name);
-        } catch (IOException unknown) {
-            try {
-                return accounts.lookupPrincipalByName(name);
-            } catch (IOException stillUnknown) {
-                stillUnknown.addSuppressed(unknown);
-                throw stillUnknown;
-            }
+            return Files.getOwner(file, LinkOption.NOFOLLOW_LINKS);
+        } finally {
+            Files.delete(file);
         }
     }
 
