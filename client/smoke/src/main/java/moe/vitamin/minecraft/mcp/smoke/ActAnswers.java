@@ -24,7 +24,7 @@ final class ActAnswers {
     static final String ATTACK_LOCKED = "ignores attacks right now";
     static final String SERVER_REFUSED = "the server put block";
     static final String CURSOR_FULL = "cursor holds an item";
-    static final String LINK = "link";
+    static final String LINK = "tried to open a link outside the game";
     static final String PERSON = "person at the game";
     static final int LONGEST_LOCKOUT_SECONDS = 60;
     private static final Pattern SECONDS = Pattern.compile("(\\d+) (?:more )?seconds?");

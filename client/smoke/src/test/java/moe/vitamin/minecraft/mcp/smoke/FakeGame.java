@@ -381,7 +381,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                         open();
                     }
                     if (!has(Fault.THE_LINK_OPENS)) {
-                        return error("input_ignored: the game may not open a link outside itself while it is controlled");
+                        return error("input_ignored: The game tried to open a link outside the game. It was not opened.");
                     }
                 }
                 if ("vmcp-confirm".equals(label)) {
