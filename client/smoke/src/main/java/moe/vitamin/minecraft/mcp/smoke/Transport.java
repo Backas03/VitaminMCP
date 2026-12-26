@@ -7,6 +7,10 @@ interface Transport extends AutoCloseable {
 
     void run(List<String> commands);
 
+    default void together(List<String> commands) {
+        run(commands);
+    }
+
     void awaitPlayer(String name);
 
     void awaitPlayerAt(String name, double x, double y, double z);

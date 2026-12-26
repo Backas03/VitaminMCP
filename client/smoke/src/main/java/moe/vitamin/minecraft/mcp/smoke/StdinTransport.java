@@ -81,6 +81,12 @@ final class StdinTransport implements Transport {
     }
 
     @Override
+    public void together(List<String> commands) {
+        String command = String.join("; ", commands);
+        Transport.rejectFailure(command, exchange(commands));
+    }
+
+    @Override
     public void awaitPlayer(String name) {
         awaitPass("execute if entity @a[name=" + name + "]");
     }
@@ -150,10 +156,16 @@ final class StdinTransport implements Transport {
     }
 
     private List<String> exchange(String command) {
+        return exchange(List.of(command));
+    }
+
+    private List<String> exchange(List<String> commands) {
         String marker = "vitaminmcp:n" + ++sequence;
         lines.clear();
         try {
-            send(command);
+            for (String command : commands) {
+                send(command);
+            }
             send("data get storage " + marker);
         } catch (IOException e) {
             throw new SmokeException("cannot write to the server: " + e);

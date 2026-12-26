@@ -27,6 +27,7 @@ final class FakeClient implements AutoCloseable {
     volatile int quits;
     volatile String phase = "play";
     volatile boolean inWorld = true;
+    volatile boolean terrainReady = true;
     volatile boolean focused;
     volatile boolean minimized;
     volatile boolean allowed = true;
@@ -123,6 +124,7 @@ final class FakeClient implements AutoCloseable {
         Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
                 "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
         state.put("pointingAtBlock", pointingAtBlock);
+        state.put("terrainReady", terrainReady);
         state.put("screen", phase.equals("configuration") ? "Server Resource Pack" : screenTitle);
         return state;
     }

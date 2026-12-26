@@ -1,40 +1,135 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class TerrainChurnTest {
 
-    private final FakeTransport transport = new FakeTransport();
+    private final List<List<String>> batches = new ArrayList<>();
+    private final Map<String, Object> report = new LinkedHashMap<>();
+    private final FakeTransport transport = new FakeTransport() {
+        @Override
+        public void together(List<String> commands) {
+            batches.add(commands);
+            super.together(commands);
+        }
+    };
+    private FakeClient client;
 
-    private void churn() throws IOException {
-        new TerrainChurn(transport, "MarkerClient", () -> transport.log.add("settle")).beforeCaptures();
+    @BeforeEach
+    void start() throws IOException {
+        client = new FakeClient(number -> Screens.titleScreen());
+    }
+
+    @AfterEach
+    void stop() {
+        client.close();
+    }
+
+    private void churn(Duration readyWithin) throws IOException {
+        try (ClientControl control = client.control()) {
+            new TerrainChurn(transport, control, report, readyWithin, () -> transport.log.add("settle"))
+                    .beforeCaptures();
+        }
+    }
+
+    private void stopBeingReadyFrom(int change) {
+        AtomicInteger changes = new AtomicInteger();
+        transport.onCommand = command -> {
+            if (command.startsWith(firstChangedLine()) && changes.incrementAndGet() >= change) {
+                client.terrainReady = false;
+            }
+        };
+    }
+
+    private static String firstChangedLine() {
+        int y = TerrainChurn.SECTION_FLOORS.getFirst() + 8;
+        return "fill " + TerrainChurn.WEST + " " + y + " " + (TerrainChurn.NEAR + 8) + " ";
+    }
+
+    private List<List<String>> changes() {
+        return batches.subList(1, batches.size() - 2);
     }
 
     @Test
-    void takesThePlayerAwayAndBackEveryCycle() throws IOException {
-        churn();
-        assertEquals(TerrainChurn.CYCLES,
-                transport.log.stream().filter(line -> line.startsWith("tp MarkerClient 1000.0 ")).count());
-        assertEquals(TerrainChurn.CYCLES,
-                transport.log.stream().filter(line -> line.startsWith("tp MarkerClient 0.0 198.38 0.0")).count());
+    void placesTheHeavyBlocksOnceBeforeChangingThem() throws IOException {
+        churn(Duration.ofSeconds(5));
+        assertEquals(TerrainChurn.SECTION_FLOORS.size(), batches.getFirst().size());
+        assertTrue(batches.getFirst().stream().noneMatch(command -> command.endsWith(" minecraft:air")),
+                batches.getFirst().toString());
     }
 
     @Test
-    void leavesAirWhereItChangedBlocks() throws IOException {
-        churn();
-        List<String> fills = transport.log.stream().filter(line -> line.startsWith("fill ")).toList();
-        assertTrue(fills.getLast().endsWith(" minecraft:air"), fills.getLast());
+    void dirtiesEverySectionOfTheAreaInOneBatchForEveryTickOfEveryCycle() throws IOException {
+        churn(Duration.ofSeconds(5));
+        assertEquals(TerrainChurn.CYCLES * TerrainChurn.TICKS_PER_CYCLE, changes().size());
+        int rows = (TerrainChurn.FAR - TerrainChurn.NEAR + 1) / 16;
+        assertTrue(changes().stream()
+                .allMatch(batch -> batch.size() == TerrainChurn.SECTION_FLOORS.size() * rows));
     }
 
     @Test
-    void waitsForTheViewOnlyOnceThePlayerIsBack() throws IOException {
-        churn();
-        assertEquals(List.of("await position", "settle"),
-                transport.log.subList(transport.log.size() - 2, transport.log.size()));
+    void changesTheBlocksFromOneTickToTheNext() throws IOException {
+        churn(Duration.ofSeconds(5));
+        assertTrue(changes().get(0).getFirst().endsWith(TerrainChurn.HEAVY.getFirst()));
+        assertTrue(changes().get(1).getFirst().endsWith(" minecraft:air"));
+    }
+
+    @Test
+    void staysWithinTheBlockLimitOfOneFill() throws IOException {
+        churn(Duration.ofSeconds(5));
+        long blocks = (long) (TerrainChurn.EAST - TerrainChurn.WEST + 1)
+                * (TerrainChurn.FAR - TerrainChurn.NEAR + 1) * TerrainChurn.FILLED_LEVELS;
+        assertTrue(blocks <= 32768, Long.toString(blocks));
+    }
+
+    @Test
+    void recordsHowLongEveryCycleTook() throws IOException {
+        churn(Duration.ofSeconds(5));
+        List<?> cycles = (List<?>) report.get("terrainChurn");
+        assertEquals(TerrainChurn.CYCLES, cycles.size());
+        for (Object cycle : cycles) {
+            Map<String, Object> entry = Json.object(cycle);
+            assertTrue(entry.containsKey("millisUntilReady") && entry.containsKey("changeMillis"),
+                    entry.toString());
+            assertTrue((long) entry.get("framesDuringChanges") > 0, entry.toString());
+        }
+    }
+
+    @Test
+    void namesTheCycleAfterWhichTheTerrainNeverFinishes() {
+        stopBeingReadyFrom(2 * TerrainChurn.TICKS_PER_CYCLE + 1);
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofMillis(500)));
+        assertTrue(failure.getMessage().startsWith("the terrain verdict never finishes after cycle 3"),
+                failure.getMessage());
+    }
+
+    @Test
+    void clearsEveryBlockItPlacedWhenItFails() {
+        stopBeingReadyFrom(1);
+        assertThrows(SmokeException.class, () -> churn(Duration.ofMillis(500)));
+        List<List<String>> clearing = batches.subList(batches.size() - 2, batches.size());
+        assertTrue(clearing.stream().flatMap(List::stream).allMatch(command -> command.endsWith(" minecraft:air")),
+                clearing.toString());
+        assertEquals(TerrainChurn.SECTION_FLOORS.size(), clearing.getFirst().size());
+    }
+
+    @Test
+    void waitsForTheViewOnlyOnceTheBlocksAreGone() throws IOException {
+        churn(Duration.ofSeconds(5));
+        assertEquals("settle", transport.log.getLast());
+        assertTrue(batches.getLast().getFirst().endsWith(" minecraft:air"));
     }
 }

@@ -76,13 +76,14 @@ class SmokeRunTest {
         try (FakeClient client = new FakeClient(number -> Screens.normal(transport.shown));
                 ClientControl control = client.control()) {
             transport.onCommand = command -> {
-                if (terrainStaysUnready && command.startsWith("tp MarkerClient 1000.0 ")) {
+                if (terrainStaysUnready && command.startsWith("fill " + TerrainChurn.WEST + " ")) {
                     client.settled = false;
                 }
             };
             SmokeRun run = new SmokeRun(spec, transport, control, out, () -> true,
                     new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)));
-            return run.run(2, new TerrainChurn(transport, "MarkerClient", run::warmUpAgain));
+            return run.run(2, new TerrainChurn(transport, control, run.report(), Duration.ofSeconds(5),
+                    run::warmUpAgain));
         }
     }
 
