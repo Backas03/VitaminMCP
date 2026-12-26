@@ -419,7 +419,7 @@ final class SessionTools {
             throw new IllegalArgumentException("bot_spawn needs 'name'.");
         }
         Session session = require(args);
-        requireWritable(session.readOnly());
+        requireWritable(session.whyReadOnly());
         refuseIfAlreadyOnline(session, name);
 
         try {
@@ -693,12 +693,9 @@ final class SessionTools {
     }
 
     /** The documented read-only boundary also covers player joins and bot actions. */
-    static void requireWritable(boolean readOnly) {
-        if (readOnly) {
-            throw new IllegalStateException(
-                    "Bot actions are unavailable: this agent is running read-only. Set "
-                            + "'read-only: false' in config.yml and restart the server to allow "
-                            + "players or scenarios to change it.");
+    static void requireWritable(String whyReadOnly) {
+        if (whyReadOnly != null) {
+            throw new IllegalStateException(whyReadOnly);
         }
     }
 

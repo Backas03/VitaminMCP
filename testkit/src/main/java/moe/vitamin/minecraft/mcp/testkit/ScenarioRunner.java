@@ -27,22 +27,26 @@ public final class ScenarioRunner {
     /** Long enough for a short walk, but finite so an impossible route names its failure. */
     private static final long DEFAULT_MOVE_TIMEOUT_MILLIS = Duration.ofSeconds(30).toMillis();
 
+    public static final String READ_ONLY = "Bot actions are unavailable: this agent is running "
+            + "read-only. Set 'read-only: false' in config.yml and restart the server to allow "
+            + "players or scenarios to change it.";
+
     private final BotSource bots;
     private final AgentClient agent;
     private final ClientSteps clients;
-    private final boolean readOnly;
+    private final String whyReadOnly;
 
     public ScenarioRunner(BotRunner bots, AgentClient agent) {
         this(() -> bots, agent,
-                ClientSteps.unavailable("this run has no real client to use"), false);
+                ClientSteps.unavailable("this run has no real client to use"), null);
     }
 
     public ScenarioRunner(
-            BotSource bots, AgentClient agent, ClientSteps clients, boolean readOnly) {
+            BotSource bots, AgentClient agent, ClientSteps clients, String whyReadOnly) {
         this.bots = bots;
         this.agent = agent;
         this.clients = clients;
-        this.readOnly = readOnly;
+        this.whyReadOnly = whyReadOnly;
     }
 
     public ScenarioResult run(String scenarioJson) {
@@ -58,7 +62,7 @@ public final class ScenarioRunner {
                     0, "parse", "a scenario is an array of steps", "")));
         }
 
-        if (readOnly) {
+        if (whyReadOnly != null) {
             refuseUnlessOnlyReading(steps);
         }
 
@@ -118,15 +122,13 @@ public final class ScenarioRunner {
             "wait_for", "assert_block", "assert_player", "assert_inventory", "assert_event",
             "screenshot", "client_settled", "client_pack_loaded", "client_screen_open");
 
-    private static void refuseUnlessOnlyReading(JsonNode steps) {
+    private void refuseUnlessOnlyReading(JsonNode steps) {
         int index = 0;
         for (JsonNode step : steps) {
             index++;
             String action = step.path("action").asText("");
             if (!ONLY_READING.contains(action)) {
-                throw new IllegalStateException("Bot actions are unavailable: this agent is "
-                        + "running read-only. Set 'read-only: false' in config.yml and restart "
-                        + "the server to allow players or scenarios to change it. Nothing was "
+                throw new IllegalStateException(whyReadOnly + " Nothing was "
                         + "run: step " + index + " ('" + action + "') is not one of the steps "
                         + "that only read, " + ONLY_READING.stream().sorted().toList() + ".");
             }

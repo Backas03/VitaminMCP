@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.bot.spi.ClientMessage;
 import moe.vitamin.minecraft.mcp.bot.spi.ClientView;
+import moe.vitamin.minecraft.mcp.testkit.ScenarioRunner;
 import org.junit.jupiter.api.Test;
 
 class SessionToolsTest {
@@ -140,10 +141,11 @@ class SessionToolsTest {
     @Test
     void readOnlyModeRejectsBotMutationAtTheOuterServer() {
         IllegalStateException rejected = assertThrows(
-                IllegalStateException.class, () -> SessionTools.requireWritable(true));
+                IllegalStateException.class,
+                () -> SessionTools.requireWritable(ScenarioRunner.READ_ONLY));
 
         assertTrue(rejected.getMessage().contains("read-only"));
-        SessionTools.requireWritable(false);
+        SessionTools.requireWritable(null);
     }
 
     @Test

@@ -108,7 +108,7 @@ public final class MatrixRunner {
                     AgentClient agent = new AgentClient("127.0.0.1", agentPort, token);
                     ScenarioResult result = new ScenarioRunner(bots, agent,
                             ClientSteps.unavailable("a matrix run has no real client to use"),
-                            false).run(scenario);
+                            null).run(scenario);
                     return new MatrixResult.VersionOutcome(
                             entry.id(), result.passed(), result.describe(), result);
                 }

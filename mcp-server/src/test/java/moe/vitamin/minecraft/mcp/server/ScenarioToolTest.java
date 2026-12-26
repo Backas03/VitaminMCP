@@ -360,10 +360,74 @@ class ScenarioToolTest {
             assertTrue(refused.toString().contains("step 2 ('" + action + "')"),
                     refused.toString());
         }
-        assertEquals(List.of(), agent.calls);
+        assertEquals(List.of("server_info {}", "server_info {}", "server_info {}"), agent.calls);
         assertEquals(List.of(), mod.requests);
         assertTrue(call(server, "bot_spawn", MAPPER.createObjectNode().put("name", "Tester1"))
                 .path("isError").asBoolean());
+    }
+
+    @Test
+    void anAgentThatTurnedReadOnlyOrBackIsBelievedAtTheNextCall() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInAgent agent = agent();
+        start(server, agent, runner());
+        String writes = "[{\"action\":\"console\",\"command\":\"say hi\"}]";
+
+        for (boolean readOnly : new boolean[] {false, true, false}) {
+            agent.readOnly = readOnly;
+            agent.calls.clear();
+            JsonNode scenario = run(server, writes);
+            JsonNode spawn = call(server, "bot_spawn",
+                    MAPPER.createObjectNode().put("name", "Tester1"));
+
+            assertEquals(readOnly, scenario.path("isError").asBoolean(), scenario.toString());
+            assertEquals(readOnly, spawn.path("isError").asBoolean(), spawn.toString());
+            assertEquals(!readOnly, agent.asked("command_exec"));
+            if (readOnly) {
+                assertTrue(scenario.toString().contains("running read-only"));
+                assertTrue(spawn.toString().contains("running read-only"));
+            }
+        }
+    }
+
+    @Test
+    void aScenarioKeepsTheModeItStartedWith() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInAgent agent = agent();
+        start(server, agent, home.resolve("no-runner"));
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.during = path -> agent.readOnly = true;
+        String scenario = "[{\"action\":\"client_settled\"},"
+                + "{\"action\":\"console\",\"command\":\"say hi\"}]";
+
+        assertTrue(text(run(server, scenario)).path("passed").asBoolean());
+        assertTrue(run(server, scenario).path("isError").asBoolean());
+    }
+
+    @Test
+    void anAgentThatCannotSayItsModeIsTreatedAsReadOnlyForThatReason() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInAgent agent = agent();
+        start(server, agent, runner());
+
+        for (boolean broken : new boolean[] {true, false}) {
+            agent.broken = broken ? Set.of("server_info") : Set.of();
+            agent.readOnly = null;
+            agent.calls.clear();
+            for (JsonNode refused : List.of(
+                    run(server, "[{\"action\":\"console\",\"command\":\"stop\"}]"),
+                    call(server, "bot_spawn", MAPPER.createObjectNode().put("name", "Tester1")))) {
+                String said = refused.toString();
+                assertTrue(refused.path("isError").asBoolean(), said);
+                assertTrue(said.contains("the agent did not say whether it still allows them"),
+                        said);
+                assertTrue(said.contains(broken ? "HTTP 500" : "has no 'readOnly'"), said);
+                assertFalse(said.contains("running read-only"), said);
+            }
+            assertFalse(agent.asked("command_exec"));
+            assertTrue(text(run(server, "[{\"action\":\"assert_player\","
+                    + "\"player\":\"Backas\",\"online\":true}]")).path("passed").asBoolean());
+        }
     }
 
     @Test

@@ -273,7 +273,7 @@ class ScenarioRunnerTest {
         try (MatrixRunner.BotsWhenNeeded bots =
                      new MatrixRunner.BotsWhenNeeded(script, "127.0.0.1", 25565)) {
             ScenarioRunner runner = new ScenarioRunner(
-                    bots, agent, ClientSteps.unavailable("none"), false);
+                    bots, agent, ClientSteps.unavailable("none"), null);
             assertTrue(runner.run("[{\"action\":\"console\",\"command\":\"say hi\"}]").passed());
             assertFalse(Files.exists(starts));
 
@@ -295,7 +295,7 @@ class ScenarioRunnerTest {
         try (MatrixRunner.BotsWhenNeeded bots = new MatrixRunner.BotsWhenNeeded(
                 directory.resolve("no-runner.mjs"), "127.0.0.1", 25565)) {
             ScenarioResult result = new ScenarioRunner(
-                    bots, agent, ClientSteps.unavailable("none"), false).run("""
+                    bots, agent, ClientSteps.unavailable("none"), null).run("""
                     [{"action":"console","command":"say hi"},{"action":"spawn","bot":"Tester1"}]
                     """);
 
@@ -305,8 +305,22 @@ class ScenarioRunnerTest {
         }
     }
 
+    @Test
+    void aRefusedScenarioGivesTheReasonItWasToldAndRunsNothing() {
+        String why = "The agent did not say whether bots may act.";
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> new ScenarioRunner(NO_BOTS, agent, new RecordingClient(), why)
+                        .run("[{\"action\":\"wait_for\"},{\"action\":\"jump\"}]"));
+
+        assertTrue(refused.getMessage().startsWith(why + " Nothing was run: step 2 ('jump')"),
+                refused.getMessage());
+        assertFalse(refused.getMessage().contains("read-only"), refused.getMessage());
+        assertEquals(List.of(), calls);
+    }
+
     private ScenarioRunner runner(ClientSteps clients, boolean readOnly) {
-        return new ScenarioRunner(NO_BOTS, agent, clients, readOnly);
+        return new ScenarioRunner(
+                NO_BOTS, agent, clients, readOnly ? ScenarioRunner.READ_ONLY : null);
     }
 
     private String only(String tool) {
