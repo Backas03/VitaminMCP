@@ -99,7 +99,7 @@ subprojects {
             "loader" to loaderVersion,
         )
         inputs.properties(values)
-        filesMatching(listOf("fabric.mod.json", "vitaminmcp-client.mixins.json")) { expand(values) }
+        filesMatching(listOf("fabric.mod.json", "vitaminmcp-client*.mixins.json")) { expand(values) }
     }
 
     tasks.withType<Test>().configureEach {
