@@ -101,6 +101,17 @@ final class ActRun {
         return plan.full() ? null : "only 1.21.8 on Linux and Windows runs the full plan";
     }
 
+    private String notCommon() {
+        return plan.full() || plan.linux() ? null : "outside the full plan these run on Linux only";
+    }
+
+    private String noDialogs() {
+        if (notCommon() != null) {
+            return notCommon();
+        }
+        return McVersion.atLeast(plan.mc(), "1.21.6") ? null : "servers have dialogs from 1.21.6 on";
+    }
+
     private String noHuman() {
         if (notFull() != null) {
             return notFull();
@@ -138,11 +149,11 @@ final class ActRun {
 
     private void full(ActChecks act) {
         check(notFull(), "packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
-        check(notFull(), "shiftClickIsRecordedAsShiftLeft", act::shiftClick);
-        check(notFull(), "signTextReachesTheServer", act::sign);
-        check(notFull(), "dialogButtonReachesTheServer", act::dialog);
-        check(notFull(), "breakBlockBreaksTheBlock", act::breaks);
-        check(notFull(), "protectedBlockIsNotReportedBroken", act::protectedBlock);
+        check(notCommon(), "shiftClickIsRecordedAsShiftLeft", act::shiftClick);
+        check(notCommon(), "signTextReachesTheServer", act::sign);
+        check(noDialogs(), "dialogButtonReachesTheServer", act::dialog);
+        check(notCommon(), "breakBlockBreaksTheBlock", act::breaks);
+        check(notCommon(), "protectedBlockIsNotReportedBroken", act::protectedBlock);
         check(notFull(), "blockOutOfReachFails", act::farBlock);
         check(notFull(), "entityBehindAWallFails", act::entityBehindAWall);
         check(notFull(), "textWithoutAScreenIsIgnored", act::textWithoutAScreen);
@@ -150,7 +161,7 @@ final class ActRun {
         check(notFull(), "attackInTheSameTickAsAMissIsIgnored", act::attackInTheSameTick);
         check(notFull(), "attackThreeTicksAfterAMissLands", act::attackThreeTicksAfterAMiss);
         check(notFull(), "failedActionLeavesNoKeyDown", act::failureLeavesNoKeyDown);
-        check(notFull(), "stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
+        check(notCommon(), "stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
         check(notFull(), "dropKeyWithAnItemOnTheCursorIsIgnored", act::dropWithAnItemOnTheCursor);
         check(notFull(), "linkDoesNotLeaveTheGame", () -> act.linkStaysInTheGame(trap, hands));
         if (notFull() == null && trap == null) {

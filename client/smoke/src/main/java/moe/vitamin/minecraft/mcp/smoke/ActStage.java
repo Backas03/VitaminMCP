@@ -57,7 +57,7 @@ record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFi
     }
 
     private boolean hasDialogs() {
-        return !mc.equals("1.21.1");
+        return McVersion.atLeast(mc, "1.21.6");
     }
 
     @SafeVarargs

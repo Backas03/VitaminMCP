@@ -96,14 +96,32 @@ class ActRunTest {
     }
 
     @Test
-    void runsOnlyTheBasicsAndTheCursorCheckOutsideTheFullPlan() {
+    void runsTheChecksEveryVersionShouldPassOnLinux() {
         Checks checks = act(new ActRun.Plan(false, true, "26.1.2"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(List.of("helloAndToolsOfferAct", "menuScenarioReachesTheServerAndChangesThePicture",
                         "rightClickReachesTheServer",
                         "clicksOfACancelledMenuReachTheirOwnSlots", "typedTextReachesTheAnvil", "scrollReachesTheServer",
-                        "lookReachesTheServer", "actingWithoutFocusLeavesTheCursorAlone", "client"),
+                        "lookReachesTheServer", "actingWithoutFocusLeavesTheCursorAlone",
+                        "shiftClickIsRecordedAsShiftLeft", "signTextReachesTheServer",
+                        "dialogButtonReachesTheServer", "breakBlockBreaksTheBlock",
+                        "protectedBlockIsNotReportedBroken", "stackPickedUpByOneCallLandsInAnotherSlot", "client"),
                 List.copyOf(checks.results().keySet()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1.21.1", "1.21.5"})
+    void leavesTheDialogOutWhereAServerHasNone(String mc) {
+        Checks checks = act(new ActRun.Plan(false, true, mc));
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals("servers have dialogs from 1.21.6 on", checks.skipped().get("dialogButtonReachesTheServer"));
+    }
+
+    @Test
+    void runsOnlyTheBasicsAndTheCursorCheckOnMac() {
+        Checks checks = act(new ActRun.Plan(false, false, "1.21.8"));
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(9, checks.results().size(), checks.results().toString());
     }
 
     @Test
@@ -214,6 +232,7 @@ class ActRunTest {
     @CsvSource({
         "1.21.1, gamerule fallDamage false, gamerule doMobSpawning false, gamerule doImmediateRespawn true",
         "1.21.8, gamerule fallDamage false, gamerule doMobSpawning false, gamerule doImmediateRespawn true",
+        "1.21.11, gamerule fall_damage false, gamerule spawn_mobs false, gamerule immediate_respawn true",
         "26.1.2, gamerule fall_damage false, gamerule spawn_mobs false, gamerule immediate_respawn true",
     })
     void namesEveryGameRuleAsTheVersionDoes(String mc, String fall, String mobs, String respawn) {
