@@ -242,7 +242,7 @@ final class SmokeMain {
         PairingRun run = new PairingRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
                 () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS,
                 launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
-                command -> console[0].say(command), new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
+                command -> console[0].say(command), new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE), settings.mc());
         try (PackHost host = new PackHost(settings.pack());
                 Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
                         "server-a.log", List.of(), false);
@@ -301,13 +301,18 @@ final class SmokeMain {
         int readOnlyAgent = Guard.port(agent + SECOND_AGENT_PORT_OFFSET);
         Path directory = settings.serverDirectory();
         ActRun.Plan plan = ActRun.Plan.of(settings.mc(), System.getProperty("os.name"));
-        ActRun run = new ActRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
+        LinkTrap trap = plan.linux() ? new LinkTrap(settings.out().resolve("stand-in")) : null;
+        if (trap != null) {
+            trap.install();
+        }
+        ActRun run = new ActRun(spec, new GradleLauncher(settings, TIMEOUTS.start(),
+                        trap == null ? null : trap.directory()),
                 () -> mcpServer(settings), settings.out(), settings.pack(),
                 launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
                 client -> new RealDesktop(() -> client.process() == null
                         ? Stream.empty()
                         : client.process().toHandle().descendants()),
-                plan.linux() ? new XdotoolHands() : null, plan, TIMEOUTS,
+                plan.linux() ? new XdotoolHands() : null, trap, plan, TIMEOUTS,
                 new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
         try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
                 "server-a.log", List.of(), false)) {

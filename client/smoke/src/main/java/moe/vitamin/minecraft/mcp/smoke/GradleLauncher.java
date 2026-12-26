@@ -18,7 +18,14 @@ final class GradleLauncher implements Launcher {
     private final Duration start;
     private final Set<String> known = new HashSet<>();
 
+    private final Path onPath;
+
     GradleLauncher(Settings settings, Duration start) {
+        this(settings, start, null);
+    }
+
+    GradleLauncher(Settings settings, Duration start, Path onPath) {
+        this.onPath = onPath;
         this.settings = settings;
         this.start = start;
     }
@@ -62,6 +69,11 @@ final class GradleLauncher implements Launcher {
         return command;
     }
 
+    static void putFirst(Map<String, String> environment, Path directory) {
+        environment.merge("PATH", directory.toAbsolutePath().toString(),
+                (path, first) -> first + File.pathSeparator + path);
+    }
+
     private static void put(Map<String, String> properties, String name, Object value) {
         if (value != null) {
             properties.put(name, value.toString());
@@ -79,6 +91,9 @@ final class GradleLauncher implements Launcher {
                 .redirectOutput(output);
         if (settings.clientJavaHome() != null) {
             builder.environment().put("JAVA_HOME", settings.clientJavaHome().toString());
+        }
+        if (onPath != null) {
+            putFirst(builder.environment(), onPath);
         }
         try {
             return builder.start();

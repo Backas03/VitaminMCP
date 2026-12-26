@@ -29,6 +29,7 @@ class RefusalsRunTest {
     private boolean pauses;
     private boolean kickWorks = true;
     private boolean declineWorks = true;
+    private ClientControl.Response declineRefusal;
     private final FakeTransport target = new FakeTransport();
     private boolean transferWorks = true;
     private boolean picturesAfterTransfer;
@@ -69,6 +70,8 @@ class RefusalsRunTest {
             if (launch.run().equals("refusals-declined")) {
                 client.phase = "configuration";
                 client.onInput = () -> client.phase = declineWorks ? "disconnected" : "configuration";
+                java.util.concurrent.atomic.AtomicBoolean refused = new java.util.concurrent.atomic.AtomicBoolean();
+                client.inputRefusal = () -> refused.getAndSet(true) ? null : declineRefusal;
             }
             if (launch.run().equals("refusals-down")) {
                 client.phase = "disconnected";
@@ -284,6 +287,21 @@ class RefusalsRunTest {
     void failsWhenTheMcpServerGivesAnotherReasonForAServerThatIsNotThere() {
         neverConnected = "no_client: No client is on any open session's server.";
         assertOnlyFailure(Part.NOTHING_LISTENING, "serverThatIsNotThereLeavesNoServerAndNoImage");
+    }
+
+    @Test
+    void pressesEscapeAgainWhileTheGameIsStillLoading() {
+        declineRefusal = new ClientControl.Response(409, "{\"error\":\"input_ignored\",\"message\":\""
+                + ClientControl.LOADING + " and takes no input until that is done.\"}");
+        Checks checks = refusals(Part.DECLINED);
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenEscapeIsRefusedForAnotherReason() {
+        declineRefusal = new ClientControl.Response(409,
+                "{\"error\":\"input_ignored\",\"message\":\"The game does not hold the mouse.\"}");
+        assertOnlyFailure(Part.DECLINED, "declinedRequiredPackScreenIsCaptured");
     }
 
     @Test

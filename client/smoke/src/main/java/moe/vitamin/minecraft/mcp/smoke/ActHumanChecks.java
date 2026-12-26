@@ -3,13 +3,13 @@ package moe.vitamin.minecraft.mcp.smoke;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.clickAt;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.clickSlot;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.command;
-import static moe.vitamin.minecraft.mcp.smoke.ActCalls.pressKey;
 import static moe.vitamin.minecraft.mcp.smoke.ActCalls.waitTicks;
 import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -167,38 +167,41 @@ final class ActHumanChecks {
         }
     }
 
-    void escapeStops() {
+    void escapeStopsAndLocksOut() {
         stage.reset();
         hands.focusGame();
         CompletableFuture<ClientControl.Response> walking = stage.walker().walking(Walker.holder());
         hands.tap("Escape");
+        long pressed = System.nanoTime();
         Walker.cancelled(walking, "after the human pressed Esc");
         stage.walker().standsStill("the player to stop after Esc");
         require(stage.scene().screen() == null,
                 "the Esc that stopped the tool also reached the game: " + stage.scene().screen());
-    }
-
-    void deleteStops() {
-        stage.reset();
-        String holder = Walker.holder();
-        CompletableFuture<ClientControl.Response> walking = stage.walker().walking(holder);
-        stage.control().release(holder);
-        Walker.cancelled(walking, "after DELETE /v1/act");
-        stage.walker().standsStill("the player to stop after DELETE /v1/act");
-        ClientControl.Response again = stage.walker().act(holder, 0, List.of(Map.of("type", "wait", "ticks", 1)));
-        require(ActAnswers.CANCELLED.equals(ClientControl.code(again.body())),
-                "a holder that was ended acted again: " + again.status() + " " + again.body());
-    }
-
-    void cancelledCallStops() {
-        stage.reset();
-        double[] start = stage.walker().position();
-        Mcp.Pending acting = stage.mcp().begin(ActCalls.TOOL,
-                ActCalls.arguments(stage.session(), List.of(pressKey("key.forward", Walker.LONG_PRESS))));
-        stage.walker().awaitWalkingFrom(start, "client_act to walk the player");
-        acting.cancel();
-        stage.walker().standsStill("the player to stop after the tool call was cancelled");
+        ClientControl.Response fresh = another();
+        require(ActAnswers.CANCELLED.equals(ClientControl.code(fresh.body())),
+                "right after Esc a new holder was not refused: " + fresh.status() + " " + fresh.body());
+        int seconds = ActAnswers.secondsLeft(fresh.body());
+        Mcp.Reply reply = stage.send(waitTicks(1));
+        ActAnswers.refused(reply, ActAnswers.CANCELLED, ActAnswers.PERSON);
+        ActAnswers.secondsLeft(reply.text());
+        Await.until("an action to be allowed again after Esc",
+                Duration.ofSeconds(seconds).plus(stage.scene().patience().answers()), () -> {
+                    ClientControl.Response answer = another();
+                    if (answer.status() == 200) {
+                        return true;
+                    }
+                    require(ActAnswers.CANCELLED.equals(ClientControl.code(answer.body())),
+                            "while waiting out the Esc the mod answered " + answer.status() + " " + answer.body());
+                    return null;
+                });
+        long waited = Duration.ofNanos(System.nanoTime() - pressed).toSeconds();
+        require(waited >= seconds - 5, "the refusal named " + seconds + " seconds but an action worked after "
+                + waited);
         stage.act(waitTicks(1));
+    }
+
+    private ClientControl.Response another() {
+        return stage.walker().act(Walker.holder(), 0, List.of(Map.of("type", "wait", "ticks", 1)));
     }
 
     void cursorStaysWithoutFocus(Desktop desktop) {

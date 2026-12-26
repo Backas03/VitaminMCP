@@ -19,6 +19,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 final class ActChecks {
 
@@ -27,6 +31,8 @@ final class ActChecks {
     static final int BUY = 13;
     static final int MARKED = 9;
     static final int REPEATS = 3;
+    private static final String CONFIRM_COMMAND = "Confirm Command Execution";
+    static final String LINK = "http://127.0.0.1:9/vmcp";
     private static final String VILLAGER = "minecraft:villager";
     private static final double MARKED_SHARE = 0.3;
 
@@ -226,7 +232,20 @@ final class ActChecks {
         stage.scene().awaitScreen("the dialog to open", screen -> screen != null);
         int mark = stage.log().mark();
         stage.act(clickWidget("vmcp-name"), typeText(nonce), clickWidget("vmcp-confirm"));
-        stage.log().await(mark, "dialog " + stage.player() + " value=" + nonce, stage.scene().patience().answers());
+        String said = "dialog " + stage.player() + " value=" + nonce;
+        boolean asks = Await.until("the command to run or the game to ask about it",
+                stage.scene().patience().answers(), () -> {
+                    String screen = stage.scene().screen();
+                    if (screen != null && screen.contains(CONFIRM_COMMAND)) {
+                        return true;
+                    }
+                    return stage.log().lines(mark).stream().anyMatch(line -> line.contains(said)) ? false : null;
+                });
+        if (asks) {
+            Mcp.Reply reply = clickEither("Run Command", "Yes");
+            require(!reply.error(), "the confirmation of the command could not be clicked: " + reply.text());
+        }
+        stage.log().await(mark, said, stage.scene().patience().answers());
     }
 
     void farBlock() {
@@ -238,9 +257,9 @@ final class ActChecks {
 
     void entityBehindAWall() {
         stage.reset();
-        stage.server().run(List.of("fill -1 150 3 1 152 3 minecraft:stone", villager(5)));
+        stage.server().run(List.of("fill -1 150 2 1 152 2 minecraft:stone", villager(3)));
         stage.server().awaitTicks(2);
-        ActAnswers.refused(stage.send(useEntity(0.5, 150, 5.5, VILLAGER)),
+        ActAnswers.refused(stage.send(useEntity(0.5, 150, 3.5, VILLAGER)),
                 ActAnswers.TARGET_MISMATCH, ActAnswers.BEHIND_A_WALL);
     }
 
@@ -294,6 +313,120 @@ final class ActChecks {
         stage.log().await(mark, "protected " + stage.player(), stage.scene().patience().answers());
         ActAnswers.refused(reply, ActAnswers.TARGET_MISMATCH, ActAnswers.SERVER_REFUSED);
         stage.reaches("block 0 151 2 minecraft:sponge", "the protected block is gone");
+    }
+
+    void stackMovesBetweenSlots() {
+        chest();
+        act(clickSlot(0, "left"));
+        act(clickSlot(5, "left"));
+        stage.reaches("data block 0 150 2 Items[{Slot:5b,id:\"minecraft:dirt\"}]",
+                "the server did not see the stack in slot 5");
+    }
+
+    void dropWithAnItemOnTheCursor() {
+        chest();
+        act(clickSlot(0, "left"));
+        ActAnswers.refused(stage.send(clickSlot(1, "drop")), ActAnswers.INPUT_IGNORED, ActAnswers.CURSOR_FULL);
+        stage.reaches("data block 0 150 2 Items[{Slot:1b,id:\"minecraft:stone\",count:16}]",
+                "the stack in slot 1 changed although the drop was refused");
+    }
+
+    private void act(Map<String, Object> action) {
+        stage.act(action);
+    }
+
+    private void chest() {
+        stage.reset();
+        stage.server().run(List.of("setblock 0 150 2 minecraft:chest{Items:["
+                + "{Slot:0b,id:\"minecraft:dirt\",count:16},{Slot:1b,id:\"minecraft:stone\",count:16}]}"));
+        stage.server().awaitTicks(2);
+        stage.act(useBlock(0, 150, 2));
+        stage.scene().awaitScreen("the chest to open", screen -> screen != null);
+    }
+
+    void linkStaysInTheGame(LinkTrap trap, Hands hands) {
+        followLink();
+        ActAnswers.refused(clickEither("Open in Browser", "Yes"), ActAnswers.INPUT_IGNORED, ActAnswers.LINK);
+        stage.server().awaitTicks(40);
+        if (trap == null) {
+            return;
+        }
+        require(trap.what().isEmpty(), "the link left the game: " + trap.what());
+        followLink();
+        hands.focusGame();
+        hands.tap("Tab");
+        hands.tap("Return");
+        Await.until("the stand-in xdg-open to record the link a person opens, or the check above proves nothing",
+                stage.scene().patience().answers(), () -> trap.what().contains(LINK) ? true : null);
+        trap.forget();
+    }
+
+    private void followLink() {
+        stage.reset();
+        stage.server().run(List.of("dialog show " + stage.player()
+                + " {type:\"minecraft:notice\",title:\"vmcp\",action:{label:\"vmcp-link\","
+                + "action:{type:\"minecraft:open_url\",url:\"" + LINK + "\"}}}"));
+        stage.scene().awaitScreen("the dialog to open", screen -> screen != null);
+        stage.act(clickWidget("vmcp-link"));
+        stage.scene().awaitScreen("the game to ask before opening the link",
+                screen -> screen != null && (screen.contains("link") || screen.contains("website")));
+    }
+
+    private Mcp.Reply clickEither(String label, String otherwise) {
+        Mcp.Reply reply = stage.send(clickWidget(label));
+        return reply.error() && reply.text().contains("no button or field with the label")
+                ? stage.send(clickWidget(otherwise))
+                : reply;
+    }
+
+    void controlTurnedOffStops() {
+        stage.reset();
+        String holder = Walker.holder();
+        CompletableFuture<ClientControl.Response> walking = stage.walker().walking(holder);
+        try {
+            stage.config().control(false);
+            ClientControl.Response answer;
+            try {
+                answer = walking.get(stage.scene().patience().answers().toMillis(), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                throw new SmokeException("the walk went on after control was turned off");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SmokeException("interrupted waiting for the walk to stop");
+            } catch (ExecutionException e) {
+                throw new SmokeException("the walk failed: " + e.getCause());
+            }
+            require(ActAnswers.CONTROL_DISABLED.equals(ClientControl.code(answer.body())),
+                    "after control was turned off the action answered " + answer.status() + " " + answer.body());
+            stage.walker().standsStill("the player to stop after control was turned off");
+        } finally {
+            stage.control().release(holder);
+            stage.config().apply(true, stage.scene().client(), stage.scene().patience());
+        }
+        stage.act(waitTicks(1));
+    }
+
+    void deleteStops() {
+        stage.reset();
+        String holder = Walker.holder();
+        CompletableFuture<ClientControl.Response> walking = stage.walker().walking(holder);
+        stage.control().release(holder);
+        Walker.cancelled(walking, "after DELETE /v1/act");
+        stage.walker().standsStill("the player to stop after DELETE /v1/act");
+        ClientControl.Response again = stage.walker().act(holder, 0, List.of(Map.of("type", "wait", "ticks", 1)));
+        require(ActAnswers.CANCELLED.equals(ClientControl.code(again.body())),
+                "a holder that was ended acted again: " + again.status() + " " + again.body());
+    }
+
+    void cancelledCallStops() {
+        stage.reset();
+        double[] start = stage.walker().position();
+        Mcp.Pending acting = stage.mcp().begin(ActCalls.TOOL,
+                ActCalls.arguments(stage.session(), List.of(pressKey("key.forward", Walker.LONG_PRESS))));
+        stage.walker().awaitWalkingFrom(start, "client_act to walk the player");
+        acting.cancel();
+        stage.walker().standsStill("the player to stop after the tool call was cancelled");
+        stage.act(waitTicks(1));
     }
 
     void rightClick() {

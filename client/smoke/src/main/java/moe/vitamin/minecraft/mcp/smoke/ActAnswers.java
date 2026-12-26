@@ -2,8 +2,9 @@ package moe.vitamin.minecraft.mcp.smoke;
 
 import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
 
-import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class ActAnswers {
 
@@ -13,25 +14,39 @@ final class ActAnswers {
     static final String CANCELLED = "cancelled";
     static final String CONTROL_DISABLED = "control_disabled";
     static final String CONTROL_REASON = ModConfigFile.NAME;
-    static final String READ_ONLY_REASON = "read-only";
+    static final String READ_ONLY_REASON = "read_only:";
 
-    static final List<String> OFF_SCREEN = List.of("outside", "off the screen", "off screen", "off-screen",
-            "not on the screen");
-    static final List<String> UNDER_THE_BOOK = List.of("recipe");
-    static final List<String> OUT_OF_REACH = List.of("reach");
-    static final List<String> BEHIND_A_WALL = List.of("stone", "block");
-    static final List<String> NOWHERE_TO_TYPE = List.of("text", "type", "character");
-    static final List<String> ATTACK_LOCKED = List.of("attack");
-    static final List<String> SERVER_REFUSED = List.of("server", "refus", "came back", "put back");
+    static final String OFF_SCREEN = "is not shown on the screen";
+    static final String UNDER_THE_BOOK = "covered by the recipe book";
+    static final String OUT_OF_REACH = "blocks away and the reach is";
+    static final String BEHIND_A_WALL = "but the crosshair is on block";
+    static final String NOWHERE_TO_TYPE = "nothing on screen takes text";
+    static final String ATTACK_LOCKED = "ignores attacks right now";
+    static final String SERVER_REFUSED = "the server put block";
+    static final String CURSOR_FULL = "cursor holds an item";
+    static final String LINK = "link";
+    static final String PERSON = "person at the game";
+    static final int LONGEST_LOCKOUT_SECONDS = 60;
+    private static final Pattern SECONDS = Pattern.compile("(\\d+) (?:more )?seconds?");
 
     private ActAnswers() {
     }
 
-    static void refused(Mcp.Reply reply, String code, List<String> reasons) {
+    static void refused(Mcp.Reply reply, String code, String reason) {
         require(reply.error(), "the action was meant to fail with " + code + " but succeeded: " + reply.text());
         String said = reply.text().toLowerCase(Locale.ROOT);
         require(said.contains(code), "expected " + code + ": " + reply.text());
-        require(reasons.stream().anyMatch(said::contains),
-                "the refusal does not say why, expected one of " + reasons + ": " + reply.text());
+        require(said.contains(reason),
+                "the refusal does not say why, expected '" + reason + "': " + reply.text());
+    }
+
+    static int secondsLeft(String said) {
+        require(said.contains(PERSON), "the refusal does not say to ask the person at the game: " + said);
+        Matcher matcher = SECONDS.matcher(said);
+        require(matcher.find(), "the refusal does not name the seconds left: " + said);
+        int seconds = Integer.parseInt(matcher.group(1));
+        require(seconds >= 1 && seconds <= LONGEST_LOCKOUT_SECONDS,
+                "the refusal names " + seconds + " seconds, expected 1 to " + LONGEST_LOCKOUT_SECONDS);
+        return seconds;
     }
 }

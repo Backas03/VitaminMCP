@@ -33,6 +33,8 @@ final class ClientControl implements AutoCloseable {
         this.token = token;
     }
 
+    static final String LOADING = "The game is loading resources";
+
     Map<String, Object> hello() {
         return send("GET", "/v1/hello", "");
     }
@@ -65,6 +67,23 @@ final class ClientControl implements AutoCloseable {
 
     Map<String, Object> input(List<Map<String, Object>> steps) {
         return send("POST", "/harness/input", Json.write(Map.of("steps", steps)));
+    }
+
+    boolean inputUnlessLoading(List<Map<String, Object>> steps) {
+        try {
+            input(steps);
+            return true;
+        } catch (Refused refused) {
+            if (refused.code().equals(ActAnswers.INPUT_IGNORED) && refused.getMessage().contains(LOADING)) {
+                return false;
+            }
+            throw refused;
+        }
+    }
+
+    void inputOnceLoaded(Duration within, List<Map<String, Object>> steps) {
+        Await.until("the game to finish loading resources and take input", within,
+                () -> inputUnlessLoading(steps) ? true : null);
     }
 
     Response act(String body) {

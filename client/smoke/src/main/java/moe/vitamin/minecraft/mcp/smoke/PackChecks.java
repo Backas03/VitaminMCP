@@ -185,7 +185,7 @@ final class PackChecks {
             Await.until("the game to finish with " + address, scene.patience().loads(), () -> {
                 String screen = scene.screen();
                 if (screen != null && screen.contains(PROMPT)) {
-                    scene.client().control().input(List.of(
+                    scene.client().control().inputUnlessLoading(List.of(
                             Map.of("type", "press", "key", "key.keyboard.tab", "ticks", 1),
                             Map.of("type", "press", "key", "key.keyboard.enter", "ticks", 1)));
                     return null;
