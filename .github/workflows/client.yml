@@ -72,6 +72,52 @@ jobs:
           fi
           echo "client=${client}" >> "$GITHUB_OUTPUT"
 
+  jars:
+    name: Jars the game jobs drive
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Restore the libraries the test job keeps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-unit-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
+          restore-keys: client-unit-${{ runner.os }}-
+
+      - name: Build the MCP server, the agent plugin and the test plugin
+        run: |
+          set -euo pipefail
+          build() {
+            ./gradlew dist --no-daemon &&
+              ./gradlew -p client/test-plugin jar --no-daemon &&
+              cp client/test-plugin/build/libs/vitaminmcp-test-plugin.jar build/dist/
+          }
+          for wait in 60 180 480; do
+            if build; then exit 0; fi
+            echo "::warning::the build failed, trying again in ${wait}s"
+            sleep "$wait"
+          done
+          build
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: client-jars
+          path: |
+            build/dist/mcp-server.jar
+            build/dist/VitaminMCP.jar
+            build/dist/vitaminmcp-test-plugin.jar
+          if-no-files-found: error
+
   unit:
     name: Judge and driver tests
     needs: changes
@@ -95,7 +141,7 @@ jobs:
           key: client-unit-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
           restore-keys: client-unit-${{ runner.os }}-
 
-      - name: Download everything the tests and the jars need
+      - name: Download everything the tests need
         run: |
           set -euo pipefail
           download() {
@@ -159,20 +205,8 @@ jobs:
           done
           exit "$failed"
 
-      - name: Test and build the plugin the smoke test drives
-        run: |
-          set -euo pipefail
-          ./gradlew -p client/test-plugin test --rerun jar --no-daemon
-          cp client/test-plugin/build/libs/vitaminmcp-test-plugin.jar build/dist/
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: client-jars
-          path: |
-            build/dist/mcp-server.jar
-            build/dist/VitaminMCP.jar
-            build/dist/vitaminmcp-test-plugin.jar
-          if-no-files-found: error
+      - name: Test the plugin the smoke test drives
+        run: ./gradlew -p client/test-plugin test --rerun --no-daemon
 
       - uses: actions/upload-artifact@v5
         if: always()
@@ -297,7 +331,7 @@ jobs:
 
   smoke:
     name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})
-    needs: [changes, unit]
+    needs: [changes, jars]
     if: needs.changes.outputs.client == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -555,15 +589,21 @@ jobs:
 
   client:
     name: Client gate
-    needs: [changes, unit, contract-windows, mod, smoke]
+    needs: [changes, jars, unit, contract-windows, mod, smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Fail when a required job did not pass
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          CLIENT: ${{ needs.changes.outputs.client }}
         run: |
           echo "$RESULTS"
           case " $RESULTS " in
             *" failure "*|*" cancelled "*) exit 1 ;;
           esac
+          if [ "$CLIENT" = "true" ]; then
+            case " $RESULTS " in
+              *" skipped "*) exit 1 ;;
+            esac
+          fi
