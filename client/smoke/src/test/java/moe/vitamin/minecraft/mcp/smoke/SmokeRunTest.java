@@ -72,6 +72,34 @@ class SmokeRunTest {
         assertEquals(reset, transport.log.subList(transport.log.size() - reset.size(), transport.log.size()));
     }
 
+    private Judge.Verdict runAfterChurn(boolean terrainStaysUnready) throws IOException {
+        try (FakeClient client = new FakeClient(number -> Screens.normal(transport.shown));
+                ClientControl control = client.control()) {
+            transport.onCommand = command -> {
+                if (terrainStaysUnready && command.startsWith("tp MarkerClient 1000.0 ")) {
+                    client.settled = false;
+                }
+            };
+            SmokeRun run = new SmokeRun(spec, transport, control, out, () -> true,
+                    new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)));
+            return run.run(2, new TerrainChurn(transport, "MarkerClient", run::warmUpAgain));
+        }
+    }
+
+    @Test
+    void passesWhenTheCapturesSettleAfterTheTerrainChurn() throws IOException {
+        Judge.Verdict verdict = runAfterChurn(false);
+        assertEquals(0, verdict.exitCode(), verdict.messages().toString());
+        assertTrue(Files.exists(out.resolve("extra/after-churn-b.png")));
+    }
+
+    @Test
+    void failsWhenTheCapturesNeverSettleAfterTheTerrainChurn() throws IOException {
+        Judge.Verdict verdict = runAfterChurn(true);
+        assertEquals(1, verdict.exitCode());
+        assertTrue(verdict.messages().toString().contains("settled is false"), verdict.messages().toString());
+    }
+
     @Test
     void failsAStaleCaptureEvenWhenALaterOneMatches() throws IOException {
         SmokeRun[] run = new SmokeRun[1];
