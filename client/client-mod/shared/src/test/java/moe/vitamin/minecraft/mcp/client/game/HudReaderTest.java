@@ -2,7 +2,9 @@ package moe.vitamin.minecraft.mcp.client.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import net.minecraft.client.gui.components.BossHealthOverlay;
 import net.minecraft.client.gui.components.LerpingBossEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.numbers.BlankFormat;
+import net.minecraft.network.chat.numbers.FixedFormat;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.scores.DisplaySlot;
@@ -69,6 +72,30 @@ class HudReaderTest {
         assertEquals("Health 20/20", hud.actionBar());
         assertEquals("Round 1", hud.title());
         assertEquals("Go", hud.subtitle());
+    }
+
+    @Test
+    void readsOnlyTheStartOfATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
+        Component endless = GameObjects.endlessText();
+        GameObjects.set(gui, "overlayMessageString", endless);
+        GameObjects.set(gui, "overlayMessageTime", 1);
+        GameObjects.set(gui, "title", endless);
+        GameObjects.set(gui, "subtitle", endless);
+        GameObjects.set(gui, "titleTime", 1);
+        UUID id = new UUID(0, 1);
+        ((BossBarsAccessor) bossBars).vitaminmcp$bars().put(id, new LerpingBossEvent(id, endless, 0.5F,
+                BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS, false, false, false));
+        Objective stats = scoreboard.addObjective("stats", ObjectiveCriteria.DUMMY, endless,
+                ObjectiveCriteria.RenderType.INTEGER, false, null);
+        scoreboard.setDisplayObjective(DisplaySlot.SIDEBAR, stats);
+        ScoreAccess line = score(stats, "line", 1);
+        line.display(endless);
+        line.numberFormatOverride(new FixedFormat(endless));
+
+        String shown = "a".repeat(200);
+        assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar(shown, 0.5F)), shown, shown, shown,
+                new ClientState.Sidebar(shown, List.of(new ClientState.Line(shown, shown)))),
+                assertTimeoutPreemptively(Duration.ofSeconds(20), this::read));
     }
 
     @Test

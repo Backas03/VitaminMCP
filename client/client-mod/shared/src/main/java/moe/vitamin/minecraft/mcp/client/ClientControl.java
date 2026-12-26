@@ -24,6 +24,7 @@ import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
 import moe.vitamin.minecraft.mcp.client.capture.Check;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
+import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
@@ -93,7 +94,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final RecentUse use = new RecentUse(System::nanoTime);
     private final Terrain terrain = new Terrain();
     private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay, PrivateFolders.of(
-            FabricLoader.getInstance().getGameDir(), Path.of(System.getProperty("user.home"))));
+            FabricLoader.getInstance().getGameDir(),
+            System.getProperty("user.home"),
+            System.getProperty("java.io.tmpdir")));
     private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "VitaminMCP-client-writer");
         thread.setDaemon(true);
@@ -303,7 +306,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     private static Check screenOpen(Sighting now, String wanted) {
         Screen screen = Minecraft.getInstance().screen;
-        return Conditions.screenOpen(screen == null ? null : screen.getTitle().getString(),
+        return Conditions.screenOpen(
+                screen == null ? null : screen.getTitle().getString(PlainText.LONGEST_READ),
                 GameWindow.loadingTerrain(screen), now.place().phase(), wanted);
     }
 
@@ -347,6 +351,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             }
         });
         return outcome;
+    }
+
+    @Override
+    public String inOneLine(String text) {
+        return diagnosis.inOneLine(text);
     }
 
     @Override

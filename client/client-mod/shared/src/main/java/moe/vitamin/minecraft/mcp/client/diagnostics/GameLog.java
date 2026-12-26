@@ -15,12 +15,39 @@ final class GameLog {
 
     static final int MOST_LINES = 2_000;
     static final int MOST_HELD = 500;
+    static final int MOST_LETTERS = 4_000_000;
 
     private record Heard(Stay on, LogLine line) {
+        private int letters() {
+            return line.message().length() + (line.thrown() == null ? 0 : line.thrown().length());
+        }
     }
 
-    private final Deque<Heard> lines = new ArrayDeque<>();
-    private final Deque<Heard> held = new ArrayDeque<>();
+    private static final class Kept {
+        private final Deque<Heard> heard = new ArrayDeque<>();
+        private final int most;
+        private int letters;
+
+        private Kept(int most) {
+            this.most = most;
+        }
+
+        private void add(Heard line) {
+            heard.addLast(line);
+            letters += line.letters();
+            while (heard.size() > most || letters > MOST_LETTERS) {
+                letters -= heard.removeFirst().letters();
+            }
+        }
+
+        private void clear() {
+            heard.clear();
+            letters = 0;
+        }
+    }
+
+    private final Kept lines = new Kept(MOST_LINES);
+    private final Kept held = new Kept(MOST_HELD);
     private final String instanceId;
 
     private long next;
@@ -34,34 +61,28 @@ final class GameLog {
         settle();
         Heard heard = new Heard(on, new LogLine(0, epochMillis, on.number(), level, logger, message, thrown));
         if (on.undecided()) {
-            if (!held.isEmpty() && held.getFirst().on.visit() != on.visit()) {
+            if (!held.heard.isEmpty() && held.heard.getFirst().on.visit() != on.visit()) {
                 held.clear();
             }
-            if (held.size() == MOST_HELD) {
-                held.removeFirst();
-            }
-            held.addLast(heard);
+            held.add(heard);
         } else if (on.allowed()) {
             keep(heard);
         }
     }
 
     synchronized void settle() {
-        if (held.isEmpty() || held.getFirst().on.undecided()) {
+        if (held.heard.isEmpty() || held.heard.getFirst().on.undecided()) {
             return;
         }
-        if (held.getFirst().on.allowed()) {
-            held.forEach(this::keep);
+        if (held.heard.getFirst().on.allowed()) {
+            held.heard.forEach(this::keep);
         }
         held.clear();
     }
 
     private void keep(Heard heard) {
-        if (lines.size() == MOST_LINES) {
-            lines.removeFirst();
-        }
         LogLine line = heard.line;
-        lines.addLast(new Heard(heard.on, new LogLine(next++, line.epochMillis(), line.visit(), line.level(),
+        lines.add(new Heard(heard.on, new LogLine(next++, line.epochMillis(), line.visit(), line.level(),
                 line.logger(), line.message(), line.thrown())));
     }
 
@@ -71,11 +92,11 @@ final class GameLog {
         if (first > next) {
             throw Refusal.badRequest("This cursor is ahead of the log. Use nextCursor from an earlier answer.");
         }
-        long oldest = lines.isEmpty() ? next : lines.getFirst().line.sequence();
+        long oldest = lines.heard.isEmpty() ? next : lines.heard.getFirst().line.sequence();
         long dropped = query.cursor() == null ? 0 : Math.max(0, oldest - first);
         List<LogLine> items = new ArrayList<>();
         boolean started = query.since() == null;
-        for (Heard heard : lines) {
+        for (Heard heard : lines.heard) {
             started = started || heard.line.epochMillis() >= query.since();
             if (!started || heard.line.sequence() < first || !heard.on.allowed()) {
                 continue;

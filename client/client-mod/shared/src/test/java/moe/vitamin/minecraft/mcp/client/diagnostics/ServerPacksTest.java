@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.List;
 import java.util.UUID;
@@ -86,12 +87,47 @@ class ServerPacksTest {
     }
 
     @Test
+    void remembersOnlyAddressesOnTheWeb() {
+        for (String other : List.of(
+                "aaa a?q", "ftp://127.0.0.1/a b?q", "level://a b?q", "see http://127.0.0.1/a?q b")) {
+            packs.pushed(connection, SHOP, other, true);
+            assertEquals("x " + other + " y", packs.clean("x " + other + " y"));
+        }
+        packs.pushed(connection, SHOP, "hTTps://127.0.0.1/a pack?b c", true);
+        for (int i = 0; i < ServerPacks.MOST_PACKS; i++) {
+            packs.pushed(connection, SHOP, "level://" + i + " a", true);
+        }
+        assertEquals("x hTTps://127.0.0.1/a pack y", packs.clean("x httpS://127.0.0.1/a pack?b c y"));
+    }
+
+    @Test
+    void replacesTheLongestOfTheAddressesThatStartTheSame() {
+        for (String end : List.of("?1 2", "", "?1", "?2 1", "?1 2 3 4", "?1 2 4")) {
+            packs.pushed(connection, SHOP, "http://127.0.0.1/a b" + end, true);
+        }
+        String shown = "http://127.0.0.1/a b";
+        for (String[] line : new String[][] {{"?1 2 3 4", ""}, {"?1 2 4", ""}, {"?1 2", " 3"}, {"?1", " 3"},
+                {"?2 1", "?2"}, {"", "?3"}, {"", ""}}) {
+            assertEquals("x " + shown + line[1], packs.clean("x " + shown + line[0] + line[1]));
+        }
+        assertEquals("http://" + shown + shown + " y",
+                packs.clean("http://" + shown + "?1 2 3 4" + shown + "?1 y"));
+    }
+
+    @Test
     void cutsALongAddressWithoutLettingItsEndOut() {
         String address = "http://127.0.0.1/my pack" + "a".repeat(5_000) + "?token=secret";
         packs.pushed(connection, SHOP, address, true);
         String kept = packs.on(connection).getFirst().url();
         assertEquals(ServerPacks.LONGEST_ADDRESS, kept.length());
         assertEquals("Failed " + kept, packs.clean("Failed " + address + "\nmore"));
+    }
+
+    @Test
+    void leavesTheTextAsItIsWhenNoAddressHadSpaces() {
+        packs.pushed(connection, SHOP, "http://127.0.0.1/shop.zip?token=secret", true);
+        String line = new String("Failed http://127.0.0.1/shop.zip?token=secret");
+        assertSame(line, packs.clean(line));
     }
 
     @Test

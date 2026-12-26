@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -157,6 +158,28 @@ class ClientControlTest {
                 new Sighting(state, Place.STARTING, false, 0), null, DiagnosticsQuery.latest(), null).problems();
         problems.forEach(problem -> assertEquals("not in ~", problem.detail()));
         return problems.stream().map(ClientDiagnostics.Problem::subject).toList();
+    }
+
+    @Test
+    void hidesThePlayersFoldersInAFailure(@TempDir Path folder) throws Exception {
+        Path home = Files.createDirectory(folder.resolve("Honggildong of Seoul"));
+        List<Path> others = OtherNames.of(home);
+        Map<String, String> before = Map.of(
+                "user.home", System.getProperty("user.home"), "java.io.tmpdir", System.getProperty("java.io.tmpdir"));
+        try {
+            for (Path other : others) {
+                System.setProperty("user.home", home.toString());
+                System.setProperty("java.io.tmpdir", other.resolve("tmp").toString());
+                ClientControl.start(false);
+                for (Path hidden : List.of(home, other, FabricLoader.getInstance().getGameDir().toAbsolutePath())) {
+                    assertEquals("no " + Path.of("~", "a.txt"),
+                            ClientControl.active().inOneLine("no\n" + hidden.resolve("a.txt")));
+                }
+            }
+        } finally {
+            before.forEach(System::setProperty);
+            OtherNames.unlink(home);
+        }
     }
 
     @Test

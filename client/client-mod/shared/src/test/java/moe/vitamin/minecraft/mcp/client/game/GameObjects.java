@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
 import java.lang.reflect.Field;
+import net.minecraft.network.chat.Component;
 
 final class GameObjects {
 
@@ -12,6 +13,15 @@ final class GameObjects {
         Field instance = unsafe.getDeclaredField("theUnsafe");
         instance.setAccessible(true);
         return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(instance.get(null), type));
+    }
+
+    static Component endlessText() {
+        Component text = Component.translatableWithFallback(
+                "vitaminmcp.slow", "%1$s".repeat(100) + "a", Component.empty());
+        for (int i = 0; i < 60; i++) {
+            text = Component.translatableWithFallback("vitaminmcp.twice", "%1$s%1$s", text);
+        }
+        return text;
     }
 
     static void set(Object target, String name, Object value) throws ReflectiveOperationException {

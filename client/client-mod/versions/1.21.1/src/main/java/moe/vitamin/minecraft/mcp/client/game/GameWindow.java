@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
 import com.mojang.blaze3d.platform.GlUtil;
+import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DirectJoinServerScreen;
 import net.minecraft.client.gui.screens.EditServerScreen;
@@ -42,7 +43,7 @@ public final class GameWindow {
         if (screen == null) {
             return null;
         }
-        String title = screen.getTitle().getString();
+        String title = screen.getTitle().getString(PlainText.LONGEST_READ);
         return title.isBlank() ? screen.getClass().getName() : title;
     }
 }

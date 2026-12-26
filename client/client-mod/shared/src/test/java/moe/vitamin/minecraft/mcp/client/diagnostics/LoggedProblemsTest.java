@@ -20,6 +20,12 @@ class LoggedProblemsTest {
     private static final String MODELS = ModelManager.class.getPackageName() + ".";
     private static final RuntimeException BROKEN = new RuntimeException("Expected ':' at line 3 column 5");
 
+    private final List<String> read = new ArrayList<>();
+    private final LoggedProblems logged = new LoggedProblems(text -> {
+        read.add(text);
+        return text;
+    });
+
     @Test
     void theGameStillLogsEveryLineTheProblemsComeFrom() throws IOException {
         assertLogs(ModelManager.class.getName(), LoggedProblems.MISSING_TEXTURES);
@@ -87,7 +93,7 @@ class LoggedProblemsTest {
     @Test
     void takesTheReasonFromTheEventWhenTheArgumentsDoNotHoldIt() {
         List<Problem> found = new ArrayList<>();
-        LoggedProblems.find(LoggedProblems.MODEL_FILE, new Object[] {"marker:models/a.json"},
+        logged.find(LoggedProblems.MODEL_FILE, new Object[] {"marker:models/a.json"},
                 new IllegalStateException(), (kind, subject, detail) -> found.add(problem(kind, subject, detail)));
         assertEquals(List.of(problem("invalid_json", "marker:models/a.json", "java.lang.IllegalStateException")),
                 found);
@@ -103,18 +109,52 @@ class LoggedProblemsTest {
         }));
         assertEquals(List.of(), find(null));
         assertEquals(List.of(), find(LoggedProblems.MODEL_FILE));
-        LoggedProblems.find(LoggedProblems.MODEL_FILE, null, null, (kind, subject, detail) -> {
+        assertEquals(0, logged.find(LoggedProblems.MODEL_FILE, null, null, (kind, subject, detail) -> {
             throw new AssertionError(subject);
-        });
+        }));
     }
 
-    private static void assertFile(String file, String format, Object... arguments) {
+    @Test
+    void readsTheNameOfAModelOnceAndOnlyTheFirstLinesUnderIt() {
+        String lines = "    layer\n".repeat(LoggedProblems.MOST_LINES + 7);
+        for (String format : List.of(LoggedProblems.MISSING_TEXTURES, LoggedProblems.MISSING_REFERENCES)) {
+            read.clear();
+            List<String> found = new ArrayList<>();
+            assertEquals(7, logged.find(format, new Object[] {"marker:item/bag", lines}, null,
+                    (kind, subject, detail) -> found.add(subject)));
+            assertEquals(LoggedProblems.MOST_LINES, found.size());
+            assertEquals(LoggedProblems.MOST_LINES + 1, read.size());
+            assertEquals("marker:item/bag", read.getFirst());
+        }
+    }
+
+    @Test
+    void onlyCountsWhatIsLeftOfAReloadThatSaysTooMuch() {
+        String name = "marker:" + "a".repeat(Diagnosis.LONGEST_RAW);
+        int most = LoggedProblems.MOST_LETTERS / Diagnosis.LONGEST_RAW;
+        for (int i = 0; i < most; i++) {
+            assertEquals(1, find(LoggedProblems.MODEL_NOT_FOUND, name).size());
+        }
+        read.clear();
+        LoggedProblems.Sink nobody = (kind, subject, detail) -> {
+            throw new AssertionError(subject);
+        };
+        assertEquals(1, logged.find(LoggedProblems.MODEL_NOT_FOUND, new Object[] {name}, null, nobody));
+        assertEquals(3, logged.find(LoggedProblems.MISSING_TEXTURES, new Object[] {name, "a\nb\nc"}, null, nobody));
+        assertEquals(0, logged.find("Resource reload finished after {} ms", new Object[] {name}, null, nobody));
+        assertEquals(List.of(), read);
+
+        logged.reloadStarted();
+        assertEquals(1, find(LoggedProblems.MODEL_NOT_FOUND, name).size());
+    }
+
+    private void assertFile(String file, String format, Object... arguments) {
         assertEquals(List.of(problem("invalid_json", file, BROKEN.getMessage())), find(format, arguments));
     }
 
-    private static List<Problem> find(String format, Object... arguments) {
+    private List<Problem> find(String format, Object... arguments) {
         List<Problem> found = new ArrayList<>();
-        LoggedProblems.find(format, arguments, null,
+        logged.find(format, arguments, null,
                 (kind, subject, detail) -> found.add(problem(kind, subject, detail)));
         return found;
     }

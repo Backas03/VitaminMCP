@@ -115,6 +115,16 @@ class ControlServerTest {
     }
 
     @Test
+    void tellsWhatFailedWithoutThePrivateParts() throws IOException {
+        game.failure = new IllegalStateException("cannot read secret");
+        Response response = authorized("GET", ClientWire.STATE, "");
+        assertEquals(500, response.status);
+        assertEquals("internal", response.error());
+        assertEquals("The mod failed: java.lang.IllegalStateException: cannot read ~. The game log has the details.",
+                response.json().get("message").getAsString());
+    }
+
+    @Test
     void reportsDiagnosticsExactlyAsAgreed() throws IOException {
         for (String name : List.of("diagnostics-broken-packs", "diagnostics-disconnected")) {
             JsonElement fixture = WireFixturesTest.read(name + ".json");
@@ -486,6 +496,7 @@ class ControlServerTest {
                 new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 1, null, true, "gpu", null);
         private volatile ScreenshotRequest requested;
         private volatile Refusal refusal;
+        private volatile RuntimeException failure;
         private volatile ClientState looked;
         private volatile ClientDiagnostics diagnosed;
         private volatile DiagnosticsQuery asked;
@@ -519,6 +530,9 @@ class ControlServerTest {
 
         @Override
         public ClientState look() {
+            if (failure != null) {
+                throw failure;
+            }
             return looked;
         }
 
@@ -543,6 +557,11 @@ class ControlServerTest {
         public CompletableFuture<InputOutcome> input(InputScript script) {
             inputs.incrementAndGet();
             return CompletableFuture.completedFuture(new InputOutcome(script.ticks(), "Crafting", false));
+        }
+
+        @Override
+        public String inOneLine(String text) {
+            return text.replace("secret", "~");
         }
 
         @Override

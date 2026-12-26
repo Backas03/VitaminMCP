@@ -3,8 +3,10 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -38,7 +40,7 @@ class DiagnosisTest {
     private final Stay allowed = Visits.on(3, Visit.Access.ALLOWED);
     private final Object connection = new Object();
     private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here,
-            new PrivateFolders(List.of("C:\\Users\\secret", "D:\\secret\\game")));
+            new PrivateFolders(List.of("C:\\Users\\secret", "D:\\secret\\game", "/home/secret")));
 
     private volatile Stay here = allowed;
 
@@ -247,6 +249,51 @@ class DiagnosisTest {
     }
 
     @Test
+    void writesAFailureOfTheModInOneCleanLine() {
+        diagnosis.packs().pushed(connection, new UUID(1, 1), "http://cdn.example/my pack?token=secret a", true);
+        assertEquals("java.lang.IllegalStateException: no ~\\mods and https://cdn.example/pack.zip or"
+                        + " http://cdn.example/my pack",
+                diagnosis.inOneLine("java.lang.IllegalStateException: no C:\\Users\\Secret\\mods\r\nand " + ADDRESS
+                        + "\n\u00a7cor http://cdn.example/my pack?token=secret a"));
+        assertEquals(500, diagnosis.inOneLine("a".repeat(65_000)).length());
+    }
+
+    @Test
+    void letsNothingOutWhereALongTextIsCut() {
+        String spaced = "http://user:secret@cdn.example/my pack/x.zip?token=secret a/nd secret";
+        diagnosis.packs().pushed(connection, new UUID(1, 1), spaced, true);
+        String filler = "http://cdn.example/a?";
+        for (String hidden : List.of(spaced, "https://user:" + "secret".repeat(100) + "@cdn.example/a.zip?token=secret",
+                "C:\\Users\\secret\\a", "file:///home/secret/a")) {
+            for (int kept = 0; kept <= hidden.length(); kept++) {
+                String text = filler + "q".repeat(Diagnosis.LONGEST_RAW - filler.length() - 1 - kept) + " " + hidden;
+                String shown = read(text + " end").disconnect();
+                assertTrue(shown.startsWith("http://cdn.example/a"), shown);
+                assertFalse(shown.contains("sec"), shown);
+                assertFalse(shown.contains("end"), shown);
+            }
+        }
+        assertEquals("a".repeat(200), read("a".repeat(65_000)).disconnect());
+    }
+
+    @Test
+    void isNotHeldUpByTheWorstTextsAServerCanSend() {
+        List<String> texts = List.of("a".repeat(65_000), "http://".repeat(9_000),
+                ("http://" + "a".repeat(190)).repeat(330), "/".repeat(65_000), "/home".repeat(13_000),
+                "C:" + "\\".repeat(65_000), "C:\\Users".repeat(8_000), "http://" + "a:".repeat(32_000));
+        for (String start : List.of("a".repeat(1_990), "http://" + "a".repeat(190), "http://".repeat(28))) {
+            for (int i = 0; i < ServerPacks.MOST_PACKS; i++) {
+                diagnosis.packs().pushed(connection, new UUID(1, i), start + (char) (0x4E00 + i) + " a", true);
+            }
+            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+                for (int round = 0; round < 20; round++) {
+                    texts.forEach(this::read);
+                }
+            });
+        }
+    }
+
+    @Test
     void writesWhatIsDrawnEveryFrameDownOnlyOnceOnEveryServer() {
         AtomicInteger written = new AtomicInteger();
         Object id = new Object() {
@@ -279,6 +326,67 @@ class DiagnosisTest {
             diagnosis.fontMissing(id);
         }
         assertEquals(1, written.get());
+    }
+
+    @Test
+    void isNotHeldUpByTheWorstPackAServerCanSend() {
+        String name = "marker:" + "/home".repeat(8_000);
+        String many = "    a\n".repeat(100_000);
+        String large = ("    " + name + "\n").repeat(LoggedProblems.MOST_LINES);
+        for (Stay on : List.of(Visits.on(4, Visit.Access.NOT_LISTED), allowed)) {
+            here = on;
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+                diagnosis.reloadStarted(true);
+                logged(LoggedProblems.MISSING_REFERENCES, name, many);
+                logged(LoggedProblems.MISSING_TEXTURES, name, many);
+                assertEquals(on == allowed ? 200_000 : 0, count());
+                diagnosis.reloadStarted(true);
+                for (int i = 0; i < 20; i++) {
+                    logged(LoggedProblems.MISSING_TEXTURES, name, large);
+                }
+                diagnosis.reloadStarted(true);
+                for (int i = 0; i < 20_000; i++) {
+                    logged(LoggedProblems.MODEL_NOT_FOUND, name + i);
+                }
+            });
+        }
+        diagnosis.reloadStarted(true);
+        logged(LoggedProblems.MODEL_NOT_FOUND, "marker:gem");
+        assertEquals(List.of("marker:gem"), subjects());
+    }
+
+    private void logged(String format, Object... arguments) {
+        diagnosis.logged(1, "WARN", "game", format, arguments, () -> "", null);
+    }
+
+    private long count() {
+        ClientDiagnostics seen = read();
+        return seen.problemsDropped() + seen.problems().stream().mapToLong(Problem::count).sum();
+    }
+
+    @Test
+    void isNotHeldUpWhileItDrawsByNamesWithOneHash() {
+        List<String> fonts = ProblemsTest.namesWithOneHash().subList(0, Problems.MOST_KEPT - 1);
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            for (int frame = 0; frame < 3_000; frame++) {
+                fonts.forEach(font -> diagnosis.glyphMissing(font, 'A'));
+            }
+        });
+        assertEquals(fonts.size(), count());
+    }
+
+    @Test
+    void keepsOnlySoManyLettersOfTheNamesItHasDrawn() {
+        int length = 40_000;
+        for (int i = 0; i < 3 * Drawn.MOST_LETTERS / length; i++) {
+            diagnosis.itemModelMissing((char) ('A' + i) + "a".repeat(length - 1));
+        }
+        assertEquals(Drawn.MOST_LETTERS / length, count());
+        diagnosis.fontMissing("marker:lost");
+        assertEquals("marker:lost", subjects().getLast());
+        diagnosis.modelsReplaced();
+        diagnosis.itemModelMissing("marker:gem");
+        assertEquals(List.of("marker:lost", "marker:gem"), subjects());
     }
 
     @Test
