@@ -98,6 +98,10 @@ These need the mod in a Minecraft client on this machine:
 | `client_inspect` `what="diagnostics"` | The status of each resource pack, missing textures, models, fonts and glyphs, broken pack files, why the client was disconnected, and the game's log |
 | `client_act` | Press keys, click, type and turn the player. **Off by default**: needs `control=true` in the mod's config and an agent that is not read-only |
 
+**On Minecraft 1.21.1 and 1.21.3, `diagnostics` cannot list a `#texture` name that a model uses and
+nothing defines.** The game does not write it to its log there. If a model looks wrong and `problems`
+does not name it, try the pack on 1.21.4 or later. Missing texture files are listed on every version.
+
 ### Server
 
 | | |
