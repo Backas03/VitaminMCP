@@ -102,6 +102,7 @@ final class ActRun {
     private void basics(ActChecks act) {
         checks.run("menuScenarioReachesTheServerAndChangesThePicture", act::menuScenario);
         checks.run("rightClickReachesTheServer", act::rightClick);
+        checks.run("clicksOfACancelledMenuReachTheirOwnSlots", act::clicksOfACancelledMenu);
         checks.run("typedTextReachesTheAnvil", act::anvil);
         checks.run("scrollReachesTheServer", act::scroll);
         checks.run("lookReachesTheServer", act::look);

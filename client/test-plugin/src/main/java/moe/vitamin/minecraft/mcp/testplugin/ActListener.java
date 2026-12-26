@@ -41,6 +41,7 @@ final class ActListener implements Listener {
         if (event.getView().getTopInventory().getHolder() instanceof Shop shop) {
             event.setCancelled(true);
             log.say("click", player, "slot=" + event.getRawSlot() + " type=" + event.getClick());
+            log.say("cursor", player, "slot=" + event.getRawSlot() + " item=" + event.getCursor().getType());
             shop.clicked(event.getRawSlot());
         } else if (atAnvil.contains(event.getWhoClicked().getUniqueId())
                 && event.getRawSlot() == ANVIL_RESULT) {

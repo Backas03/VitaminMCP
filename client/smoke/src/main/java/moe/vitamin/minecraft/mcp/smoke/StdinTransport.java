@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
 final class StdinTransport implements Transport {
 
     private static final Pattern GAME_TIME = Pattern.compile("The (?:game )?time is (\\d+)");
+    private static final Pattern COLOUR =
+            Pattern.compile("\033\\[[\\d;]*m|\\[(?:38;[25];[\\d;]+|0)m");
     private static final Duration REPLY = Duration.ofSeconds(60);
     private static final String CLOSED = "\0closed";
 
@@ -36,7 +38,8 @@ final class StdinTransport implements Transport {
         Thread reader = new Thread(() -> {
             try (transcript; BufferedReader output = new BufferedReader(
                     new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                for (String line = output.readLine(); line != null; line = output.readLine()) {
+                for (String raw = output.readLine(); raw != null; raw = output.readLine()) {
+                    String line = COLOUR.matcher(raw).replaceAll("");
                     transcript.write(line);
                     transcript.write('\n');
                     transcript.flush();

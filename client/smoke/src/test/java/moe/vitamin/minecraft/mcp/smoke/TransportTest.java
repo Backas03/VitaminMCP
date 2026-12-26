@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TransportTest {
 
@@ -55,6 +57,16 @@ class TransportTest {
         try (StdinTransport transport = stdin()) {
             assertTrue(transport.whereIs("Mover").contains("[-5.5d, 204.0d, 4.5d]"));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Tinted", "Bare"})
+    void stdinReadsAPositionTheServerPrintedInColour(String player) throws IOException {
+        String plain = "MarkerClient has the following entity data: [0.5d, 201.0d, 0.5d]";
+        try (StdinTransport transport = stdin()) {
+            assertEquals(plain, transport.whereIs(player));
+        }
+        assertTrue(Files.readString(directory.resolve("server.log")).contains(plain + "\n"));
     }
 
     @Test

@@ -26,6 +26,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         ONLY_THE_FIRST_BLOCK_IS_NAMED,
         SECOND_CALLER_ACTS,
         CLICKS_NEVER_REACH_THE_SERVER,
+        AN_ITEM_STAYS_ON_THE_CURSOR,
+        A_CANCELLED_MENU_LOSES_ITS_ITEM,
         THE_MENU_PICTURE_DOES_NOT_CHANGE,
         PACKET_MENU_STAYS_SILENT,
         SHIFT_IS_LOST,
@@ -427,6 +429,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         return null;
     }
 
+    private boolean lost;
+
     private boolean locked() {
         return System.nanoTime() - lockedUntil < 0;
     }
@@ -458,6 +462,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             boolean shift = "shift_left".equals(button) && !has(Fault.SHIFT_IS_LOST)
                     || sneakStuck || humanShift && has(Fault.HUMAN_SHIFT_LEAKS);
             logged("click MarkerClient slot=" + slot + " type=" + (shift ? "SHIFT_LEFT" : "LEFT"));
+            logged("cursor MarkerClient slot=" + slot + " item="
+                    + (slot != ActChecks.KEPT.get(0) && has(Fault.AN_ITEM_STAYS_ON_THE_CURSOR) ? "EMERALD" : "AIR"));
+            lost |= slot == ActChecks.KEPT.get(0) && has(Fault.A_CANCELLED_MENU_LOSES_ITS_ITEM);
             marked = !has(Fault.THE_MENU_PICTURE_DOES_NOT_CHANGE);
         }
         return null;
@@ -582,8 +589,12 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         if ("state".equals(arguments.get("what"))) {
             List<Object> slots = new ArrayList<>();
             for (int slot = 0; slot < 54; slot++) {
-                slots.add(Map.of("slot", slot, "x", x(slot), "y", y(slot), "width", 32, "height", 32,
-                        "item", Map.of("id", "minecraft:paper")));
+                Map<String, Object> shown = new LinkedHashMap<>(Map.of("slot", slot, "x", x(slot), "y", y(slot),
+                        "width", 32, "height", 32));
+                if (!lost || slot != ActChecks.KEPT.get(0)) {
+                    shown.put("item", Map.of("id", "minecraft:paper"));
+                }
+                slots.add(shown);
             }
             return text(Map.of("synced", true, "screen", Map.of("title", "menu", "slots", slots)));
         }
