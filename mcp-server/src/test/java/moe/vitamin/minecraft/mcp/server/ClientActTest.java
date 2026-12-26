@@ -236,8 +236,8 @@ class ClientActTest {
             for (String client : new String[] {null, StandInMod.FIRST}) {
                 String said = refusal(act(server, JUMP, client));
                 assertTrue(said.startsWith("not_paired: "), said);
-                assertTrue(said.contains("not connected to the address of session 'game', and "
-                        + "session 'game' has had a bot with the same player"), said);
+                assertTrue(said.contains("session 'game' has had a bot with the same player"),
+                        said);
             }
         }
 
@@ -248,9 +248,38 @@ class ClientActTest {
         assertTrue(refusal(act(server, JUMP)).contains("has had a bot with the same player"));
         assertEquals(List.of(), mod.asked("/v1/act"));
 
-        start(server, "game", agent, 25565, runner());
-        assertTrue(scenario(server, "[" + joins + "Backas\"}," + jump + "]").path("passed")
-                .asBoolean());
+    }
+
+    @Test
+    void anAddressTheCallerWroteDoesNotMakeABotThePerson() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "game", agent, 25566, runner());
+        start(server, "claimed", agent, 25565);
+        assertEquals("claimed", text(act(server, JUMP)).path("session").asText());
+        mod.requests.clear();
+
+        assertTrue(scenario(server, "game", "[{\"action\":\"spawn\",\"bot\":\"Backas\"}]")
+                .path("passed").asBoolean());
+        for (String session : new String[] {null, "claimed"}) {
+            for (String client : new String[] {null, "paired", StandInMod.FIRST}) {
+                String said = refusal(act(server, JUMP, client, session));
+                assertTrue(said.startsWith("not_paired: "), said);
+                assertTrue(said.contains("session 'game' has had a bot with the same player"),
+                        said);
+                assertFalse(said.contains("not connected to the address"), said);
+            }
+        }
+        JsonNode step = scenario(server, "claimed",
+                "[{\"action\":\"jump\",\"client\":\"paired\"}]");
+        assertFalse(step.path("passed").asBoolean(), step.toString());
+        assertEquals(List.of(), mod.asked("/v1/act"));
+
+        start(server, "game", agent, 25566, runner());
+        assertTrue(scenario(server, "game", "[{\"action\":\"spawn\",\"bot\":\"Tester1\"}]")
+                .path("passed").asBoolean());
+        assertEquals("claimed", text(act(server, JUMP)).path("session").asText());
     }
 
     @Test
@@ -766,6 +795,12 @@ class ClientActTest {
     private static JsonNode scenario(VitaminMcpServer server, String steps) throws IOException {
         return text(call(server, "bot_run_scenario",
                 MAPPER.createObjectNode().put("scenario", steps)));
+    }
+
+    private static JsonNode scenario(VitaminMcpServer server, String session, String steps)
+            throws IOException {
+        return text(call(server, "bot_run_scenario",
+                MAPPER.createObjectNode().put("session", session).put("scenario", steps)));
     }
 
     private static JsonNode call(VitaminMcpServer server, String tool, JsonNode arguments) {
