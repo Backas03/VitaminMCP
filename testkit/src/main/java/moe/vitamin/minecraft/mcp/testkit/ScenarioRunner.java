@@ -7,8 +7,11 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.bot.spi.ClientMessage;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 
 /** Runs a declarative scenario against a server. */
 public final class ScenarioRunner {
@@ -24,12 +27,22 @@ public final class ScenarioRunner {
     /** Long enough for a short walk, but finite so an impossible route names its failure. */
     private static final long DEFAULT_MOVE_TIMEOUT_MILLIS = Duration.ofSeconds(30).toMillis();
 
-    private final BotRunner bots;
+    private final BotSource bots;
     private final AgentClient agent;
+    private final ClientSteps clients;
+    private final boolean readOnly;
 
     public ScenarioRunner(BotRunner bots, AgentClient agent) {
+        this(() -> bots, agent,
+                ClientSteps.unavailable("this run has no real client to use"), false);
+    }
+
+    public ScenarioRunner(
+            BotSource bots, AgentClient agent, ClientSteps clients, boolean readOnly) {
         this.bots = bots;
         this.agent = agent;
+        this.clients = clients;
+        this.readOnly = readOnly;
     }
 
     public ScenarioResult run(String scenarioJson) {
@@ -43,6 +56,10 @@ public final class ScenarioRunner {
         if (!steps.isArray()) {
             return new ScenarioResult(false, List.of(ScenarioResult.StepResult.failed(
                     0, "parse", "a scenario is an array of steps", "")));
+        }
+
+        if (readOnly) {
+            refuseUnlessOnlyReading(steps);
         }
 
         long scenarioStart = currentEventSequence();
@@ -62,21 +79,58 @@ public final class ScenarioRunner {
             // Where the streams stand before this step, so a failure can be shown the window it
             // happened in rather than everything the server has retained.
             Moment before = moment();
+            long startedAt = System.currentTimeMillis();
 
+            ScenarioResult.StepResult result;
             try {
-                results.add(execute(index, action, step, scenarioStart, before));
+                result = execute(index, action, step, scenarioStart, before);
             } catch (RuntimeException e) {
 
-                results.add(ScenarioResult.StepResult.failed(
-                        index, action, String.valueOf(e.getMessage()), snapshot(before)));
-                return new ScenarioResult(false, results);
+                result = ScenarioResult.StepResult.failed(
+                        index, action, String.valueOf(e.getMessage()), snapshot(before));
             }
 
-            if (!results.get(results.size() - 1).passed()) {
+            if (!result.passed()) {
+                results.add(withClientEvidence(result, startedAt));
                 return new ScenarioResult(false, results);
             }
+            results.add(result);
         }
         return new ScenarioResult(true, results);
+    }
+
+    private ScenarioResult.StepResult withClientEvidence(
+            ScenarioResult.StepResult failed, long startedAt) {
+        String seen;
+        try {
+            seen = clients.evidence(startedAt);
+        } catch (RuntimeException e) {
+            return failed;
+        }
+        if (seen.isEmpty()) {
+            return failed;
+        }
+        return ScenarioResult.StepResult.failed(failed.index(), failed.action(), failed.detail(),
+                failed.evidence().isEmpty() ? seen : failed.evidence() + "\n" + seen);
+    }
+
+    private static final Set<String> ONLY_READING = Set.of(
+            "wait_for", "assert_block", "assert_player", "assert_inventory", "assert_event",
+            "screenshot", "client_settled", "client_pack_loaded", "client_screen_open");
+
+    private static void refuseUnlessOnlyReading(JsonNode steps) {
+        int index = 0;
+        for (JsonNode step : steps) {
+            index++;
+            String action = step.path("action").asText("");
+            if (!ONLY_READING.contains(action)) {
+                throw new IllegalStateException("Bot actions are unavailable: this agent is "
+                        + "running read-only. Set 'read-only: false' in config.yml and restart "
+                        + "the server to allow players or scenarios to change it. Nothing was "
+                        + "run: step " + index + " ('" + action + "') is not one of the steps "
+                        + "that only read, " + ONLY_READING.stream().sorted().toList() + ".");
+            }
+        }
     }
 
     private ScenarioResult.StepResult execute(
@@ -86,7 +140,7 @@ public final class ScenarioRunner {
                 String name = required(step, "bot");
                 try {
 
-                    BotRunner.BotHandle bot = bots.spawn(
+                    BotRunner.BotHandle bot = bots().spawn(
                             name,
                             step.hasNonNull("clientIp") ? step.get("clientIp").asText() : null,
                             step.path("auth").asText("offline"),
@@ -103,7 +157,7 @@ public final class ScenarioRunner {
 
             case "despawn" -> {
                 try {
-                    bots.despawn(required(step, "bot"));
+                    bots().despawn(required(step, "bot"));
                 } catch (java.io.IOException e) {
                     throw new IllegalStateException(String.valueOf(e.getMessage()), e);
                 }
@@ -186,7 +240,7 @@ public final class ScenarioRunner {
                 String botName = step.path("bot").asText("");
                 boolean reachable;
                 try {
-                    reachable = bots.assertReachable(botName, step.path("x").asDouble(),
+                    reachable = bots().assertReachable(botName, step.path("x").asDouble(),
                             step.path("y").asDouble(), step.path("z").asDouble(), timeout);
                 } catch (java.io.IOException e) {
                     throw new IllegalStateException(String.valueOf(e.getMessage()), e);
@@ -280,9 +334,11 @@ public final class ScenarioRunner {
 
             case "assert_player" -> {
 
+                String player = player(step);
                 ObjectNode arguments = waitArguments(step);
+                arguments.remove("player");
                 arguments.put("condition", "player_state");
-                arguments.put("name", required(step, "bot"));
+                arguments.put("name", player);
 
                 JsonNode result = agent.call("wait_for", arguments);
                 if (result.path("matched").asBoolean()) {
@@ -291,7 +347,7 @@ public final class ScenarioRunner {
 
                 ObjectNode query = AgentClient.arguments();
                 query.put("kind", "player");
-                query.put("target", required(step, "bot"));
+                query.put("target", player);
                 JsonNode actual = agent.call("state_query", query);
                 yield ScenarioResult.StepResult.failed(index, action,
                         "player state never matched", actual.toString());
@@ -332,7 +388,7 @@ public final class ScenarioRunner {
             case "assert_inventory" -> {
                 ObjectNode query = AgentClient.arguments();
                 query.put("kind", "inventory");
-                query.put("target", required(step, "bot"));
+                query.put("target", player(step));
                 query.put("which", step.path("which").asText("menu"));
                 JsonNode actual = agent.call("state_query", query);
 
@@ -358,7 +414,8 @@ public final class ScenarioRunner {
                         + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeout);
                 try {
                     do {
-                        received = new BotRunner.BotHandle(bots, bot, 0, 0, 0).inspect().messages();
+                        received = new BotRunner.BotHandle(bots(), bot, 0, 0, 0).inspect()
+                                .messages();
                         if (received.stream()
                                 .anyMatch(message -> message.text().contains(wanted))) {
                             yield ScenarioResult.StepResult.ok(index, action, "said to " + bot);
@@ -391,6 +448,24 @@ public final class ScenarioRunner {
                                 "events=" + result.path("recentEvents"));
             }
 
+            case "screenshot" -> {
+                String annotate = step.path("annotate").asText(ScreenshotRequest.ANNOTATE_NONE);
+                if (!annotate.equals(ScreenshotRequest.ANNOTATE_NONE)
+                        && !annotate.equals(ScreenshotRequest.ANNOTATE_SLOTS)) {
+                    throw new IllegalArgumentException(
+                            "'annotate' must be none or slots but was '" + annotate + "'");
+                }
+                yield ScenarioResult.StepResult.ok(index, action, clients.screenshot(
+                        step.path("client").asText(""),
+                        new ScreenshotRequest(clientTimeout(step), annotate)));
+            }
+
+            case "client_settled", "client_pack_loaded", "client_screen_open" ->
+                    ScenarioResult.StepResult.ok(index, action, clients.waitFor(
+                            step.path("client").asText(""),
+                            new WaitRequest(action.substring("client_".length()),
+                                    step.path("title").asText(null), clientTimeout(step))));
+
             case "sleep" -> throw new IllegalArgumentException(
                     "there is no sleep step. Use wait_for and name what you are waiting for — a "
                             + "fixed wait is right on the machine that wrote it and wrong "
@@ -409,7 +484,7 @@ public final class ScenarioRunner {
 
             if (!moe.vitamin.minecraft.mcp.contract.InventorySnapshot.isMenu(view)) {
                 return ScenarioResult.StepResult.failed(index, action,
-                        "no menu is open for " + step.path("bot").asText()
+                        "no menu is open for " + player(step)
                                 + " — the view is " + view + ". If a command should have opened "
                                 + "one, wait_for inventory_open first.",
                         snapshot.toString());
@@ -556,12 +631,13 @@ public final class ScenarioRunner {
     /** Runs an action against a named bot, turning a runner failure into a step failure. */
     private void act(JsonNode step, BotAction action) {
         String name = required(step, "bot");
-        if (!bots.bots().contains(name)) {
+        BotRunner runner = bots();
+        if (!runner.bots().contains(name)) {
             throw new IllegalStateException(
                     "no bot named " + name + " — spawn it before acting with it");
         }
         try {
-            action.perform(new BotRunner.BotHandle(bots, name, 0, 0, 0));
+            action.perform(new BotRunner.BotHandle(runner, name, 0, 0, 0));
         } catch (java.io.IOException e) {
             throw new IllegalStateException(String.valueOf(e.getMessage()), e);
         }
@@ -570,6 +646,33 @@ public final class ScenarioRunner {
     @FunctionalInterface
     private interface BotAction {
         void perform(BotRunner.BotHandle bot) throws java.io.IOException;
+    }
+
+    private BotRunner bots() {
+        try {
+            return bots.bots();
+        } catch (IOException e) {
+            throw new IllegalStateException(String.valueOf(e.getMessage()), e);
+        }
+    }
+
+    private static String player(JsonNode step) {
+        if (step.hasNonNull("bot") && step.hasNonNull("player")) {
+            throw new IllegalArgumentException("step takes 'bot' or 'player', not both");
+        }
+        return required(step, step.hasNonNull("player") ? "player" : "bot");
+    }
+
+    private static int clientTimeout(JsonNode step) {
+        JsonNode given = step.path("timeoutMillis");
+        if (given.isMissingNode() || given.isNull()) {
+            return (int) DEFAULT_WAIT.toMillis();
+        }
+        if (!given.isIntegralNumber() || !given.canConvertToInt()) {
+            throw new IllegalArgumentException(
+                    "'timeoutMillis' must be an integer but was " + given);
+        }
+        return given.asInt();
     }
 
     private static String required(JsonNode step, String field) {

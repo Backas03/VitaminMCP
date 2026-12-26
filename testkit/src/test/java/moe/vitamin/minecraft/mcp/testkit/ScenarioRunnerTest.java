@@ -1,0 +1,345 @@
+package moe.vitamin.minecraft.mcp.testkit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
+import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ScenarioRunnerTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final BotSource NO_BOTS = () -> {
+        throw new IllegalStateException("no bots here: the runner did not start");
+    };
+
+    @TempDir
+    Path directory;
+
+    private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+    private volatile boolean matches = true;
+    private HttpServer server;
+    private AgentClient agent;
+
+    @BeforeEach
+    void startAgent() throws IOException {
+        server = HttpServer.create(
+                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.createContext("/mcp", exchange -> {
+            JsonNode params = MAPPER.readTree(exchange.getRequestBody()).path("params");
+            String tool = params.path("name").asText();
+            calls.add(tool + " " + params.path("arguments"));
+            ObjectNode value = MAPPER.createObjectNode();
+            switch (tool) {
+                case "server_info" -> value.put("latestEventCursor", "events:41")
+                        .put("latestLogCursor", "logs:7");
+                case "wait_for" -> value.put("matched", matches).putArray("recentLogs")
+                        .add("a line");
+                case "state_query" -> value.put("view", "CHEST").put("title", "Shop")
+                        .put("block", "STONE");
+                case "command_exec" -> value.put("dispatched", true);
+                default -> value.putArray("items");
+            }
+            ObjectNode response = MAPPER.createObjectNode();
+            response.put("jsonrpc", "2.0").put("id", 1);
+            response.putObject("result").putArray("content").addObject()
+                    .put("type", "text").put("text", value.toString());
+            byte[] bytes = response.toString().getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        agent = new AgentClient("127.0.0.1", server.getAddress().getPort(), "test");
+    }
+
+    @AfterEach
+    void stopAgent() {
+        server.stop(0);
+    }
+
+    @Test
+    void aReadOnlyRunRefusesEverythingBeforeRunningAnythingIfOneStepMayWrite() {
+        for (String step : List.of("spawn", "despawn", "move_to", "break_block",
+                "attack_entity", "use_block", "use_entity", "hold_item", "drop_item",
+                "place_block", "jump", "sneak", "sprint", "look_at", "assert_reachable",
+                "command", "chat", "console", "click_slot", "close_menu", "assert_message",
+                "sleep", "client_dance", "Console", " wait_for", "")) {
+            RecordingClient client = new RecordingClient();
+
+            IllegalStateException refused = assertThrows(IllegalStateException.class,
+                    () -> runner(client, true).run("[{\"action\":\"wait_for\"},"
+                            + "{\"action\":\"screenshot\"},{\"action\":\"" + step + "\"}]"));
+
+            assertTrue(refused.getMessage().contains("step 3 ('" + step + "')"),
+                    refused.getMessage());
+            assertTrue(refused.getMessage().contains("Nothing was run"), refused.getMessage());
+            assertTrue(refused.getMessage().contains("read-only: false"), refused.getMessage());
+            assertEquals(List.of(), calls, step);
+            assertEquals(List.of(), client.asked, step);
+        }
+        assertThrows(IllegalStateException.class, () -> runner(new RecordingClient(), true)
+                .run("[{\"action\":\"wait_for\"},{\"bot\":\"Tester1\"}]"));
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
+    void aReadOnlyRunOfStepsThatOnlyReadGoesThrough() {
+        RecordingClient client = new RecordingClient();
+
+        ScenarioResult result = runner(client, true).run("""
+                [{"action":"wait_for","condition":"player_online","name":"Backas"},
+                 {"action":"assert_block","x":1,"y":2,"z":3,"material":"stone"},
+                 {"action":"assert_player","player":"Backas","online":true},
+                 {"action":"assert_inventory","player":"Backas","title":"Shop"},
+                 {"action":"assert_event","eventType":"PlayerJoinEvent"},
+                 {"action":"client_settled"},
+                 {"action":"client_pack_loaded"},
+                 {"action":"client_screen_open","title":"Shop"},
+                 {"action":"screenshot"}]
+                """);
+
+        assertTrue(result.passed(), result.describe());
+        assertEquals(9, result.steps().size());
+        assertFalse(calls.stream().anyMatch(call -> call.startsWith("command_exec")),
+                calls.toString());
+    }
+
+    @Test
+    void clientStepsPassOnWhatTheyWereGiven() {
+        RecordingClient client = new RecordingClient();
+
+        ScenarioResult result = runner(client, false).run("""
+                [{"action":"screenshot"},
+                 {"action":"screenshot","client":"6f0f","annotate":"slots","timeoutMillis":2000},
+                 {"action":"client_settled","timeoutMillis":null},
+                 {"action":"client_pack_loaded","client":"6f0f","timeoutMillis":3000},
+                 {"action":"client_screen_open","title":"Shop"}]
+                """);
+
+        assertTrue(result.passed(), result.describe());
+        assertEquals(List.of(
+                "'' " + new ScreenshotRequest(15_000, "none"),
+                "'6f0f' " + new ScreenshotRequest(2_000, "slots"),
+                "'' " + new WaitRequest("settled", null, 15_000),
+                "'6f0f' " + new WaitRequest("pack_loaded", null, 3_000),
+                "'' " + new WaitRequest("screen_open", "Shop", 15_000)), client.asked);
+        assertEquals("C:/shots/000001.png", result.steps().get(0).detail());
+    }
+
+    @Test
+    void clientStepsRefuseWhatTheyCannotUseWithoutAskingTheClient() {
+        for (String step : List.of(
+                "{\"action\":\"screenshot\",\"annotate\":\"all\"}",
+                "{\"action\":\"screenshot\",\"timeoutMillis\":0}",
+                "{\"action\":\"screenshot\",\"timeoutMillis\":\"soon\"}",
+                "{\"action\":\"client_settled\",\"timeoutMillis\":60001}",
+                "{\"action\":\"client_settled\",\"title\":\"Shop\"}")) {
+            RecordingClient client = new RecordingClient();
+
+            ScenarioResult result = runner(client, false).run("[" + step + "]");
+
+            assertFalse(result.passed(), step);
+            assertEquals(List.of(), client.asked, step);
+        }
+    }
+
+    @Test
+    void playerNamesARealPlayerWhereBotNamedABot() {
+        ScenarioResult result = runner(new RecordingClient(), false).run("""
+                [{"action":"assert_player","player":"Backas","online":true},
+                 {"action":"assert_inventory","player":"Backas","title":"Shop"}]
+                """);
+
+        assertTrue(result.passed(), result.describe());
+        String waited = only("wait_for");
+        assertTrue(waited.contains("\"name\":\"Backas\""), waited);
+        assertFalse(waited.contains("\"player\""), waited);
+        String read = only("state_query");
+        assertTrue(read.contains("\"target\":\"Backas\""), read);
+    }
+
+    @Test
+    void botAndPlayerTogetherOrNeitherIsRefused() {
+        for (String action : List.of("assert_player", "assert_inventory")) {
+            ScenarioResult both = runner(new RecordingClient(), false).run("[{\"action\":\""
+                    + action + "\",\"bot\":\"Tester1\",\"player\":\"Backas\"}]");
+            ScenarioResult neither = runner(new RecordingClient(), false).run(
+                    "[{\"action\":\"" + action + "\"}]");
+
+            assertTrue(both.failure().detail().contains("not both"), both.describe());
+            assertTrue(neither.failure().detail().contains("'bot'"), neither.describe());
+        }
+    }
+
+    @Test
+    void aFailedStepEndsWithWhatTheClientShowed() {
+        matches = false;
+        String scenario = "[{\"action\":\"assert_player\",\"bot\":\"Tester1\"}]";
+        ScenarioResult without = runner(
+                ClientSteps.unavailable("off"), false).run(scenario);
+        RecordingClient client = new RecordingClient();
+        long before = System.currentTimeMillis();
+
+        client.evidence = "";
+        assertEquals(without, runner(client, false).run(scenario));
+
+        client.evidence = "client screenshot: C:/shots/000001.png";
+        ScenarioResult.StepResult failed = runner(client, false).run(scenario).failure();
+        assertEquals(without.failure().detail(), failed.detail());
+        assertEquals(without.failure().evidence() + "\nclient screenshot: C:/shots/000001.png",
+                failed.evidence());
+        assertEquals(2, client.since.size());
+        assertTrue(client.since.get(0) >= before
+                && client.since.get(1) <= System.currentTimeMillis(), client.since.toString());
+    }
+
+    @Test
+    void aCaptureThatFailsLeavesTheFailureAsItWas() {
+        matches = false;
+        String scenario = "[{\"action\":\"assert_player\",\"bot\":\"Tester1\"}]";
+        RecordingClient client = new RecordingClient();
+        client.evidence = null;
+
+        assertEquals(runner(ClientSteps.unavailable("off"), false).run(scenario),
+                runner(client, false).run(scenario));
+    }
+
+    @Test
+    void aStepThatPassesIsNotCaptured() {
+        RecordingClient client = new RecordingClient();
+
+        assertTrue(runner(client, false).run("[{\"action\":\"wait_for\"}]").passed());
+
+        assertEquals(List.of(), client.since);
+    }
+
+    @Test
+    void onlyAStepThatNeedsABotFailsWithoutOne() {
+        ScenarioResult result = runner(new RecordingClient(), false).run("""
+                [{"action":"console","command":"say hi"},
+                 {"action":"assert_inventory","player":"Backas","title":"Shop"},
+                 {"action":"jump","bot":"Tester1"},
+                 {"action":"console","command":"never"}]
+                """);
+
+        assertFalse(result.passed());
+        assertEquals(3, result.failure().index());
+        assertEquals("no bots here: the runner did not start", result.failure().detail());
+        assertFalse(calls.stream().anyMatch(call -> call.contains("never")), calls.toString());
+    }
+
+    @Test
+    void aMatrixRunLaunchesItsRunnerOnceAndOnlyWhenAStepNeedsIt() throws IOException {
+        Path starts = directory.resolve("starts");
+        Path ends = directory.resolve("ends");
+        Path script = directory.resolve("runner.mjs");
+        Files.writeString(script, """
+                import { appendFileSync } from 'node:fs';
+                import { createInterface } from 'node:readline';
+                appendFileSync(%s, 'x');
+                console.log('ready\\t772');
+                for await (const line of createInterface({input: process.stdin})) {
+                  const [verb] = line.split('\\t');
+                  if (verb === 'shutdown') break;
+                  console.log(verb === 'spawn' ? 'ok\\tspawn\\t0\\t64\\t0' : 'ok\\t' + verb);
+                }
+                appendFileSync(%s, 'x');
+                """.formatted(MAPPER.writeValueAsString(starts.toString()),
+                MAPPER.writeValueAsString(ends.toString())));
+        BotRunner launched;
+
+        try (MatrixRunner.BotsWhenNeeded bots =
+                     new MatrixRunner.BotsWhenNeeded(script, "127.0.0.1", 25565)) {
+            ScenarioRunner runner = new ScenarioRunner(
+                    bots, agent, ClientSteps.unavailable("none"), false);
+            assertTrue(runner.run("[{\"action\":\"console\",\"command\":\"say hi\"}]").passed());
+            assertFalse(Files.exists(starts));
+
+            ScenarioResult result = runner.run("""
+                    [{"action":"spawn","bot":"Tester1"},{"action":"jump","bot":"Tester1"}]
+                    """);
+
+            assertTrue(result.passed(), result.describe());
+            assertEquals("x", Files.readString(starts));
+            launched = bots.bots();
+            assertTrue(launched.isRunning());
+        }
+        assertFalse(launched.isRunning());
+        assertEquals("x", Files.readString(ends));
+    }
+
+    @Test
+    void aMatrixRunnerThatCannotStartFailsOnlyTheStepThatNeededIt() {
+        try (MatrixRunner.BotsWhenNeeded bots = new MatrixRunner.BotsWhenNeeded(
+                directory.resolve("no-runner.mjs"), "127.0.0.1", 25565)) {
+            ScenarioResult result = new ScenarioRunner(
+                    bots, agent, ClientSteps.unavailable("none"), false).run("""
+                    [{"action":"console","command":"say hi"},{"action":"spawn","bot":"Tester1"}]
+                    """);
+
+            assertFalse(result.passed());
+            assertEquals(2, result.failure().index());
+            assertFalse(result.failure().detail().isBlank());
+        }
+    }
+
+    private ScenarioRunner runner(ClientSteps clients, boolean readOnly) {
+        return new ScenarioRunner(NO_BOTS, agent, clients, readOnly);
+    }
+
+    private String only(String tool) {
+        List<String> asked = calls.stream().filter(call -> call.startsWith(tool + " ")).toList();
+        assertEquals(1, asked.size(), calls.toString());
+        return asked.get(0);
+    }
+
+    private static final class RecordingClient implements ClientSteps {
+
+        private final List<String> asked = new ArrayList<>();
+        private final List<Long> since = new ArrayList<>();
+        private String evidence = "";
+
+        @Override
+        public String screenshot(String client, ScreenshotRequest request) {
+            asked.add("'" + client + "' " + request);
+            return "C:/shots/000001.png";
+        }
+
+        @Override
+        public String waitFor(String client, WaitRequest request) {
+            asked.add("'" + client + "' " + request);
+            return "matched";
+        }
+
+        @Override
+        public String evidence(long sinceEpochMillis) {
+            since.add(sinceEpochMillis);
+            if (evidence == null) {
+                throw new IllegalStateException("the game is gone");
+            }
+            return evidence;
+        }
+    }
+}

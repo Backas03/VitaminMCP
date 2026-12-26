@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.zip.CRC32;
 import java.util.zip.DeflaterOutputStream;
 import javax.imageio.ImageIO;
@@ -36,7 +37,7 @@ class ShotImageTest {
     void sendsASmallImageAsItIs() throws IOException {
         byte[] png = png(854, 480);
 
-        ShotImage.Shown shown = ShotImage.shown(png, ShotImage.decode(png), null);
+        ShotImage.Shown shown = ShotImage.shown(png, ShotImage.decode(png), null, List.of());
 
         assertSame(png, shown.png());
         assertEquals(1.0, shown.scale());
@@ -58,7 +59,7 @@ class ShotImageTest {
         image.setRGB(7, 3, 0xFF0000);
 
         ShotImage.Shown shown =
-                ShotImage.shown(png(image), image, new ShotImage.Region(7, 3, 2, 2));
+                ShotImage.shown(png(image), image, new ShotImage.Region(7, 3, 2, 2), List.of());
 
         assertEquals(0xFFFF0000, ShotImage.decode(shown.png()).getRGB(0, 0));
     }
@@ -123,7 +124,7 @@ class ShotImageTest {
     private static ShotImage.Shown shown(int width, int height, ShotImage.Region region)
             throws IOException {
         byte[] png = png(width, height);
-        return ShotImage.shown(png, ShotImage.decode(png), region);
+        return ShotImage.shown(png, ShotImage.decode(png), region, List.of());
     }
 
     private static void assertDecodes(ShotImage.Shown shown, int width, int height) {

@@ -347,8 +347,8 @@ class ClientToolsTest {
     void refusesWhatItCannotRead() throws IOException {
         VitaminMcpServer server = server(true);
 
-        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("what", "state")),
-                "bad_request", "screenshot");
+        assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("what", "video")),
+                "bad_request", "[screenshot, state, diagnostics]");
         assertRefused(call(server, "client_inspect",
                 MAPPER.createObjectNode().put("timeoutMillis", 60_001)), "bad_request", "60000");
         assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("region", "a")),
@@ -398,7 +398,8 @@ class ClientToolsTest {
                 continue;
             }
             ObjectNode copy = tool.deepCopy();
-            if ("session_start".equals(copy.path("name").asText())) {
+            if (List.of("session_start", "bot_run_scenario")
+                    .contains(copy.path("name").asText())) {
                 copy.remove("description");
             }
             kept.add(copy);

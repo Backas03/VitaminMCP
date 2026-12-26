@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.testkit;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -103,15 +104,45 @@ public final class MatrixRunner {
                 server.prepare(worldTemplate, agentJar, token);
                 server.start(javaHome, timeout);
 
-                try (BotRunner bots =
-                             BotRunner.launch(runnerJar, "127.0.0.1", port)) {
+                try (BotsWhenNeeded bots = new BotsWhenNeeded(runnerJar, "127.0.0.1", port)) {
                     AgentClient agent = new AgentClient("127.0.0.1", agentPort, token);
-                    ScenarioResult result = new ScenarioRunner(bots, agent).run(scenario);
+                    ScenarioResult result = new ScenarioRunner(bots, agent,
+                            ClientSteps.unavailable("a matrix run has no real client to use"),
+                            false).run(scenario);
                     return new MatrixResult.VersionOutcome(
                             entry.id(), result.passed(), result.describe(), result);
                 }
             }
         };
+    }
+
+    static final class BotsWhenNeeded implements BotSource, AutoCloseable {
+
+        private final Path runnerJar;
+        private final String host;
+        private final int port;
+        private BotRunner launched;
+
+        BotsWhenNeeded(Path runnerJar, String host, int port) {
+            this.runnerJar = runnerJar;
+            this.host = host;
+            this.port = port;
+        }
+
+        @Override
+        public BotRunner bots() throws IOException {
+            if (launched == null) {
+                launched = BotRunner.launch(runnerJar, host, port);
+            }
+            return launched;
+        }
+
+        @Override
+        public void close() {
+            if (launched != null) {
+                launched.close();
+            }
+        }
     }
 
     private static String generateToken() {

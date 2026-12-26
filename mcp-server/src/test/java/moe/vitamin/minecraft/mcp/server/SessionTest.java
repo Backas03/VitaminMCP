@@ -92,13 +92,14 @@ class SessionTest {
                     session.botsUnavailable());
             assertFalse(session.botsUnavailable().contains("\t"),
                     "the protocol framing leaked into the reason: " + session.botsUnavailable());
-            assertTrue(session.isRunning(), "a session without bots must not be pruned");
             assertTrue(session.describe().contains("agent only"), session.describe());
             assertEquals("26.3-200-abcdef (MC: 26.3)", session.serverInfo().path("version").asText());
 
             IllegalStateException refused = assertThrows(IllegalStateException.class, session::bots);
             assertTrue(refused.getMessage().contains("cannot speak protocol 777"), refused.getMessage());
             assertTrue(refused.getMessage().contains("logs_query"), refused.getMessage());
+            assertTrue(refused.getMessage().contains("bot_run_scenario that need no bot"),
+                    refused.getMessage());
         } finally {
             session.close();
         }

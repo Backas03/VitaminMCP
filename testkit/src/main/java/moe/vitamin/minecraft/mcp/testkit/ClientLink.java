@@ -31,12 +31,17 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 
 public final class ClientLink implements AutoCloseable {
 
@@ -53,9 +58,9 @@ public final class ClientLink implements AutoCloseable {
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
-    private static final Duration HELLO_WAIT = Duration.ofSeconds(2);
-    private static final Duration SCREENSHOT_MARGIN = Duration.ofSeconds(15);
+    private static final Duration ANSWER_MARGIN = Duration.ofSeconds(15);
     private static final int CONFIRM_MILLIS = 3_000;
+    private static final String NEVER_THAT_BIG = "An answer of this kind is never that big.";
 
     private final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -137,32 +142,85 @@ public final class ClientLink implements AutoCloseable {
         }
     }
 
-    public ClientHello hello(ClientHandshake handshake) {
-        ClientHello hello = await(probe(handshake), HELLO_WAIT);
+    public ClientHello hello(ClientHandshake handshake, Duration within) {
+        ClientHello hello = await(probe(handshake), within);
         if (!handshake.instanceId().equals(hello.instanceId())) {
             throw new ClientException(NO_CLIENT, "Another client now answers on that port.");
         }
         return hello;
     }
 
-    public Screenshot screenshot(ClientHandshake handshake, ScreenshotRequest request) {
-        requireWire(handshake.wire());
-        Duration timeout = Duration.ofMillis(request.timeoutMillis()).plus(SCREENSHOT_MARGIN);
-        String body;
+    public Screenshot screenshot(Client client, ScreenshotRequest request) {
+        return screenshot(client, request,
+                Duration.ofMillis(request.timeoutMillis()).plus(ANSWER_MARGIN));
+    }
+
+    public Screenshot screenshot(Client client, ScreenshotRequest request, Duration within) {
+        requireFeature(client, ClientHello.FEATURE_SCREENSHOT);
+        if (!ScreenshotRequest.ANNOTATE_NONE.equals(request.annotate())) {
+            requireFeature(client, ClientHello.FEATURE_ANNOTATE);
+        }
+        return post(client, ClientWire.SCREENSHOT, request, within, ClientError.IMAGE_TOO_LARGE,
+                "Make the game window smaller.", Screenshot.class);
+    }
+
+    public ClientState state(Client client) {
+        requireFeature(client, ClientHello.FEATURE_STATE);
+        return get(client, ClientWire.STATE, ANSWER_MARGIN, ClientState.class);
+    }
+
+    public ClientDiagnostics diagnostics(Client client, DiagnosticsQuery query) {
+        return diagnostics(client, query, ANSWER_MARGIN);
+    }
+
+    public ClientDiagnostics diagnostics(Client client, DiagnosticsQuery query, Duration within) {
+        requireFeature(client, ClientHello.FEATURE_DIAGNOSTICS);
+        String from = query.cursor() != null ? "cursor=" + query.cursor() + "&"
+                : query.since() != null ? "since=" + query.since() + "&" : "";
+        return get(client, ClientWire.DIAGNOSTICS + "?" + from + "limit=" + query.limit(),
+                within, ClientDiagnostics.class);
+    }
+
+    public WaitReply waitFor(Client client, WaitRequest request) {
+        requireFeature(client, ClientHello.FEATURE_WAIT);
+        return post(client, ClientWire.WAIT, request,
+                Duration.ofMillis(request.timeoutMillis()).plus(ANSWER_MARGIN),
+                ClientError.TOO_LARGE, NEVER_THAT_BIG, WaitReply.class);
+    }
+
+    private <T> T get(Client client, String path, Duration within, Class<T> type) {
+        return send(request(client.handshake(), path, within).GET().build(), within,
+                ClientError.TOO_LARGE, NEVER_THAT_BIG, type);
+    }
+
+    private <T> T post(Client client, String path, Object body, Duration within,
+            ClientError tooLarge, String advice, Class<T> type) {
+        String json;
         try {
-            body = MAPPER.writeValueAsString(request);
+            json = MAPPER.writeValueAsString(body);
         } catch (IOException e) {
             throw new ClientException(ClientError.INTERNAL.wire(), e.getMessage(), e);
         }
-        HttpRequest post = request(handshake, ClientWire.SCREENSHOT, timeout)
+        return send(request(client.handshake(), path, within)
                 .header("Content-Type", "application/json; charset=utf-8")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
-        CompletableFuture<Screenshot> sent = http.sendAsync(post, info -> new Capped(
-                        ClientWire.MAX_RESPONSE_BYTES, ClientError.IMAGE_TOO_LARGE,
-                        "Make the game window smaller."))
-                .thenApply(response -> read(response, Screenshot.class));
-        return await(sent, timeout);
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build(), within, tooLarge, advice, type);
+    }
+
+    private <T> T send(HttpRequest request, Duration within, ClientError tooLarge, String advice,
+            Class<T> type) {
+        return await(http.sendAsync(request, info -> new Capped(
+                        ClientWire.MAX_RESPONSE_BYTES, tooLarge, advice))
+                .thenApply(response -> read(response, type)), within);
+    }
+
+    private static void requireFeature(Client client, String feature) {
+        requireWire(client.handshake().wire());
+        if (!client.hello().features().contains(feature)) {
+            throw new ClientException(WIRE_MISMATCH, "The client mod in that game (version "
+                    + client.hello().modVersion() + ") does not support '" + feature
+                    + "'. Ask the user to update the client mod and restart the game.");
+        }
     }
 
     @Override

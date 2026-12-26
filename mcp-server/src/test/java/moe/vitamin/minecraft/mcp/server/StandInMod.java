@@ -1,0 +1,126 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import javax.imageio.ImageIO;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+
+final class StandInMod implements AutoCloseable {
+
+    static final String FIRST = "6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11";
+    static final String SECOND = "6f1a0000-0000-4000-8000-000000000002";
+    static final int WIDTH = 1920;
+    static final int HEIGHT = 1080;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Path FIXTURES = Path.of("..", "contract", "src", "test", "resources",
+            "client-wire");
+
+    final ObjectNode hello = fixture("hello-play");
+    final ObjectNode state = fixture("state-container");
+    final ObjectNode diagnostics = fixture("diagnostics-broken-packs");
+    final ObjectNode screenshot = fixture("screenshot-slots");
+    final ObjectNode wait = fixture("wait-matched");
+    final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    volatile Consumer<String> during = path -> { };
+    volatile Set<String> silent = Set.of();
+    volatile long visitsBehind;
+
+    private final CountDownLatch closed = new CountDownLatch(1);
+    private final HttpServer server;
+    private final ExecutorService threads = Executors.newCachedThreadPool(task -> {
+        Thread thread = new Thread(task, "stand-in-mod");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    StandInMod(String id) throws IOException {
+        hello.put("instanceId", id);
+        hello.putArray("features").add("screenshot").add("annotate").add("state")
+                .add("diagnostics").add("wait");
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB), "png", png);
+        screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))
+                .put("width", WIDTH).put("height", HEIGHT);
+
+        server = HttpServer.create(
+                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.setExecutor(threads);
+        server.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
+        server.createContext(ClientWire.STATE, exchange -> answer(exchange, state));
+        server.createContext(ClientWire.DIAGNOSTICS, exchange -> answer(exchange, diagnostics));
+        server.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
+        server.createContext(ClientWire.WAIT, exchange -> answer(exchange, wait));
+        server.start();
+        new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
+                "0.1.0", "1.21.8").write();
+    }
+
+    static ObjectNode fixture(String name) {
+        try {
+            return (ObjectNode) MAPPER.readTree(FIXTURES.resolve(name + ".json").toFile());
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    List<String> asked(String path) {
+        synchronized (requests) {
+            return requests.stream().filter(request -> request.contains(" " + path)).toList();
+        }
+    }
+
+    private void answer(HttpExchange exchange, ObjectNode body) throws IOException {
+        try (exchange) {
+            String path = exchange.getRequestURI().getPath();
+            String asked = new String(
+                    exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI()
+                    + " " + asked);
+            during.accept(path);
+            if (silent.contains(path)) {
+                closed.await();
+                return;
+            }
+            ObjectNode sent = body.deepCopy();
+            if (body != hello) {
+                sent.put("phase", hello.path("phase").asText());
+                sent.put("visit", hello.path("visit").asLong() - visitsBehind);
+            }
+            if (body == screenshot && !asked.contains("\"slots\"")) {
+                sent.putNull("slots");
+            }
+            byte[] bytes = MAPPER.writeValueAsBytes(sent);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
+    public void close() {
+        closed.countDown();
+        server.stop(0);
+        threads.shutdownNow();
+    }
+}

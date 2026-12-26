@@ -1,0 +1,139 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+final class StandInAgent implements AutoCloseable {
+
+    static final String PLAYER = "Backas";
+    static final String PLAYER_UUID = "c5ef3347-4593-3f39-8bb1-2eaa40dd986e";
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+    volatile boolean readOnly;
+    volatile boolean online = true;
+    volatile boolean ticks = true;
+    volatile boolean matches = true;
+    volatile long stateQueryMillis;
+    volatile boolean stallsInTheBody;
+
+    private final CountDownLatch closed = new CountDownLatch(1);
+    private final HttpServer server;
+    private final ExecutorService threads = Executors.newCachedThreadPool(task -> {
+        Thread thread = new Thread(task, "stand-in-agent");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    StandInAgent() throws IOException {
+        server = HttpServer.create(
+                new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.setExecutor(threads);
+        server.createContext("/mcp", exchange -> {
+            JsonNode request = MAPPER.readTree(exchange.getRequestBody());
+            ObjectNode response = MAPPER.createObjectNode();
+            response.put("jsonrpc", "2.0").put("id", 1);
+            ObjectNode result = response.putObject("result");
+            if ("tools/list".equals(request.path("method").asText())) {
+                result.putArray("tools");
+            } else {
+                JsonNode params = request.path("params");
+                String tool = params.path("name").asText();
+                calls.add(tool + " " + params.path("arguments"));
+                result.putArray("content").addObject().put("type", "text")
+                        .put("text", answer(tool, params.path("arguments")).toString());
+                result.put("isError", false);
+            }
+            byte[] body = response.toString().getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, body.length);
+                if (stallsInTheBody) {
+                    exchange.getResponseBody().flush();
+                    closed.await();
+                }
+                exchange.getResponseBody().write(body);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+    }
+
+    int port() {
+        return server.getAddress().getPort();
+    }
+
+    boolean asked(String prefix) {
+        synchronized (calls) {
+            return calls.stream().anyMatch(call -> call.startsWith(prefix));
+        }
+    }
+
+    private JsonNode answer(String tool, JsonNode arguments) {
+        ObjectNode payload = MAPPER.createObjectNode();
+        switch (tool) {
+            case "server_info" -> payload.put("readOnly", readOnly)
+                    .put("version", "1.21.8 (MC: 1.21.8)")
+                    .put("latestEventCursor", "events:41")
+                    .put("latestLogCursor", "logs:7");
+            case "state_query" -> stateQuery(payload, arguments);
+            case "wait_for" -> {
+                boolean matched = "ticks".equals(arguments.path("condition").asText())
+                        ? ticks : matches;
+                payload.put("matched", matched).put("ticksObserved", 2)
+                        .put("condition", arguments.path("condition").asText());
+                payload.putArray("recentEvents");
+                payload.putArray("recentLogs").add("nothing of note");
+            }
+            case "command_exec" -> payload.put("dispatched", true).putArray("output").add("Done");
+            case "events_query" -> payload.putArray("items").addObject()
+                    .put("type", "PlayerJoinEvent");
+            case "logs_query" -> payload.putArray("items").addObject().put("message", "hello");
+            default -> {
+            }
+        }
+        return payload;
+    }
+
+    private void stateQuery(ObjectNode payload, JsonNode arguments) {
+        switch (arguments.path("kind").asText()) {
+            case "player" -> {
+                try {
+                    Thread.sleep(stateQueryMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                boolean here = online && PLAYER.equals(arguments.path("target").asText());
+                payload.put("name", arguments.path("target").asText())
+                        .put("uuid", here ? PLAYER_UUID : null)
+                        .put("online", here);
+            }
+            case "block" -> payload.put("block", "STONE");
+            default -> {
+                payload.put("view", "CHEST").put("title", "Shop").put("size", 54);
+                payload.putArray("items").addObject().put("slot", 13)
+                        .put("material", "DIAMOND").put("amount", 1).put("displayName", "Buy");
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        closed.countDown();
+        server.stop(0);
+        threads.shutdownNow();
+    }
+}

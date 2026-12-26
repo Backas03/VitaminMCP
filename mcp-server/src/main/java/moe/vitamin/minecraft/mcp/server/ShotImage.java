@@ -7,11 +7,13 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Iterator;
+import java.util.List;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
+import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
 
 final class ShotImage {
 
@@ -59,7 +61,8 @@ final class ShotImage {
         }
     }
 
-    static Shown shown(byte[] png, BufferedImage original, Region requested) {
+    static Shown shown(
+            byte[] png, BufferedImage original, Region requested, List<SlotArea> slots) {
         Region region = requested == null
                 ? new Region(0, 0, original.getWidth(), original.getHeight())
                 : requested;
@@ -73,7 +76,7 @@ final class ShotImage {
         int longest = Math.max(region.width(), region.height());
         boolean whole = region.width() == original.getWidth()
                 && region.height() == original.getHeight();
-        if (whole && longest <= MAX_SIDE) {
+        if (whole && longest <= MAX_SIDE && slots.isEmpty()) {
             return new Shown(png, region.width(), region.height(), region, 1.0);
         }
         double scale = Math.min(1.0, (double) MAX_SIDE / longest);
@@ -82,6 +85,7 @@ final class ShotImage {
         BufferedImage image = resize(
                 original.getSubimage(region.x(), region.y(), region.width(), region.height()),
                 width, height);
+        SlotNumbers.draw(image, region, slots);
         return new Shown(encode(image), width, height, region, scale);
     }
 

@@ -196,8 +196,9 @@ public final class VitaminMcpServer {
                         + "the server has not got the plugin yet: the 'setup' prompt installs "
                         + "it."
                         + (clientTools
-                                ? " To see what a player's real client renders, use "
-                                        + "client_inspect."
+                                ? " To see what a player's real client renders, or why it "
+                                        + "renders wrong, use client_inspect; scenarios can wait "
+                                        + "for that client and capture it too."
                                 : ""));
         return result;
     }
