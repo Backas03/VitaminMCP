@@ -550,6 +550,7 @@ class ScenarioToolTest {
                   if (verb === 'jump') process.exit(1);
                   console.log(verb === 'spawn' ? 'ok\\tspawn\\t0\\t64\\t0' : 'ok\\t' + verb);
                 }
+                process.exit(0);
                 """);
         return runner;
     }
