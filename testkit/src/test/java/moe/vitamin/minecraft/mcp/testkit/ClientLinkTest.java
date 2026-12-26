@@ -23,8 +23,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
+import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -45,7 +57,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ClientLinkTest {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .addMixIn(ActStep.class, ClientLink.NamedStep.class);
+    private static final CompletableFuture<Void> NEVER = new CompletableFuture<>();
     private static final Path FIXTURES = Path.of("..", "contract", "src", "test", "resources",
             "client-wire");
     private static final String ID = "6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11";
@@ -56,12 +70,15 @@ class ClientLinkTest {
 
     private final ClientLink link = new ClientLink();
     private final List<String> seen = new ArrayList<>();
+    private final ExecutorService threads = Executors.newCachedThreadPool();
     private String realHome;
     private HttpServer mod;
     private volatile int status = 200;
     private volatile byte[] hello;
     private volatile byte[] screenshot;
     private volatile byte[] waited;
+    private volatile byte[] acted;
+    private volatile CountDownLatch heldBack = new CountDownLatch(0);
 
     @BeforeEach
     void start() throws IOException {
@@ -72,6 +89,7 @@ class ClientLinkTest {
         hello = fixture("hello-play.json");
         screenshot = fixture("screenshot-settled.json");
         waited = fixture("wait-matched.json");
+        acted = fixture("act-break.json");
         mod = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         mod.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
@@ -81,11 +99,19 @@ class ClientLinkTest {
         mod.createContext(ClientWire.DIAGNOSTICS,
                 exchange -> answer(exchange, fixture("diagnostics-broken-packs.json")));
         mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited));
+        mod.createContext(ClientWire.ACT, exchange -> {
+            boolean release = "DELETE".equals(exchange.getRequestMethod());
+            answer(exchange, release ? "{}".getBytes(StandardCharsets.UTF_8) : acted,
+                    release ? new CountDownLatch(0) : heldBack);
+        });
+        mod.setExecutor(threads);
         mod.start();
     }
 
     @AfterEach
     void stop() {
+        heldBack.countDown();
+        threads.shutdown();
         if (mod != null) {
             mod.stop(0);
         }
@@ -116,6 +142,93 @@ class ClientLinkTest {
         roundTrip("wait-pack-failed.json", WaitReply.class);
         roundTrip("wait-pack-request.json", WaitRequest.class);
         roundTrip("wait-request.json", WaitRequest.class);
+        roundTrip("act-break-request.json", ActRequest.class);
+        roundTrip("act-every-step-request.json", ActRequest.class);
+        roundTrip("act-release-request.json", ActRelease.class);
+        roundTrip("act-break.json", ActResult.class);
+        roundTrip("act-every-target.json", ActResult.class);
+        roundTrip("error-act-busy.json", ActFailure.class);
+        roundTrip("error-act-out-of-reach.json", ActFailure.class);
+    }
+
+    @Test
+    void sendsEveryStepAndTheReleaseInTheAgreedShape() throws IOException {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+
+        ActResult broken = link.act(client, request("act-break-request.json"), NEVER);
+        acted = fixture("act-every-target.json");
+        ActResult every = link.act(client, request("act-every-step-request.json"), NEVER);
+        link.release(client.handshake(),
+                MAPPER.readValue(fixture("act-release-request.json"), ActRelease.class)).join();
+
+        assertEquals(MAPPER.readValue(fixture("act-break.json"), ActResult.class), broken);
+        assertEquals("0b9a3f52-7a35-4b7e-9f41-6b0f2f8d4c11", every.results().get(0).at().entity());
+        String asked = " /v1/act Bearer secret null ";
+        assertEquals(List.of(
+                "POST" + asked + MAPPER.readTree(fixture("act-break-request.json")),
+                "POST" + asked + MAPPER.readTree(fixture("act-every-step-request.json")),
+                "DELETE" + asked + MAPPER.readTree(fixture("act-release-request.json"))), seen);
+    }
+
+    @Test
+    void aFailedActKeepsWhatWasDoneBefore() throws IOException {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+        status = 409;
+        for (String name : List.of("error-act-busy.json", "error-act-out-of-reach.json")) {
+            acted = fixture(name);
+
+            ClientLink.ClientException failed = assertThrows(ClientLink.ClientException.class,
+                    () -> link.act(client, request("act-break-request.json"), NEVER));
+
+            ActFailure expected = MAPPER.readValue(fixture(name), ActFailure.class);
+            assertEquals(expected.error(), failed.code());
+            assertEquals(expected.message(), failed.getMessage());
+            assertEquals(expected, failed.act());
+        }
+
+        acted = "{\"error\":\"unauthorized\",\"message\":\"No.\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        assertEquals(null, assertThrows(ClientLink.ClientException.class,
+                () -> link.act(client, request("act-break-request.json"), NEVER)).act());
+    }
+
+    @Test
+    void stopsWaitingForAnActOnceTheControlsAreGivenBack() throws Exception {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+        heldBack = new CountDownLatch(1);
+        CompletableFuture<Void> stopped = new CompletableFuture<>();
+        CompletableFuture<ActResult> act = CompletableFuture.supplyAsync(() -> {
+            try {
+                return link.act(client, request("act-break-request.json"), stopped);
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        }, threads);
+        assertFalse(act.isDone());
+
+        stopped.complete(null);
+
+        CompletionException ended = assertThrows(CompletionException.class,
+                () -> act.orTimeout(10, TimeUnit.SECONDS).join());
+        assertEquals(ClientError.CANCELLED.wire(),
+                ((ClientLink.ClientException) ended.getCause()).code());
+    }
+
+    @Test
+    void stepsTooLargeForOneRequestAreNotSent() throws IOException {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+        ActStep text = new ActStep.Text("a".repeat(ActStep.MAX_TEXT));
+
+        ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
+                () -> link.act(client, new ActRequest(UUID.randomUUID().toString(), 0, 3, null,
+                        null, Collections.nCopies(70, text)), NEVER));
+
+        assertEquals(ClientError.BAD_REQUEST.wire(), refused.code());
+        assertEquals(List.of(), seen);
+    }
+
+    private static ActRequest request(String name) throws IOException {
+        return MAPPER.readValue(fixture(name), ActRequest.class);
     }
 
     @Test
@@ -155,6 +268,7 @@ class ClientLinkTest {
         refusedAsTooOld("diagnostics", () -> link.diagnostics(old, DiagnosticsQuery.latest()));
         refusedAsTooOld("wait", () -> link.waitFor(old,
                 new WaitRequest("settled", null, 1_000)));
+        refusedAsTooOld("act", () -> link.act(old, request("act-break-request.json"), NEVER));
         assertEquals(List.of(), seen);
 
         assertEquals(18342, link.screenshot(old, new ScreenshotRequest(1_000, "none")).frame());
@@ -393,7 +507,7 @@ class ClientLinkTest {
     private static ClientLink.Client client(ClientHandshake handshake) throws IOException {
         ObjectNode hello = (ObjectNode) MAPPER.readTree(fixture("hello-play.json"));
         hello.putArray("features").add("screenshot").add("annotate").add("state")
-                .add("diagnostics").add("wait");
+                .add("diagnostics").add("wait").add("act");
         return new ClientLink.Client(handshake, MAPPER.treeToValue(hello, ClientHello.class));
     }
 
@@ -405,6 +519,11 @@ class ClientLinkTest {
     }
 
     private void answer(HttpExchange exchange, byte[] body) throws IOException {
+        answer(exchange, body, new CountDownLatch(0));
+    }
+
+    private void answer(HttpExchange exchange, byte[] body, CountDownLatch when)
+            throws IOException {
         try (exchange) {
             synchronized (seen) {
                 seen.add(exchange.getRequestMethod() + " " + exchange.getRequestURI()
@@ -413,8 +532,11 @@ class ClientLinkTest {
                         + " " + new String(exchange.getRequestBody().readAllBytes(),
                                 StandardCharsets.UTF_8));
             }
+            when.await();
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }

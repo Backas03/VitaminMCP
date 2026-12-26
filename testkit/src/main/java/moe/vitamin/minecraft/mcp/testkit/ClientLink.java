@@ -1,5 +1,7 @@
 package moe.vitamin.minecraft.mcp.testkit;
 
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -17,6 +19,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -31,6 +34,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
+import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -55,10 +63,14 @@ public final class ClientLink implements AutoCloseable {
                     .maxStringLength(ClientWire.MAX_RESPONSE_BYTES)
                     .build())
             .build())
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+            .addMixIn(ActStep.class, NamedStep.class);
 
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ANSWER_MARGIN = Duration.ofSeconds(15);
+    private static final Duration ACT_TIMEOUT =
+            Duration.ofMillis(ActRequest.MAX_MILLIS).plusSeconds(5);
+    private static final Duration RELEASE_TIMEOUT = Duration.ofSeconds(7);
     private static final int CONFIRM_MILLIS = 3_000;
     private static final String NEVER_THAT_BIG = "An answer of this kind is never that big.";
 
@@ -66,6 +78,23 @@ public final class ClientLink implements AutoCloseable {
             .version(HttpClient.Version.HTTP_1_1)
             .proxy(HttpClient.Builder.NO_PROXY)
             .build();
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes({
+        @JsonSubTypes.Type(value = ActStep.Press.class, name = ActStep.Press.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Down.class, name = ActStep.Down.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Up.class, name = ActStep.Up.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Move.class, name = ActStep.Move.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Scroll.class, name = ActStep.Scroll.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Text.class, name = ActStep.Text.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Wait.class, name = ActStep.Wait.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Slot.class, name = ActStep.Slot.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Widget.class, name = ActStep.Widget.TYPE),
+        @JsonSubTypes.Type(value = ActStep.Look.class, name = ActStep.Look.TYPE),
+        @JsonSubTypes.Type(value = ActStep.LookBlock.class, name = ActStep.LookBlock.TYPE),
+        @JsonSubTypes.Type(value = ActStep.LookEntity.class, name = ActStep.LookEntity.TYPE)})
+    interface NamedStep {
+    }
 
     public record Client(ClientHandshake handshake, ClientHello hello) {
     }
@@ -188,6 +217,45 @@ public final class ClientLink implements AutoCloseable {
                 ClientError.TOO_LARGE, NEVER_THAT_BIG, WaitReply.class);
     }
 
+    public ActResult act(Client client, ActRequest request, CompletableFuture<Void> stopped) {
+        requireFeature(client, ClientHello.FEATURE_ACT);
+        String json = json(request);
+        if (json.getBytes(StandardCharsets.UTF_8).length > ClientWire.MAX_REQUEST_BYTES) {
+            throw new ClientException(ClientError.BAD_REQUEST.wire(), "The steps are over "
+                    + ClientWire.MAX_REQUEST_BYTES / 1024 + " KiB together. Split them over "
+                    + "several calls.");
+        }
+        CompletableFuture<ActResult> answer = http.sendAsync(
+                        posting(client, ClientWire.ACT, json, ACT_TIMEOUT), info -> new Capped(
+                                ClientWire.MAX_RESPONSE_BYTES, ClientError.TOO_LARGE,
+                                NEVER_THAT_BIG))
+                .thenApply(response -> read(response, ActResult.class));
+        stopped.thenRun(() -> answer.completeExceptionally(new ClientException(
+                ClientError.CANCELLED.wire(), "The controls were given back.")));
+        return await(answer, ACT_TIMEOUT);
+    }
+
+    public CompletableFuture<Void> release(ClientHandshake client, ActRelease release) {
+        HttpRequest delete = request(client, ClientWire.ACT, RELEASE_TIMEOUT)
+                .header("Content-Type", "application/json; charset=utf-8")
+                .method("DELETE", HttpRequest.BodyPublishers.ofString(json(release)))
+                .build();
+        return released(delete).exceptionallyCompose(failure -> brokenOff(failure)
+                ? released(delete)
+                : CompletableFuture.failedFuture(failure(failure, RELEASE_TIMEOUT)));
+    }
+
+    private CompletableFuture<Void> released(HttpRequest delete) {
+        return http.sendAsync(delete, info -> new Capped(
+                        ClientWire.MAX_RESPONSE_BYTES, ClientError.TOO_LARGE, NEVER_THAT_BIG))
+                .thenAccept(response -> read(response, JsonNode.class));
+    }
+
+    private static boolean brokenOff(Throwable failure) {
+        Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
+        return cause instanceof IOException && !(cause instanceof HttpTimeoutException);
+    }
+
     private <T> T get(Client client, String path, Duration within, Class<T> type) {
         return send(request(client.handshake(), path, within).GET().build(), within,
                 ClientError.TOO_LARGE, NEVER_THAT_BIG, type);
@@ -195,16 +263,22 @@ public final class ClientLink implements AutoCloseable {
 
     private <T> T post(Client client, String path, Object body, Duration within,
             ClientError tooLarge, String advice, Class<T> type) {
-        String json;
+        return send(posting(client, path, json(body), within), within, tooLarge, advice, type);
+    }
+
+    private static HttpRequest posting(Client client, String path, String json, Duration within) {
+        return request(client.handshake(), path, within)
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+    }
+
+    private static String json(Object body) {
         try {
-            json = MAPPER.writeValueAsString(body);
+            return MAPPER.writeValueAsString(body);
         } catch (IOException e) {
             throw new ClientException(ClientError.INTERNAL.wire(), e.getMessage(), e);
         }
-        return send(request(client.handshake(), path, within)
-                .header("Content-Type", "application/json; charset=utf-8")
-                .POST(HttpRequest.BodyPublishers.ofString(json))
-                .build(), within, tooLarge, advice, type);
     }
 
     private <T> T send(HttpRequest request, Duration within, ClientError tooLarge, String advice,
@@ -355,7 +429,8 @@ public final class ClientLink implements AutoCloseable {
                         code.isEmpty() ? ClientError.INTERNAL.wire() : code,
                         code.isEmpty()
                                 ? "The client returned HTTP " + response.statusCode()
-                                : error.path("message").asText(""));
+                                : error.path("message").asText(""),
+                        doneBefore(error));
             }
             T value = MAPPER.readValue(response.body(), type);
             if (value == null) {
@@ -370,23 +445,45 @@ public final class ClientLink implements AutoCloseable {
         }
     }
 
+    private static ActFailure doneBefore(JsonNode error) {
+        if (error == null || !error.path("results").isArray()) {
+            return null;
+        }
+        try {
+            return MAPPER.treeToValue(error, ActFailure.class);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     public static final class ClientException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
         private final String code;
+        private final transient ActFailure act;
 
         public ClientException(String code, String message) {
+            this(code, message, (ActFailure) null);
+        }
+
+        ClientException(String code, String message, ActFailure act) {
             super(message);
             this.code = code;
+            this.act = act;
         }
 
         ClientException(String code, String message, Throwable cause) {
             super(message, cause);
             this.code = code;
+            this.act = null;
         }
 
         public String code() {
             return code;
+        }
+
+        public ActFailure act() {
+            return act;
         }
     }
 
