@@ -27,8 +27,10 @@ final class UnfoldedText {
             }
             pieces += pieces(sibling);
         }
-        if (pieces <= MOST_PIECES && text.getContents() instanceof TranslatableContents translated) {
-            pieces += inserted(translated);
+        if (pieces <= MOST_PIECES) {
+            pieces += text.getContents() instanceof TranslatableContents translated
+                    ? inserted(translated)
+                    : ObjectFallback.of(text.getContents()).map(UnfoldedText::pieces).orElse(0L);
         }
         return Math.min(pieces, MOST_PIECES + 1);
     }
