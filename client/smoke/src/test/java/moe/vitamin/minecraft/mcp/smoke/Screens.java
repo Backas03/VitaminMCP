@@ -3,10 +3,16 @@ package moe.vitamin.minecraft.mcp.smoke;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
 
 final class Screens {
@@ -16,16 +22,26 @@ final class Screens {
     private Screens() {
     }
 
-    static Spec spec() {
+    private static final Map<String, BufferedImage> NORMAL = new ConcurrentHashMap<>();
+    private static final Map<BufferedImage, byte[]> PNG = Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static Spec spec;
+    private static BufferedImage title;
+
+    static synchronized Spec spec() {
+        if (spec != null) {
+            return spec;
+        }
         try {
-            return Spec.load(Path.of(System.getProperty("smoke.spec")));
+            spec = Spec.load(Path.of(System.getProperty("smoke.spec")));
+            return spec;
         } catch (IOException e) {
             throw new AssertionError(e);
         }
     }
 
     static BufferedImage normal(String set) {
-        return screen(set, set, 70.0);
+        return NORMAL.computeIfAbsent(set, wanted -> screen(wanted, wanted, 70.0));
     }
 
     static BufferedImage screen(String guiSet, String worldSet, double verticalFov) {
@@ -58,7 +74,14 @@ final class Screens {
         return image;
     }
 
-    static BufferedImage titleScreen() {
+    static synchronized BufferedImage titleScreen() {
+        if (title == null) {
+            title = drawTitleScreen();
+        }
+        return title;
+    }
+
+    private static BufferedImage drawTitleScreen() {
         BufferedImage image = new BufferedImage(1280, 720, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
         for (int x = 0; x < 1280; x += 8) {
@@ -124,9 +147,21 @@ final class Screens {
         }
     }
 
+    static byte[] png(BufferedImage image) {
+        return PNG.computeIfAbsent(image, drawn -> {
+            try {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                ImageIO.write(drawn, "png", bytes);
+                return bytes.toByteArray();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
     static void save(BufferedImage image, Path file) {
         try {
-            ImageIO.write(image, "png", file.toFile());
+            Files.write(file, png(image));
         } catch (IOException e) {
             throw new AssertionError(e);
         }
