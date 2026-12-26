@@ -1,0 +1,627 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ClientActTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String JUMP = "[{\"action\":\"jump\"}]";
+
+    @TempDir
+    Path home;
+
+    private final List<AutoCloseable> open = new ArrayList<>();
+    private String realHome;
+
+    @BeforeEach
+    void isolate() {
+        assumeTrue(System.getenv("VITAMINMCP_HOME") == null);
+        realHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        for (int i = open.size() - 1; i >= 0; i--) {
+            open.get(i).close();
+        }
+        if (realHome != null) {
+            System.setProperty("user.home", realHome);
+        }
+    }
+
+    @Test
+    void everyStepGoesOutInOneRequestAndTheAnswerFollowsTheStepsThatWereWritten()
+            throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        mod.requests.clear();
+        agent.calls.clear();
+        mod.acted = StandInMod.fixture("act-break");
+        ArrayNode results = (ArrayNode) mod.acted.path("results");
+        results.addObject().put("type", "slot").put("screen", "Shop\u202e")
+                .putObject("at").put("slot", 13);
+
+        JsonNode answer = text(act(server, "[{\"action\":\"break_block\",\"x\":0,\"y\":151,"
+                + "\"z\":2},{\"action\":\"click_slot\",\"slot\":13,\"click\":\"shift_left\"}]"));
+
+        assertEquals(MAPPER.readTree("""
+                {"client":"6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11","session":"lobby",
+                 "pairedBy":"uuid","minecraftVersion":"1.21.8","phase":"play","visit":3,
+                 "synced":true,"syncSkipped":null,"screen":null,"ticks":27,
+                 "steps":[
+                  {"step":1,"action":"break_block","at":{"block":"0 151 2","face":"north"},
+                   "yaw":0.0,"pitch":4.25,"verified":true},
+                  {"step":2,"action":"click_slot","at":{"slot":13},"screen":"Shop"}],
+                 "shortcuts":["look"]}
+                """).toString(), answer.toString());
+        List<String> asked = mod.asked("/v1/act");
+        assertEquals(1, asked.size(), asked.toString());
+        ObjectNode sent = (ObjectNode) MAPPER.readTree(
+                asked.get(0).substring("POST /v1/act ".length()));
+        String holder = sent.path("holder").asText();
+        assertEquals(holder, UUID.fromString(holder).toString());
+        ObjectNode expected = StandInMod.fixture("act-break-request");
+        expected.put("holder", holder);
+        ((ArrayNode) expected.path("steps")).add(MAPPER.readTree("{\"type\":\"slot\","
+                + "\"slot\":13,\"key\":\"key.mouse.left\",\"modifiers\":[\"shift\"]}"));
+        assertEquals(expected, sent);
+        assertEquals(List.of("state_query", "server_info", "wait_for", "server_info"),
+                agent.calls.stream().map(call -> call.substring(0, call.indexOf(' '))).toList());
+
+        act(server, JUMP);
+        assertNotEquals(holder, MAPPER.readTree(mod.asked("/v1/act").get(1)
+                .substring("POST /v1/act ".length())).path("holder").asText());
+    }
+
+    @Test
+    void everythingInTheWayIsSaidAtOnceAndNothingIsPressed() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        JsonNode features = mod.hello.path("features").deepCopy();
+
+        for (int blocked = 1; blocked < 16; blocked++) {
+            boolean off = (blocked & 1) != 0;
+            boolean readOnly = (blocked & 2) != 0;
+            boolean elsewhere = (blocked & 4) != 0;
+            boolean old = (blocked & 8) != 0;
+            mod.hello.put("control", !off);
+            agent.readOnly = readOnly;
+            agent.online = !elsewhere;
+            mod.hello.set("features", old ? MAPPER.createArrayNode().add("screenshot") : features);
+            for (String client : new String[] {null, "6f0f"}) {
+                String said = refusal(act(server, JUMP, client));
+
+                assertEquals(off, said.contains("control_disabled: "), said);
+                assertEquals(readOnly, said.contains("read_only: "), said);
+                assertEquals(elsewhere, said.contains("not_paired: "), said);
+                assertEquals(old, said.contains("wire_mismatch: "), said);
+                assertTrue(said.endsWith(" Nothing was pressed."), said);
+            }
+        }
+        assertEquals(List.of(), mod.asked("/v1/act"));
+
+        mod.hello.put("control", false).set("features", features);
+        agent.online = true;
+        agent.readOnly = false;
+        String off = refusal(act(server, JUMP));
+        assertTrue(off.contains("config/vitaminmcp-client.properties"), off);
+        assertTrue(off.contains("Only the person at the game can turn that on"), off);
+        assertTrue(off.contains("do not change that file for them"), off);
+        agent.readOnly = null;
+        mod.hello.put("control", true);
+        String unknown = refusal(act(server, JUMP));
+        assertTrue(unknown.contains("read_only: ") && unknown.contains("no 'readOnly'"), unknown);
+        assertEquals(List.of(), mod.asked("/v1/act"));
+    }
+
+    @Test
+    void readOnlyIsAskedAgainRightBeforeTheKeysArePressed() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        agent.during = tool -> agent.readOnly = agent.readOnly || "wait_for".equals(tool);
+
+        String said = refusal(act(server, JUMP));
+
+        assertTrue(said.startsWith("read_only: the agent of session 'lobby'"), said);
+        assertEquals(List.of(), mod.asked("/v1/act"));
+    }
+
+    @Test
+    void onlyAPlayerTheAgentConfirmsPairsAClientForControl() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        assertTrue(refusal(act(server, JUMP)).contains("not_paired: "));
+        start(server, "lobby", agent);
+        assertEquals("uuid", text(act(server, JUMP)).path("pairedBy").asText());
+        assertEquals("uuid", text(act(server, JUMP, "6f0f")).path("pairedBy").asText());
+        int before = mod.asked("/v1/act").size();
+
+        mod.hello.put("phase", "configuration");
+        for (String client : new String[] {null, StandInMod.FIRST}) {
+            String said = refusal(act(server, JUMP, client));
+            assertTrue(said.contains("not_paired: ") && said.contains("phase=configuration"), said);
+        }
+        mod.hello.put("phase", "play");
+        StandInAgent other = agent();
+        start(server, "game", other);
+        String both = refusal(act(server, JUMP));
+        assertTrue(both.contains("[lobby, game]"), both);
+        agent.online = false;
+        String wrong = refusal(act(server, JUMP, null, "lobby"));
+        assertTrue(wrong.contains("not_paired: ") && wrong.contains("'lobby'"), wrong);
+        assertEquals("game", text(act(server, JUMP)).path("session").asText());
+
+        ObjectNode notAllowed = StandInMod.fixture("hello-not-allowed");
+        mod.hello.set("server", notAllowed.path("server"));
+        mod.hello.putNull("player");
+        String hidden = refusal(act(server, JUMP));
+        assertTrue(hidden.startsWith("server_not_allowed: "), hidden);
+        assertEquals(before + 1, mod.asked("/v1/act").size());
+    }
+
+    @Test
+    void aNamesakeOnAnotherServerIsNotEnoughWhileTheServerItIsOnCannotBeAsked() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent game = agent();
+        StandInAgent lobby = agent();
+        start(server, "game", game, 25566);
+        start(server, "lobby", lobby);
+        lobby.broken = Set.of("state_query");
+
+        for (String session : new String[] {null, "game"}) {
+            String said = refusal(act(server, JUMP, null, session));
+            assertTrue(said.startsWith("not_paired: "), said);
+            assertTrue(said.contains("address of session 'lobby', whose agent"), said);
+        }
+        assertEquals(List.of(), mod.asked("/v1/act"));
+
+        lobby.broken = Set.of();
+        lobby.online = false;
+        assertEquals("game", text(act(server, JUMP)).path("session").asText());
+    }
+
+    @Test
+    void whichOfSeveralClientsIsNeverGuessed() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod first = mod(StandInMod.FIRST);
+        StandInMod second = mod(StandInMod.SECOND);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+
+        assertTrue(refusal(act(server, JUMP)).startsWith("ambiguous_client: "));
+        assertTrue(refusal(act(server, JUMP, "6f")).startsWith("ambiguous_client: "));
+        agent.online = false;
+        assertTrue(refusal(act(server, JUMP)).startsWith("not_paired: None of the running"));
+        agent.online = true;
+        assertEquals(StandInMod.SECOND,
+                text(act(server, JUMP, "6f1a")).path("client").asText());
+
+        assertEquals(List.of(), first.asked("/v1/act"));
+        assertEquals(1, second.asked("/v1/act").size());
+        first.close();
+        second.close();
+        assertTrue(refusal(act(server, JUMP)).startsWith("no_client: "));
+    }
+
+    @Test
+    void aStepThatFailsIsNamedByItsOwnNumberWithWhatWasDoneBefore() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+        String steps = "[{\"action\":\"jump\"},{\"action\":\"hold_item\",\"slot\":1},"
+                + "{\"action\":\"command\",\"command\":\"shop\"},{\"action\":\"close_menu\"}]";
+        Map<ObjectNode, String> failures = new LinkedHashMap<>();
+        failures.put(StandInMod.fixture("error-act-busy"), "busy: Another caller holds the "
+                + "controls for up to 58 more seconds. Nothing was pressed.");
+        failures.put(StandInMod.failure("target_mismatch", "A screen is open."),
+                "target_mismatch: step 1 of 4 ('jump') failed: A screen is open. The steps after "
+                        + "it were not.");
+        failures.put(StandInMod.failure("input_ignored", "No.", "press"), "input_ignored: step 2 "
+                + "of 4 ('hold_item') failed: No. Step 1 was done. The steps after it were not.");
+        failures.put(StandInMod.failure("input_ignored", "Cut off.", "press", "press", "press",
+                "press", "press"), "input_ignored: step 3 of 4 ('command') failed: Cut off. Of this "
+                + "step, press key.chat, press key.keyboard.end, press key.keyboard.home was "
+                + "already done. Steps 1 to 2 were done. The steps after it were not.");
+        failures.put(StandInMod.failure("cancelled", "The person pressed Esc.", "press", "press",
+                "press", "press", "press", "text", "press"), "cancelled: step 4 of 4 "
+                + "('close_menu') failed: The person pressed Esc. Steps 1 to 3 were done.");
+        failures.put(StandInMod.failure("timeout", "Too slow", "press", "press", "press", "press",
+                "press", "text", "press", "press", "press"), "timeout: step 4 of 4 "
+                + "('close_menu') failed: Too slow. Of this step, press key.keyboard.escape was "
+                + "already done. Steps 1 to 3 were done.");
+
+        failures.forEach((failure, said) -> {
+            mod.requests.clear();
+            mod.actFailure = failure;
+
+            assertEquals(said, refusal(act(server, steps)));
+
+            List<String> asked = mod.asked("/v1/act");
+            assertEquals(2, asked.size(), asked.toString());
+            assertTrue(asked.get(1).startsWith("DELETE "), asked.toString());
+        });
+    }
+
+    @Test
+    void anActWithoutAnAnswerIsStoppedAndNotTakenForUndone() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+        mod.hangsUpOnAct = true;
+
+        String said = refusal(act(server, JUMP));
+
+        assertTrue(said.startsWith("no_client: "), said);
+        assertTrue(said.contains("How far the steps got cannot be told."), said);
+        assertTrue(mod.asked("/v1/act").getLast().startsWith("DELETE "));
+    }
+
+    @Test
+    void whatIsWrongWithTheStepsIsSaidWithoutLookingForAClient() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.requests.clear();
+
+        assertEquals("bad_request: step 2 ('hold_item'): 'slot' must be from 0 to 8 but was 9. "
+                        + "Nothing was pressed.",
+                refusal(act(server, "[{\"action\":\"jump\"},{\"action\":\"hold_item\","
+                        + "\"slot\":9}]")));
+        assertTrue(refusal(call(server, "client_act", MAPPER.createObjectNode()))
+                .startsWith("bad_request: 'steps' must be an array"));
+        assertTrue(refusal(act(server, JUMP, null, "nowhere")).startsWith("No session named"));
+        assertEquals(List.of(), mod.requests);
+    }
+
+    @Test
+    void aPointOnTheImageShownBecomesAPixelOfTheOriginal() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+        String whole = picture(server, null);
+        String part = picture(server, "{\"x\":320,\"y\":100,\"width\":1600,\"height\":800}");
+        String small = picture(server, "{\"x\":320,\"y\":100,\"width\":200,\"height\":100}");
+        String original = text(call(server, "bot_run_scenario", MAPPER.createObjectNode()
+                .put("scenario", "[{\"action\":\"screenshot\"}]"))).path("steps").path(0)
+                .path("detail").asText().split("\n")[0];
+
+        assertMoved(mod, server, whole, 640, 360, 960, 540);
+        assertMoved(mod, server, whole, 1279, 719, 1918.5, 1078.5);
+        assertMoved(mod, server, part, 100, 40, 445, 150);
+        assertMoved(mod, server, small, 100, 40, 420, 140);
+        assertMoved(mod, server, original, 1900, 1000, 1900, 1000);
+
+        for (String outside : List.of("1280,0", "0,720", "-1,0")) {
+            String[] point = outside.split(",");
+            String said = refusal(act(server, click(
+                    whole, Double.parseDouble(point[0]), Double.parseDouble(point[1]))));
+            assertTrue(said.contains("which is 1280x720 as it was shown"), said);
+        }
+    }
+
+    @Test
+    void onlyAPictureOfOursAndOfThatClientIsRead() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod first = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+        Path ours = Path.of(picture(server, null));
+        Path shots = ours.getParent().getParent();
+        Path outside = Files.createDirectories(home.resolve("other").resolve(
+                UUID.randomUUID().toString()));
+        Path stolen = Files.copy(ours, outside.resolve("000001.png"));
+        Path record = Files.copy(json(ours), json(stolen));
+
+        List<String> refused = new ArrayList<>(List.of(stolen.toString(), record.toString(),
+                json(ours).toString(), "000001.png", ours.getParent().toString(), shots.toString(),
+                shots.resolve("..").resolve("other").resolve(outside.getFileName())
+                        .resolve("000001.png").toString(),
+                shots.resolve(ours.getParent().getFileName()).resolve("..")
+                        .resolve(ours.getParent().getFileName()).resolve("000001.png").toString(),
+                ours.resolveSibling("000009.png").toString(), ours + ":stream", "\u0000"));
+        Path linked = shots.resolve(UUID.randomUUID().toString());
+        if (link(linked, outside)) {
+            refused.add(linked.resolve("000001.png").toString());
+        }
+        Path file = ours.resolveSibling("000008.png");
+        if (link(file, stolen) && link(json(file), record)) {
+            refused.add(file.toString());
+        }
+        first.requests.clear();
+        for (String picture : refused) {
+            String said = refusal(act(server, click(picture, 1, 1)));
+            assertTrue(said.startsWith("bad_request: step 1 ('click_at'): "), said);
+        }
+        assertEquals(List.of(), first.requests);
+
+        for (String broken : List.of("{}", "not json", "[]",
+                Files.readString(json(ours)).replaceFirst("\"width\":1920", "\"width\":100"))) {
+            Files.writeString(json(ours), broken, StandardCharsets.UTF_8);
+            String said = refusal(act(server, click(ours.toString(), 1, 1)));
+            assertTrue(said.contains("cannot be read"), said);
+        }
+
+        String anothers = picture(server, null);
+        first.close();
+        StandInMod second = mod(StandInMod.SECOND);
+        String said = refusal(act(server, click(anothers, 1, 1)));
+        assertTrue(said.contains("shows client '" + StandInMod.FIRST), said);
+        assertEquals(List.of(), second.asked("/v1/act"));
+    }
+
+    @Test
+    void anAnswerWithManyStepsStaysWithinTheBudget() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+        ArrayNode steps = MAPPER.createArrayNode();
+        mod.acted = StandInMod.fixture("act-break");
+        ArrayNode results = mod.acted.putArray("results");
+        for (int i = 0; i < 200; i++) {
+            steps.addObject().put("action", "click_widget").put("label", "b" + i);
+            results.addObject().put("type", "widget").put("screen", "한".repeat(500))
+                    .putObject("at").put("widget", "글".repeat(500));
+        }
+
+        JsonNode content = act(server, steps.toString()).path("content").path(0).path("text");
+
+        assertTrue(content.asText().getBytes(StandardCharsets.UTF_8).length <= 25 * 1024);
+        JsonNode answer = MAPPER.readTree(content.asText());
+        int kept = answer.path("steps").size();
+        assertTrue(kept > 0 && kept < 200);
+        assertEquals("'steps' to the last " + kept, answer.path("shortened").path(0).asText());
+        assertEquals(200, answer.path("steps").path(kept - 1).path("step").asInt());
+    }
+
+    @Test
+    void theSharedServerRefusesBothWaysOfControllingUnlessAskedTo() throws Exception {
+        StandInMod mod = mod(StandInMod.FIRST);
+        VitaminMcpServer off = server(false);
+        start(off, "lobby", agent());
+        mod.requests.clear();
+
+        assertTrue(refusal(act(off, JUMP)).startsWith("client_act is off"));
+        JsonNode scenario = text(call(off, "bot_run_scenario", MAPPER.createObjectNode()
+                .put("scenario", "[{\"action\":\"jump\",\"client\":\"paired\"}]")));
+        assertFalse(scenario.path("passed").asBoolean());
+        assertTrue(scenario.path("steps").path(0).path("detail").asText()
+                .contains("VITAMINMCP_CLIENT_TOOLS=true"), scenario.toString());
+        assertEquals(List.of(), mod.requests);
+        String listed = off.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").toString();
+        assertFalse(listed.contains("client_act"), listed);
+        assertTrue(server(true).handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+                .toString().contains("\"client_act\""));
+    }
+
+    @Test
+    void aScenarioControlsTheClientWithOneHolderAndGivesItBack() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        String file = picture(server, null);
+        mod.requests.clear();
+
+        JsonNode passed = scenario(server, "[{\"action\":\"command\",\"client\":\"paired\","
+                + "\"command\":\"shop\"},{\"action\":\"wait_for\",\"condition\":\"inventory_open\"},"
+                + "{\"action\":\"click_slot\",\"client\":\"6f0f\",\"slot\":13},"
+                + "{\"action\":\"click_at\",\"client\":\"paired\",\"x\":10,\"y\":20,\"picture\":"
+                + MAPPER.writeValueAsString(file) + "},"
+                + "{\"action\":\"chat\",\"client\":\"paired\",\"message\":\"hi\"}]");
+
+        assertTrue(passed.path("passed").asBoolean(), passed.toString());
+        assertEquals("done in 1 ticks, phase=play, pairedBy=uuid, screen=none",
+                passed.path("steps").path(2).path("detail").asText());
+        assertTrue(agent.asked("wait_for {\"condition\":\"event\",\"eventType\":"
+                + "\"AsyncChatEvent\",\"player\":\"Backas\""), agent.calls.toString());
+        List<JsonNode> acts = acts(mod);
+        assertEquals(4, acts.size());
+        assertEquals(1, acts.stream().map(act -> act.path("holder")).distinct().count());
+        acts.forEach(act -> assertEquals(60_000, act.path("holdMillis").asInt()));
+        assertEquals(List.of("DELETE /v1/act {\"holder\":\"" + acts.get(0).path("holder").asText()
+                + "\"}"), releases(mod));
+        assertTrue(mod.asked("/v1/act").getLast().startsWith("DELETE "));
+    }
+
+    @Test
+    void howeverAScenarioEndsTheControlsAreGivenBack() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        String jump = "{\"action\":\"jump\",\"client\":\"paired\"}";
+        AtomicInteger infos = new AtomicInteger();
+
+        for (String after : List.of("{\"action\":\"sleep\"}", "{\"bot\":\"Tester1\"}",
+                "{\"action\":\"jump\",\"bot\":\"Tester1\"}",
+                "{\"action\":\"jump\",\"bot\":\"Tester1\",\"client\":\"paired\"}",
+                "{\"action\":\"move_to\",\"client\":\"paired\",\"x\":1,\"y\":2,\"z\":3}")) {
+            mod.requests.clear();
+            assertFalse(scenario(server, "[" + jump + "," + after + "]").path("passed")
+                    .asBoolean(), after);
+            assertEquals(1, releases(mod).size(), after);
+        }
+
+        mod.requests.clear();
+        mod.actFailure = StandInMod.failure("target_mismatch", "It is too far.", "look_block");
+        JsonNode failed = scenario(server, "[{\"action\":\"use_block\",\"client\":\"paired\","
+                + "\"x\":1,\"y\":2,\"z\":3}]");
+        assertEquals("target_mismatch: It is too far. Of this step, look_block was already done.",
+                failed.path("steps").path(0).path("detail").asText());
+        assertEquals(1, releases(mod).size());
+
+        mod.requests.clear();
+        mod.actFailure = null;
+        agent.during = tool -> agent.readOnly = agent.readOnly
+                || "server_info".equals(tool) && infos.incrementAndGet() > 5;
+        assertFalse(scenario(server, "[" + jump + "," + jump + "]").path("passed").asBoolean());
+        assertEquals(1, acts(mod).size());
+        assertEquals(1, releases(mod).size());
+    }
+
+    private static void assertMoved(StandInMod mod, VitaminMcpServer server, String picture,
+            double x, double y, double originalX, double originalY) throws IOException {
+        mod.requests.clear();
+        text(act(server, click(picture, x, y)));
+        JsonNode sent = acts(mod).get(0);
+        assertEquals(originalX, sent.path("steps").path(0).path("x").asDouble(), 1e-9);
+        assertEquals(originalY, sent.path("steps").path(0).path("y").asDouble(), 1e-9);
+        assertEquals(StandInMod.WIDTH, sent.path("width").asInt());
+        assertEquals(StandInMod.HEIGHT, sent.path("height").asInt());
+    }
+
+    private static List<JsonNode> acts(StandInMod mod) throws IOException {
+        List<JsonNode> acts = new ArrayList<>();
+        for (String asked : mod.asked("/v1/act")) {
+            if (asked.startsWith("POST ")) {
+                acts.add(MAPPER.readTree(asked.substring("POST /v1/act ".length())));
+            }
+        }
+        return acts;
+    }
+
+    private static List<String> releases(StandInMod mod) {
+        return mod.asked("/v1/act").stream().filter(asked -> asked.startsWith("DELETE ")).toList();
+    }
+
+    private static String click(String picture, double x, double y) {
+        ObjectNode step = MAPPER.createObjectNode().put("action", "click_at")
+                .put("x", x).put("y", y).put("picture", picture);
+        return "[" + step + "]";
+    }
+
+    private static Path json(Path png) {
+        return png.resolveSibling(png.getFileName().toString().replaceAll("png$", "json"));
+    }
+
+    private static boolean link(Path link, Path target) {
+        try {
+            Files.createSymbolicLink(link, target);
+            return true;
+        } catch (IOException | UnsupportedOperationException notAllowedHere) {
+            return false;
+        }
+    }
+
+    private static String picture(VitaminMcpServer server, String region) throws IOException {
+        ObjectNode arguments = MAPPER.createObjectNode();
+        if (region != null) {
+            arguments.set("region", MAPPER.readTree(region));
+        }
+        return text(call(server, "client_inspect", arguments)).path("file").asText();
+    }
+
+    private VitaminMcpServer server(boolean clientTools) {
+        VitaminMcpServer server = new VitaminMcpServer(clientTools);
+        open.add(server::close);
+        return server;
+    }
+
+    private StandInAgent agent() throws IOException {
+        StandInAgent agent = new StandInAgent();
+        open.add(agent);
+        return agent;
+    }
+
+    private StandInMod mod(String id) throws IOException {
+        StandInMod mod = new StandInMod(id);
+        mod.hello.put("control", true);
+        open.add(mod);
+        return mod;
+    }
+
+    private void start(VitaminMcpServer server, String name, StandInAgent agent)
+            throws IOException {
+        start(server, name, agent, 25565);
+    }
+
+    private void start(VitaminMcpServer server, String name, StandInAgent agent, int port)
+            throws IOException {
+        text(call(server, "session_start", MAPPER.createObjectNode()
+                .put("session", name)
+                .put("host", "127.0.0.1")
+                .put("port", port)
+                .put("mcpPort", agent.port())
+                .put("token", "agent-token")
+                .put("runnerJar", home.resolve("no-runner").toString())));
+    }
+
+    private static JsonNode act(VitaminMcpServer server, String steps) {
+        return act(server, steps, null);
+    }
+
+    private static JsonNode act(VitaminMcpServer server, String steps, String client) {
+        return act(server, steps, client, null);
+    }
+
+    private static JsonNode act(
+            VitaminMcpServer server, String steps, String client, String session) {
+        ObjectNode arguments = MAPPER.createObjectNode();
+        try {
+            arguments.set("steps", MAPPER.readTree(steps));
+        } catch (IOException e) {
+            throw new IllegalArgumentException(steps, e);
+        }
+        if (client != null) {
+            arguments.put("client", client);
+        }
+        if (session != null) {
+            arguments.put("session", session);
+        }
+        return call(server, "client_act", arguments);
+    }
+
+    private static JsonNode scenario(VitaminMcpServer server, String steps) throws IOException {
+        return text(call(server, "bot_run_scenario",
+                MAPPER.createObjectNode().put("scenario", steps)));
+    }
+
+    private static JsonNode call(VitaminMcpServer server, String tool, JsonNode arguments) {
+        ObjectNode request = MAPPER.createObjectNode();
+        request.put("jsonrpc", "2.0").put("id", 3).put("method", "tools/call");
+        request.putObject("params").put("name", tool).set("arguments", arguments);
+        return server.handle(request).path("result");
+    }
+
+    private static JsonNode text(JsonNode result) throws IOException {
+        assertFalse(result.path("isError").asBoolean(), result.toString());
+        return MAPPER.readTree(result.path("content").path(0).path("text").asText());
+    }
+
+    private static String refusal(JsonNode result) {
+        assertTrue(result.path("isError").asBoolean(), result.toString());
+        return result.path("content").path(0).path("text").asText();
+    }
+}

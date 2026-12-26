@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.bot.spi.BossBar;
 import moe.vitamin.minecraft.mcp.bot.spi.ClientMessage;
@@ -13,6 +14,7 @@ import moe.vitamin.minecraft.mcp.bot.spi.MenuItem;
 import moe.vitamin.minecraft.mcp.contract.Cursor;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
 import moe.vitamin.minecraft.mcp.testkit.AgentClient;
+import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 import moe.vitamin.minecraft.mcp.testkit.ClientSteps;
 import moe.vitamin.minecraft.mcp.testkit.ScenarioResult;
 
@@ -194,7 +196,10 @@ final class SessionTools {
                                 + "session: screenshot (annotate none/slots; 'detail' starts "
                                 + "with the path of the file), client_settled, "
                                 + "client_pack_loaded, client_screen_open (title); each takes "
-                                + "client and timeoutMillis, default 15000. ")
+                                + "client and timeoutMillis, default 15000. The steps of "
+                                + "client_act except wait_ticks, with \"client\":\"paired\" "
+                                + "in place of bot, are done in that client under the same "
+                                + "conditions. ")
                         + "move_to walks by default (mode 'teleport' for "
                         + "setup placement). To test a menu GUI: command, then wait_for "
                         + "inventory_open, then assert_inventory. use_entity right-clicks an "
@@ -215,6 +220,7 @@ final class SessionTools {
 
         if (clients != null) {
             tools.add(tool(ClientTools.INSPECT, ClientTools.description(), ClientTools::describe));
+            tools.add(tool(ClientTools.ACT, ClientTools.actDescription(), ClientTools::describeAct));
         }
 
         for (String name : PROXIED) {
@@ -226,15 +232,40 @@ final class SessionTools {
         return tools;
     }
 
-    ToolResult invoke(String name, JsonNode arguments) {
-        if (ClientTools.INSPECT.equals(name)) {
-            return inspectClient(arguments);
+    static boolean controlsClient(String name, JsonNode arguments) {
+        if (ClientTools.ACT.equals(name)) {
+            return true;
         }
-        return ToolResult.of(call(name, arguments));
+        if (!"bot_run_scenario".equals(name) || arguments == null) {
+            return false;
+        }
+        try {
+            return ClientActions.controls(MAPPER.readTree(scenario(arguments)));
+        } catch (java.io.IOException notJson) {
+            return false;
+        }
+    }
+
+    ToolResult invoke(String name, JsonNode arguments, Call call) {
+        if (ClientTools.INSPECT.equals(name)) {
+            return withClient(name).inspect(given(arguments), sessions);
+        }
+        if (ClientTools.ACT.equals(name)) {
+            return withClient(name).act(given(arguments), sessions, call);
+        }
+        return ToolResult.of(call(name, arguments, call));
     }
 
     JsonNode call(String name, JsonNode arguments) {
-        JsonNode args = arguments == null || arguments.isNull() ? MAPPER.createObjectNode() : arguments;
+        return call(name, arguments, new Call());
+    }
+
+    private static JsonNode given(JsonNode arguments) {
+        return arguments == null || arguments.isNull() ? MAPPER.createObjectNode() : arguments;
+    }
+
+    private JsonNode call(String name, JsonNode arguments, Call call) {
+        JsonNode args = given(arguments);
 
         return switch (name) {
             case "session_start" -> sessionStart(args);
@@ -242,7 +273,7 @@ final class SessionTools {
             case "bot_spawn" -> botSpawn(args);
             case "bot_inspect" -> botInspect(args);
             case "bot_view" -> botView(args);
-            case "bot_run_scenario" -> runScenario(args);
+            case "bot_run_scenario" -> runScenario(args, call);
             default -> {
                 if (PROXIED.contains(name)) {
                     Session target = require(args);
@@ -258,13 +289,11 @@ final class SessionTools {
         };
     }
 
-    private ToolResult inspectClient(JsonNode arguments) {
+    private ClientTools withClient(String name) {
         if (clients == null) {
-            throw new IllegalStateException("client_inspect is off" + CLIENTS_OFF);
+            throw new IllegalStateException(name + " is off" + CLIENTS_OFF);
         }
-        return clients.inspect(
-                arguments == null || arguments.isNull() ? MAPPER.createObjectNode() : arguments,
-                sessions);
+        return clients;
     }
 
     private static final String CLIENTS_OFF = " on the shared HTTP server, "
@@ -661,10 +690,14 @@ final class SessionTools {
         }
     }
 
-    private JsonNode runScenario(JsonNode args) {
-        String scenario = args.path("scenario").isTextual()
+    private static String scenario(JsonNode args) {
+        return args.path("scenario").isTextual()
                 ? args.path("scenario").asText()
                 : args.path("scenario").toString();
+    }
+
+    private JsonNode runScenario(JsonNode args, Call call) {
+        String scenario = scenario(args);
         if (scenario.isBlank() || "null".equals(scenario)) {
             throw new IllegalArgumentException("bot_run_scenario needs 'scenario'.");
         }
@@ -672,8 +705,8 @@ final class SessionTools {
         Session session = require(args);
         ClientSteps clientSteps = clients == null
                 ? ClientSteps.unavailable("client steps are off" + CLIENTS_OFF)
-                : clients.steps(nameOf(session), sessions);
-        ScenarioResult result = session.runner(clientSteps).run(scenario);
+                : clients.steps(nameOf(session), sessions, call);
+        ScenarioResult result = session.runner(clientSteps, call::cancelled).run(scenario);
 
         ObjectNode response = MAPPER.createObjectNode();
         response.put("passed", result.passed());
@@ -909,6 +942,10 @@ final class SessionTools {
                             + " — pass 'session' to say which one this is for.");
         }
         return sessions.values().iterator().next();
+    }
+
+    CompletableFuture<Void> stopControl() {
+        return clients == null ? CompletableFuture.completedFuture(null) : clients.stopControl();
     }
 
     void close() {

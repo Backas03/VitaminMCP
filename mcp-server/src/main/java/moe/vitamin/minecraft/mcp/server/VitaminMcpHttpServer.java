@@ -252,6 +252,7 @@ final class VitaminMcpHttpServer implements AutoCloseable {
             sweeper.shutdownNow();
             sweeper = null;
         }
+        sessions.values().forEach(session -> session.client.stopControl());
         sessions.values().forEach(session -> session.client.close());
         sessions.clear();
         if (executor != null) {

@@ -1,9 +1,11 @@
 package moe.vitamin.minecraft.mcp.server;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -27,6 +29,7 @@ final class ShotStore {
 
     static final Duration MAX_AGE = Duration.ofDays(7);
     static final long MAX_BYTES = 500L * 1024 * 1024;
+    static final int MAX_RECORD_BYTES = 1024 * 1024;
 
     private static final Pattern FOLDER = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -63,6 +66,49 @@ final class ShotStore {
             System.err.println("VitaminMCP could not clean up old screenshots: " + e);
         }
         return image;
+    }
+
+    byte[] record(String picture) throws IOException {
+        Path image = path(picture);
+        Path folder = image == null ? null : image.getParent();
+        if (folder == null || !root.equals(folder.getParent())
+                || !FOLDER.matcher(folder.getFileName().toString()).matches()
+                || !SHOT.matcher(image.getFileName().toString()).matches()
+                || !image.getFileName().toString().endsWith(".png")) {
+            throw new IllegalArgumentException("'picture' must be the 'file' that client_inspect "
+                    + "gave, a .png it saved under " + root + ", but was '" + picture + "'.");
+        }
+        Path record = Path.of(stem(image) + ".json");
+        if (!isDirectory(root) || !isDirectory(folder) || !isFile(image) || !isFile(record)) {
+            throw new IllegalArgumentException("that 'picture' is not there any more: screenshots "
+                    + "are removed after " + MAX_AGE.toDays() + " days, or earlier when they fill "
+                    + "up the folder. Take a new one with client_inspect.");
+        }
+        try (InputStream in = Files.newInputStream(record, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(MAX_RECORD_BYTES + 1);
+            if (bytes.length > MAX_RECORD_BYTES) {
+                throw new IOException(record + " is over " + MAX_RECORD_BYTES + " bytes");
+            }
+            return bytes;
+        }
+    }
+
+    private static Path path(String picture) {
+        try {
+            return Path.of(picture);
+        } catch (InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private static boolean isDirectory(Path path) {
+        BasicFileAttributes found = attributes(path);
+        return found != null && found.isDirectory() && !found.isOther();
+    }
+
+    private static boolean isFile(Path path) {
+        BasicFileAttributes found = attributes(path);
+        return found != null && found.isRegularFile();
     }
 
     Thread cleanUpInBackground() {
@@ -103,8 +149,7 @@ final class ShotStore {
         List<Path> folders = new ArrayList<>();
         try (Stream<Path> entries = Files.list(root)) {
             entries.filter(path -> FOLDER.matcher(path.getFileName().toString()).matches())
-                    .filter(path -> attributes(path) != null && attributes(path).isDirectory()
-                            && !attributes(path).isOther())
+                    .filter(ShotStore::isDirectory)
                     .forEach(folders::add);
         }
 

@@ -1,6 +1,8 @@
 package moe.vitamin.minecraft.mcp.server;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -15,10 +17,16 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -45,6 +53,14 @@ final class StandInMod implements AutoCloseable {
     volatile Set<String> silent = Set.of();
     volatile long visitsBehind;
     volatile String refusal;
+    volatile ObjectNode acted;
+    volatile ObjectNode actFailure;
+    volatile boolean actsUntilStopped;
+    volatile boolean hangsUpOnAct;
+    volatile boolean actIsSilent;
+    final Semaphore released = new Semaphore(0);
+    final BlockingQueue<Integer> actStatuses = new LinkedBlockingQueue<>();
+    private final Map<String, CompletableFuture<Void>> ended = new ConcurrentHashMap<>();
 
     private final CountDownLatch closed = new CountDownLatch(1);
     private final HttpServer server;
@@ -57,7 +73,7 @@ final class StandInMod implements AutoCloseable {
     StandInMod(String id) throws IOException {
         hello.put("instanceId", id);
         hello.putArray("features").add("screenshot").add("annotate").add("state")
-                .add("diagnostics").add("wait");
+                .add("diagnostics").add("wait").add("act");
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB), "png", png);
         screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))
@@ -71,6 +87,7 @@ final class StandInMod implements AutoCloseable {
         server.createContext(ClientWire.DIAGNOSTICS, exchange -> answer(exchange, diagnostics));
         server.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
         server.createContext(ClientWire.WAIT, exchange -> answer(exchange, wait));
+        server.createContext(ClientWire.ACT, this::act);
         server.start();
         new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
                 "0.1.0", "1.21.8").write();
@@ -88,6 +105,72 @@ final class StandInMod implements AutoCloseable {
         synchronized (requests) {
             return requests.stream().filter(request -> request.contains(" " + path)).toList();
         }
+    }
+
+    private void act(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            JsonNode asked = MAPPER.readTree(exchange.getRequestBody());
+            CompletableFuture<Void> end = ended.computeIfAbsent(
+                    asked.path("holder").asText(), holder -> new CompletableFuture<>());
+            if ("DELETE".equals(exchange.getRequestMethod())) {
+                end.complete(null);
+                requests.add("DELETE /v1/act " + asked);
+                released.release();
+                if (actIsSilent) {
+                    closed.await();
+                }
+                send(exchange, 200, MAPPER.createObjectNode());
+                return;
+            }
+            requests.add("POST /v1/act " + asked);
+            during.accept(ClientWire.ACT);
+            if (hangsUpOnAct) {
+                return;
+            }
+            if (actIsSilent) {
+                closed.await();
+            }
+            if (actsUntilStopped) {
+                end.join();
+            }
+            int status = end.isDone() || actFailure != null ? 409 : 200;
+            actStatuses.add(status);
+            send(exchange, status, end.isDone()
+                    ? failure("cancelled", "The controls were taken back.")
+                    : actFailure != null ? actFailure
+                    : acted != null ? acted : doneAsAsked(asked));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    static ObjectNode failure(String code, String message, String... done) {
+        ObjectNode failure = MAPPER.createObjectNode().put("error", code)
+                .put("message", message).put("ticks", done.length);
+        ArrayNode results = failure.putArray("results");
+        for (String type : done) {
+            results.addObject().put("type", type);
+        }
+        return failure;
+    }
+
+    private ObjectNode doneAsAsked(JsonNode asked) {
+        ObjectNode done = MAPPER.createObjectNode().put("ticks", asked.path("steps").size())
+                .put("phase", hello.path("phase").asText())
+                .put("visit", hello.path("visit").asLong())
+                .put("synced", true).putNull("syncSkipped").putNull("screen");
+        ArrayNode results = done.putArray("results");
+        asked.path("steps").forEach(step ->
+                results.addObject().put("type", step.path("type").asText()));
+        done.putArray("shortcuts");
+        return done;
+    }
+
+    private static void send(HttpExchange exchange, int status, ObjectNode body)
+            throws IOException {
+        byte[] bytes = MAPPER.writeValueAsBytes(body);
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
     }
 
     private void answer(HttpExchange exchange, ObjectNode body) throws IOException {
@@ -128,6 +211,7 @@ final class StandInMod implements AutoCloseable {
     @Override
     public void close() {
         closed.countDown();
+        ended.values().forEach(end -> end.complete(null));
         server.stop(0);
         threads.shutdownNow();
     }

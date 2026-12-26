@@ -3,6 +3,7 @@ package moe.vitamin.minecraft.mcp.server;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.nio.file.ExtendedOpenOption;
@@ -184,6 +185,38 @@ class ShotStoreTest {
         } finally {
             Files.delete(link);
         }
+    }
+
+    @Test
+    void readsARecordThroughNoLink() throws Exception {
+        Path shots = temp.resolve("shots");
+        ShotStore store = new ShotStore(shots, Clock.systemUTC(), 1_000);
+        Path saved = store.save(PNG, JSON);
+        assertArrayEquals(JSON, store.record(saved.toString()));
+
+        Path linkedFolder = shots.resolve(UUID.randomUUID().toString());
+        Path linkedRoot = temp.resolve("linked");
+        link(linkedFolder, saved.getParent());
+        link(linkedRoot, shots);
+        try {
+            assertThrows(IllegalArgumentException.class,
+                    () -> store.record(linkedFolder.resolve("000001.png").toString()));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ShotStore(linkedRoot, Clock.systemUTC(), 1_000).record(linkedRoot
+                            .resolve(saved.getParent().getFileName()).resolve("000001.png")
+                            .toString()));
+        } finally {
+            Files.delete(linkedFolder);
+            Files.delete(linkedRoot);
+        }
+    }
+
+    @Test
+    void aRecordOverTheLimitIsNotReadWhole() throws IOException {
+        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000);
+        Path saved = store.save(PNG, new byte[ShotStore.MAX_RECORD_BYTES + 1]);
+
+        assertThrows(IOException.class, () -> store.record(saved.toString()));
     }
 
     private static void link(Path link, Path target) throws Exception {
