@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.List;
 import java.util.UUID;
@@ -120,6 +121,13 @@ class ServerPacksTest {
         String kept = packs.on(connection).getFirst().url();
         assertEquals(ServerPacks.LONGEST_ADDRESS, kept.length());
         assertEquals("Failed " + kept, packs.clean("Failed " + address + "\nmore"));
+    }
+
+    @Test
+    void leavesTheTextAsItIsWhenNoAddressHadSpaces() {
+        packs.pushed(connection, SHOP, "http://127.0.0.1/shop.zip?token=secret", true);
+        String line = new String("Failed http://127.0.0.1/shop.zip?token=secret");
+        assertSame(line, packs.clean(line));
     }
 
     @Test

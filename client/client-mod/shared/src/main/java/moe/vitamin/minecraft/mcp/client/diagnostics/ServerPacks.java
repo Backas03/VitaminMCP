@@ -94,6 +94,9 @@ public final class ServerPacks {
 
     String clean(String text) {
         List<Spaced> known = sorted;
+        if (known.isEmpty()) {
+            return text;
+        }
         StringBuilder cleaned = new StringBuilder();
         int done = 0;
         Matcher web = WEB.matcher(text);
