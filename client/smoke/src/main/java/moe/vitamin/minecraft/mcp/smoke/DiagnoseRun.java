@@ -77,6 +77,7 @@ final class DiagnoseRun {
                     packs.asked(PackChecks.MISSING_TEXTURE);
                     packs.asked(PackChecks.INVALID_JSON);
                     packs.asked(PackChecks.MISSING_ITEM_AND_FONT);
+                    packs.asked(PackChecks.FILTERED_DEFAULT_FONT);
                     requireNone("an answer holds the ticket in the pack's address", mcp.answersWith(secret));
                 });
                 checks.run("clientAnswersFitTheBudget", () -> {
@@ -112,6 +113,7 @@ final class DiagnoseRun {
         checks.run("brokenJsonIsReported", packs::invalidJson);
         checks.run("unreachablePackIsReported", () -> packs.unreachable(closedPort));
         checks.run("drawnProblemsEndWithThePackThatHadThem", packs::drawnProblemsEndWithThePack);
+        checks.run("failedReloadIsReportedAndRecoveredFrom", packs::failedReload);
     }
 
     private void readOnly(Site first, Site site, RunningClient client, Mcp mcp) {

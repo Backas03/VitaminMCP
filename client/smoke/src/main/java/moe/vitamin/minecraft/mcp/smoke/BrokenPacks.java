@@ -8,7 +8,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
-record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItemAndFont, byte[] working) {
+record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItemAndFont, byte[] filteredDefaultFont,
+        byte[] working) {
 
     static final String TEXTURE = "vitaminmcp:item/coin";
     static final String TEXTURE_FILE = "assets/vitaminmcp/textures/item/coin.png";
@@ -42,7 +43,7 @@ record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItem
                 "type", "bitmap", "file", "vitaminmcp:font/seal.png",
                 "height", 8, "ascent", 7, "chars", List.of(CHARACTER))))));
         return new BrokenPacks(Pack.zip(missingTexture), Pack.zip(invalidJson), Pack.zip(missingItemAndFont),
-                Pack.zip(working));
+                Pack.zip(files(directory.resolve("filtered-default-font"))), Pack.zip(working));
     }
 
     static boolean concerns(String subject) {

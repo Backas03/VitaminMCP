@@ -70,6 +70,11 @@ final class FakeWorld implements Mcp, Launcher {
         MISSING_FONT_IS_A_MISSING_GLYPH,
         MISSING_GLYPH_IS_REPORTED_ONLY_ONCE,
         MISSING_GLYPH_OUTLIVES_THE_PACK,
+        FILTERED_PACK_IS_APPLIED,
+        FAILED_RELOAD_LEAVES_NO_LOG,
+        FAILED_RELOAD_HAS_NO_REASON,
+        FAILED_RELOAD_IS_NO_PROBLEM,
+        FAILED_RELOAD_OUTLIVES_THE_NEXT,
         GAME_MODE_DOES_NOT_CHANGE,
         LOG_DOES_NOT_NAME_THE_ADDRESS,
         EVIDENCE_HAS_NO_PICTURE,
@@ -130,6 +135,7 @@ final class FakeWorld implements Mcp, Launcher {
     private Map<String, byte[]> resources = Map.of();
     private final Set<String> glyphs = new TreeSet<>();
     private String font;
+    private String failure;
     private boolean creative;
     private Runnable arriving = () -> {
     };
@@ -675,10 +681,15 @@ final class FakeWorld implements Mcp, Launcher {
         drawn.clear();
         draw();
         resources = Map.of();
+        failure = has(Fault.FAILED_RELOAD_OUTLIVES_THE_NEXT) ? failure : null;
         String status = "successfully_loaded";
         try {
             HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
             find(connection.getInputStream().readAllBytes(), url);
+            if (withoutDefaultFont() && !has(Fault.FILTERED_PACK_IS_APPLIED)) {
+                status = "failed_reload";
+                recover();
+            }
         } catch (IOException e) {
             status = "failed_download";
             if (has(Fault.FAILED_PACK_KEEPS_OLD_PROBLEMS)) {
@@ -698,6 +709,29 @@ final class FakeWorld implements Mcp, Launcher {
         }
         draw();
         packs.getLast().put("status", status);
+    }
+
+    private boolean withoutDefaultFont() {
+        Object filter = Json.object(Json.parse(new String(resources.get(Pack.METADATA), StandardCharsets.UTF_8)))
+                .get("filter");
+        return filter != null && !resources.containsKey("assets/minecraft/font/default.json")
+                && Json.array(Json.at(filter, "block")).stream().anyMatch(block ->
+                        Pattern.compile(Json.at(block, "namespace").toString()).matcher("minecraft").find()
+                                && Pattern.compile(Json.at(block, "path").toString())
+                                        .matcher("font/default.json").find());
+    }
+
+    private void recover() {
+        resources = Map.of();
+        if (!has(Fault.FAILED_RELOAD_LEAVES_NO_LOG)) {
+            log("Caught error loading resourcepacks, removing all selected resourcepacks");
+        }
+        if (!has(Fault.FAILED_RELOAD_HAS_NO_REASON)) {
+            failure = "java.lang.IllegalStateException: Default font failed to load";
+        }
+        if (!has(Fault.FAILED_RELOAD_IS_NO_PROBLEM)) {
+            problem("reload_failed", "java.lang.IllegalStateException");
+        }
     }
 
     private void find(byte[] zip, String url) throws IOException {
@@ -763,6 +797,7 @@ final class FakeWorld implements Mcp, Launcher {
             items.add(like(line, "sequence", i, "message", lines.get(i)));
         }
         facts.put("packs", List.copyOf(packs));
+        facts.put("reload", like(facts.get("reload"), "failure", failure));
         facts.put("problems", Stream.concat(problems.stream(), drawn.values().stream()).toList());
         facts.put("disconnect", disconnected ? disconnect : null);
         Object log = facts.get("log");

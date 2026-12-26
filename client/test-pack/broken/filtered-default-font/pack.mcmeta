@@ -1,0 +1,17 @@
+{
+  "pack": {
+    "description": "VitaminMCP broken pack: filtered-default-font",
+    "min_format": 34,
+    "max_format": 84,
+    "pack_format": 34,
+    "supported_formats": [34, 84]
+  },
+  "filter": {
+    "block": [
+      {
+        "namespace": "^minecraft$",
+        "path": "^font/default\\.json$"
+      }
+    ]
+  }
+}

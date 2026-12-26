@@ -15,12 +15,17 @@ final class PackChecks {
     static final String MISSING_TEXTURE = "/missing-texture.zip";
     static final String INVALID_JSON = "/invalid-json.zip";
     static final String MISSING_ITEM_AND_FONT = "/missing-item-and-font.zip";
+    static final String FILTERED_DEFAULT_FONT = "/filtered-default-font.zip";
 
     private static final String LOADED = "successfully_loaded";
     private static final String FAILED = "failed_download";
+    private static final String NOT_APPLIED = "failed_reload";
+    private static final String RELOAD_FAILED = "reload_failed";
+    private static final String CAUSE = "Default font failed to load";
+    private static final String RECOVERY = "Caught error loading resourcepacks";
     private static final String PROMPT = "the use of a custom resource pack";
     private static final Set<String> FINISHED =
-            Set.of(LOADED, "declined", FAILED, "invalid_url", "failed_reload", "discarded");
+            Set.of(LOADED, "declined", FAILED, "invalid_url", NOT_APPLIED, "discarded");
     private static final long LONGEST_WAIT_MILLIS = 60_000;
     private static final int FRAMES = 5;
     private static final String BADGE = "minecraft:paper[minecraft:item_model=\"" + BrokenPacks.ITEM + "\"]";
@@ -40,7 +45,8 @@ final class PackChecks {
                 WORKING, packs.working(),
                 MISSING_TEXTURE, packs.missingTexture(),
                 INVALID_JSON, packs.invalidJson(),
-                MISSING_ITEM_AND_FONT, packs.missingItemAndFont());
+                MISSING_ITEM_AND_FONT, packs.missingItemAndFont(),
+                FILTERED_DEFAULT_FONT, packs.filteredDefaultFont());
     }
 
     void working() {
@@ -126,6 +132,31 @@ final class PackChecks {
         }
     }
 
+    void failedReload() {
+        String address = host.url(FILTERED_DEFAULT_FONT);
+        String start = scene.inspector().endOfLog();
+        send(false, address + "?ticket=" + secret);
+        Map<String, Object> waited = waitScenario();
+        require(Boolean.FALSE.equals(waited.get("passed")) && Json.write(waited).contains("pack_" + NOT_APPLIED),
+                "client_pack_loaded did not fail with pack_" + NOT_APPLIED + ": " + Json.write(waited));
+        only(address, false, NOT_APPLIED);
+        require(scene.inspector().pages(start, Inspector.MOST_LINES).stream()
+                        .anyMatch(page -> Json.write(page.lines()).contains(RECOVERY)),
+                "the game's log does not say '" + RECOVERY + "', so nothing shows that the reload failed");
+        String failure = failure();
+        require(failure != null && failure.contains(CAUSE),
+                "expected '" + CAUSE + "' in the reload's 'failure', got " + failure);
+        requireEqual("the problems a reload that failed brings",
+                Set.of(RELOAD_FAILED + " " + IllegalStateException.class.getName()), problems());
+        loaded(WORKING);
+        requireEqual("the reload's 'failure' once another pack was applied", null, failure());
+        requireEqual("the problems left once another pack was applied", Set.of(), problems());
+    }
+
+    private String failure() {
+        return (String) Json.object(scene.inspector().diagnostics().get("reload")).get("failure");
+    }
+
     private void on(String what, String condition) {
         require(scene.server().reaches(condition, scene.patience().answers()),
                 "the server never had " + what + ": " + condition);
@@ -206,7 +237,8 @@ final class PackChecks {
         Set<String> problems = new TreeSet<>();
         for (Object element : Json.array(scene.inspector().diagnostics().get("problems"))) {
             Map<String, Object> problem = Json.object(element);
-            if (BrokenPacks.concerns(String.valueOf(problem.get("subject")))) {
+            if (RELOAD_FAILED.equals(problem.get("kind"))
+                    || BrokenPacks.concerns(String.valueOf(problem.get("subject")))) {
                 problems.add(problem.get("kind") + " " + problem.get("subject"));
             }
         }

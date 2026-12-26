@@ -59,7 +59,7 @@ class DiagnoseRunTest {
         Checks checks = diagnose();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(0, checks.exitCode());
-        assertEquals(27, checks.results().size(), checks.results().toString());
+        assertEquals(28, checks.results().size(), checks.results().toString());
         assertEquals(1, world.client.quits);
         assertEquals(1, readOnlyServersStopped);
     }
