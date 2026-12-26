@@ -8,6 +8,7 @@
     "ConnectScreenMixin",
     "ConnectionMixin",
     "ContainerScreenAccessor",
+    "CreativeSlotAccessor",
     "DialMixin",
     "DisconnectedScreenAccessor",
     "DrawnMixin",

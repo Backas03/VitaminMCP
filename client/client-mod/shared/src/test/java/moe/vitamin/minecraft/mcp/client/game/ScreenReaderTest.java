@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -17,6 +18,7 @@ import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -117,6 +119,35 @@ class ScreenReaderTest {
         ClientState.Screen cut = ScreenReader.read(container(menu), 2, stack -> lines, false);
         assertEquals(item, cut.slots().getFirst().item());
         assertTrue(cut.truncated());
+    }
+
+    @Test
+    void numbersTheSlotsOfTheCreativeInventoryThatTheGameLeavesAtZero() throws ReflectiveOperationException {
+        Inventory player = GameObjects.withoutConstructor(Inventory.class);
+        Constructor<?> wrapper = Class.forName(CreativeModeInventoryScreen.class.getName() + "$SlotWrapper")
+                .getDeclaredConstructor(Slot.class, int.class, int.class, int.class);
+        wrapper.setAccessible(true);
+        Menu menu = new Menu();
+        for (int i = 0; i < 3; i++) {
+            Slot target = new Slot(player, 8 - i, 0, 0) {
+                @Override
+                public ItemStack getItem() {
+                    return ItemStack.EMPTY;
+                }
+            };
+            menu.slots.add((Slot) wrapper.newInstance(target, 36 + i, 8 + 18 * i, 18));
+        }
+        assertEquals(0, menu.slots.get(2).index);
+        Screen screen = container(menu);
+        GameObjects.set(screen, "hoveredSlot", menu.slots.get(2));
+
+        List<ClientState.Slot> seen = ScreenReader.read(screen, 1, NO_TOOLTIP, false).slots();
+        assertEquals(List.of(0, 1, 2), seen.stream().map(ClientState.Slot::slot).toList());
+        assertEquals(List.of(8, 7, 6), seen.stream().map(ClientState.Slot::index).toList());
+        assertEquals(List.of(0, 1, 2), ScreenReader.slots(screen, 1).stream().map(SlotArea::slot).toList());
+        assertEquals(2, ScreenReader.hoveredSlot(screen));
+        GameObjects.set(screen, "hoveredSlot", new Slot(player, 0, 0, 0));
+        assertNull(ScreenReader.hoveredSlot(screen));
     }
 
     @Test

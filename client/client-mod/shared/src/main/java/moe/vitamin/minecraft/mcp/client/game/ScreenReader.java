@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.mixin.ContainerScreenAccessor;
+import moe.vitamin.minecraft.mcp.client.mixin.CreativeSlotAccessor;
 import moe.vitamin.minecraft.mcp.client.mixin.DisconnectedScreenAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
@@ -52,6 +53,7 @@ import net.minecraft.client.gui.screens.inventory.StonecutterScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -119,9 +121,21 @@ public final class ScreenReader {
     }
 
     public static Integer hoveredSlot(Screen screen) {
-        return screen instanceof ContainerScreenAccessor container && container.vitaminmcp$hoveredSlot() != null
-                ? container.vitaminmcp$hoveredSlot().index
-                : null;
+        if (screen instanceof AbstractContainerScreen<?> container) {
+            int number = number(container.getMenu(), ((ContainerScreenAccessor) container).vitaminmcp$hoveredSlot());
+            return number < 0 ? null : number;
+        }
+        return null;
+    }
+
+    private static int number(AbstractContainerMenu menu, Slot slot) {
+        return menu.slots.indexOf(slot);
+    }
+
+    private static int inventoryIndex(Slot slot) {
+        return slot instanceof CreativeSlotAccessor creative
+                ? creative.vitaminmcp$target().getContainerSlot()
+                : slot.getContainerSlot();
     }
 
     public static List<SlotArea> slots(Screen screen) {
@@ -169,9 +183,9 @@ public final class ScreenReader {
                 boolean onScreen = x + SLOT_SIZE > 0 && y + SLOT_SIZE > 0 && x < screen.width && y < screen.height;
                 if (slot.isActive() && onScreen) {
                     found.add(new ClientState.Slot(
-                            slot.index,
+                            number(container.getMenu(), slot),
                             slot.container instanceof Inventory ? ClientState.Slot.PLAYER : ClientState.Slot.MENU,
-                            slot.getContainerSlot(),
+                            inventoryIndex(slot),
                             pixels(x, scale),
                             pixels(y, scale),
                             pixels(SLOT_SIZE, scale),
