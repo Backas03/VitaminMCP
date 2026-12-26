@@ -107,14 +107,35 @@ final class PairingRun {
                                 at[0] = target;
                             }
                         });
+                        checks.run("visitGrowsByOneWithEveryServerSwitch", () -> {
+                            for (int hop = 0; hop < 2; hop++) {
+                                Backend target = at[0] == first ? second : first;
+                                long before = visit(moving);
+                                switchServer(moving, target);
+                                target.transport().awaitPlayer(BEHIND_PROXY);
+                                game(target, moving).join(BEHIND_PROXY);
+                                at[0] = target;
+                                sameVisit(moving, before + 1, "after the switch to " + target.session());
+                            }
+                        });
+                        checks.run("visitStaysThroughRespawnAndDimensions",
+                                () -> respawnAndTravel(moving, at[0]));
+                        long[] beforeTheProxyStopped = {-1};
                         checks.run("lostProxyKeepsTheLastPair", () -> {
                             Backend joined = at[0];
                             paired(last, joined, moving, "uuid", "play", null);
+                            beforeTheProxyStopped[0] = visit(moving);
                             stopProxy.run();
                             Await.until("the client to lose the proxy", timeouts.join(),
                                     () -> "disconnected".equals(moving.control().phase()) ? true : null);
                             paired(last, joined, moving, "last_pair", "disconnected", null);
                             noClient(last, joined == first ? second : first);
+                        });
+                        checks.run("disconnectScreenKeepsTheVisit", () -> {
+                            require(beforeTheProxyStopped[0] >= 0, "the proxy was never stopped");
+                            require("disconnected".equals(moving.control().phase()),
+                                    "the client is not on the disconnect screen");
+                            sameVisit(moving, beforeTheProxyStopped[0], "on the disconnect screen");
                         });
                     }
                 } finally {
@@ -124,6 +145,42 @@ final class PairingRun {
                 }
             }
         });
+    }
+
+    private void respawnAndTravel(RunningClient moving, Backend backend) {
+        Transport server = backend.transport();
+        SmokeRun game = game(backend, moving);
+        long before = visit(moving);
+        server.run(List.of("gamerule doImmediateRespawn true", "gamemode survival " + BEHIND_PROXY,
+                "kill " + BEHIND_PROXY));
+        reach(server, "entity @a[name=" + BEHIND_PROXY + ",x=0,y=198,z=0,distance=20..]");
+        server.run(List.of("gamemode spectator " + BEHIND_PROXY));
+        game.join(BEHIND_PROXY);
+        sameVisit(moving, before, "after a respawn");
+        for (String dimension : List.of("minecraft:the_nether", "minecraft:overworld")) {
+            server.run(List.of("execute in " + dimension + " run tp " + BEHIND_PROXY + " 0.0 198.38 0.0 0 0"));
+            reach(server, "entity @a[name=" + BEHIND_PROXY + ",nbt={Dimension:\"" + dimension + "\"}]");
+            game.join(BEHIND_PROXY);
+            sameVisit(moving, before, "after going to " + dimension);
+        }
+    }
+
+    private void reach(Transport server, String condition) {
+        require(server.reaches(condition, timeouts.join()), "the server never reached: " + condition);
+    }
+
+    private static long visit(RunningClient client) {
+        Object visit = client.control().hello().get("visit");
+        require(visit instanceof Number, "hello carries no visit");
+        return ((Number) visit).longValue();
+    }
+
+    private static void sameVisit(RunningClient client, long expected, String when) {
+        Screenshot shot = client.control().screenshot();
+        long hello = visit(client);
+        require(hello == expected, when + " hello says visit " + hello + ", expected " + expected);
+        require(shot.visit() != null && shot.visit() == expected,
+                when + " the screenshot says visit " + shot.visit() + ", expected " + expected);
     }
 
     private void switchWhileAsking(Mcp mcp, RunningClient moving, Backend origin, Backend target)

@@ -18,7 +18,7 @@ final class AgentTransport implements Transport {
 
     private static final int WAIT_MILLIS = 30_000;
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final URI endpoint;
     private final String token;
 

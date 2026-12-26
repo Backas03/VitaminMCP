@@ -20,7 +20,7 @@ final class SmokeRun {
 
     interface Stage {
 
-        default void beforeCaptures() {
+        default void beforeCaptures() throws IOException {
         }
 
         default void afterCaptures() {
@@ -149,6 +149,14 @@ final class SmokeRun {
     }
 
     void warmUp() throws IOException {
+        warmUp("warmup-b", "warmupCaptures");
+    }
+
+    void warmUpAgain() throws IOException {
+        warmUp("after-churn-b", "capturesAfterChurn");
+    }
+
+    private void warmUp(String name, String counted) throws IOException {
         camera.change("b");
         int[] attempts = {0};
         List<String> last = new ArrayList<>();
@@ -156,7 +164,7 @@ final class SmokeRun {
             Await.until("the first frame showing set b", timeouts.warmup(), () -> {
                 attempts[0]++;
                 last.clear();
-                Path file = aside("warmup-b");
+                Path file = aside(name);
                 camera.take(file);
                 last.addAll(mismatches(file, "b"));
                 return last.isEmpty() ? true : null;
@@ -164,7 +172,7 @@ final class SmokeRun {
         } catch (SmokeException e) {
             throw new SmokeException(e.getMessage() + "; last mismatches: " + last);
         } finally {
-            report.put("warmupCaptures", attempts[0]);
+            report.put(counted, attempts[0]);
         }
     }
 

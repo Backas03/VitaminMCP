@@ -2,7 +2,6 @@ package moe.vitamin.minecraft.mcp.smoke;
 
 import com.sun.net.httpserver.HttpServer;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -17,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.IntFunction;
-import javax.imageio.ImageIO;
 
 final class FakeClient implements AutoCloseable {
 
@@ -38,6 +36,8 @@ final class FakeClient implements AutoCloseable {
     volatile boolean servesWhenNotAllowed;
     volatile boolean serverless;
     volatile boolean harnessOpen;
+    volatile long visit = 3;
+    volatile long screenshotVisitAhead;
     volatile String screenTitle;
     volatile boolean ignoresToken;
     volatile boolean ignoresOrigin;
@@ -103,6 +103,7 @@ final class FakeClient implements AutoCloseable {
         Map<String, Object> hello = Fixtures.read(allowed ? "hello-play" : "hello-not-allowed");
         hello.put("instanceId", instanceId);
         hello.put("phase", phase);
+        hello.put("visit", visit);
         if (allowed) {
             Map<String, Object> where = new LinkedHashMap<>(Json.object(hello.get("server")));
             where.put("typed", typed);
@@ -141,9 +142,8 @@ final class FakeClient implements AutoCloseable {
     private Map<String, Object> screenshot(BufferedImage image) throws IOException {
         boolean disconnected = phase.equals("disconnected");
         Map<String, Object> reply = Fixtures.read(disconnected ? "screenshot-disconnected" : "screenshot-settled");
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
-        ImageIO.write(image, "png", png);
-        reply.put("png", Base64.getEncoder().encodeToString(png.toByteArray()));
+        reply.put("png", Base64.getEncoder().encodeToString(Screens.png(image)));
+        reply.put("visit", visit + screenshotVisitAhead);
         reply.put("width", image.getWidth());
         reply.put("height", image.getHeight());
         reply.put("focused", focused);

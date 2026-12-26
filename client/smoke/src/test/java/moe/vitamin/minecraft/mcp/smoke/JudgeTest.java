@@ -73,7 +73,7 @@ class JudgeTest {
 
     @Test
     void rejectsRightColoursThatAreTransparent() {
-        BufferedImage image = Screens.normal("a");
+        BufferedImage image = Screens.copy(Screens.normal("a"));
         for (int y = 0; y < 720; y++) {
             for (int x = 0; x < 1280; x++) {
                 image.setRGB(x, y, image.getRGB(x, y) & 0x00FFFFFF);

@@ -76,9 +76,14 @@ final class SmokeMain {
                 run = new SmokeRun(spec, transport, client.control(), camera, settings.out(),
                         launched::alive, TIMEOUTS);
                 run.report().putAll(report);
-                return settings.check() == Settings.Check.CONTROL
-                        ? controlled(spec, settings, transport, run, client)
-                        : judged(settings, run.run(settings.shots()));
+                if (settings.check() == Settings.Check.CONTROL) {
+                    return controlled(spec, settings, transport, run, client);
+                }
+                SmokeRun.Stage stage = settings.check() == Settings.Check.CAPTURE
+                        ? new TerrainChurn(transport, spec.text("server", "username"), run::warmUpAgain)
+                        : new SmokeRun.Stage() {
+                        };
+                return judged(settings, run.run(settings.shots(), stage));
             } finally {
                 if (mcp != null) {
                     mcp.close();

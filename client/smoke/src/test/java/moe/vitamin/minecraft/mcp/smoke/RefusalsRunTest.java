@@ -38,6 +38,7 @@ class RefusalsRunTest {
     private boolean namesAServerThatIsNotThere;
     private boolean disconnectScreenStays;
     private boolean worldIsNeverMade;
+    private Duration patient = Duration.ofSeconds(10);
     private String neverConnected = "no_client: The game could not connect to a server, so there is nothing";
 
     @AfterEach
@@ -102,8 +103,8 @@ class RefusalsRunTest {
             }
         } else if (input.contains("key.keyboard.escape")) {
             client.screenTitle = "Title Screen";
-        } else if (input.contains("key.keyboard.tab")) {
-            client.screenTitle = "Create New World";
+        } else if (client.screenTitle.equals("Title Screen")) {
+            client.screenTitle = input.contains("key.keyboard.tab") ? "Play Multiplayer" : "Create New World";
         } else if (!worldIsNeverMade) {
             leave(client, "singleplayer", null, picturesInSingleplayer);
         }
@@ -117,33 +118,38 @@ class RefusalsRunTest {
         client.phase = phase;
     }
 
-    private Checks refusals() {
+    private enum Part { ALLOWED, WITHOUT_PACK, ELSEWHERE, DECLINED, TRANSFER, MENUS, NOTHING_LISTENING }
+
+    private Checks refusals(Part... parts) {
         RefusalsRun run = new RefusalsRun(Screens.spec(), this::start, out, Path.of("pack.zip"),
-                "127.0.0.1:25565", new SmokeRun.Timeouts(
-                        Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(10)),
+                "127.0.0.1:25565", new SmokeRun.Timeouts(Duration.ofSeconds(5), patient, patient),
                 Duration.ofMillis(200));
-        run.coveredAndKicked(transport, () -> {
-            desktop = new FakeDesktop(clients.getLast());
-            if (pauses) {
-                clients.getLast().openScreen = "Game Menu";
+        for (Part part : parts.length == 0 ? Part.values() : parts) {
+            switch (part) {
+                case ALLOWED -> run.coveredAndKicked(transport, () -> {
+                    desktop = new FakeDesktop(clients.getLast());
+                    if (pauses) {
+                        clients.getLast().openScreen = "Game Menu";
+                    }
+                    return desktop;
+                });
+                case WITHOUT_PACK -> run.withoutPack(transport);
+                case ELSEWHERE -> run.elsewhere(transport);
+                case DECLINED -> run.declinedPack(transport);
+                case TRANSFER -> run.transferred(transport, target, 25566);
+                case MENUS -> run.menus(transport);
+                case NOTHING_LISTENING -> run.nothingListening("127.0.0.1:1", () -> {
+                    FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), session -> null);
+                    mcp.refusal = neverConnected;
+                    return mcp;
+                });
             }
-            return desktop;
-        });
-        run.withoutPack(transport);
-        run.elsewhere(transport);
-        run.declinedPack(transport);
-        run.transferred(transport, target, 25566);
-        run.menus(transport);
-        run.nothingListening("127.0.0.1:1", () -> {
-            FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), session -> null);
-            mcp.refusal = neverConnected;
-            return mcp;
-        });
+        }
         return run.checks();
     }
 
-    private void assertOnlyFailure(String name) {
-        Checks checks = refusals();
+    private void assertOnlyFailure(Part part, String name) {
+        Checks checks = refusals(part);
         assertEquals(List.of(name), checks.failed(), checks.results().toString());
         assertEquals(1, checks.exitCode());
     }
@@ -167,49 +173,50 @@ class RefusalsRunTest {
     @Test
     void failsWhenThePauseMenuIsInTheFirstCapture() {
         pauses = true;
-        assertOnlyFailure("noPauseMenuAfterLosingFocus");
+        assertOnlyFailure(Part.ALLOWED, "noPauseMenuAfterLosingFocus");
     }
 
     @Test
     void failsWhenTheMarkersShowWithoutThePack() {
         packIgnored = true;
-        assertOnlyFailure("judgeFailsWithoutThePack");
+        assertOnlyFailure(Part.WITHOUT_PACK, "judgeFailsWithoutThePack");
     }
 
     @Test
     void failsWhenAWrongTokenIsServed() {
         ignoresToken = true;
-        assertOnlyFailure("wrongTokenIsUnauthorized");
+        assertOnlyFailure(Part.ALLOWED, "wrongTokenIsUnauthorized");
     }
 
     @Test
     void failsWhenAnOriginIsServed() {
         ignoresOrigin = true;
-        assertOnlyFailure("originIsRefused");
+        assertOnlyFailure(Part.ALLOWED, "originIsRefused");
     }
 
     @Test
     void failsWhenAServerOutsideTheListGivesAnImage() {
         ignoresAllowList = true;
-        assertOnlyFailure("serverOutsideTheAllowListGivesNoImage");
+        assertOnlyFailure(Part.ELSEWHERE, "serverOutsideTheAllowListGivesNoImage");
     }
 
     @Test
     void failsWhenHelloNamesThePlayerOfAServerOutsideTheList() {
         leaks = true;
-        assertOnlyFailure("serverOutsideTheAllowListGivesNoImage");
+        assertOnlyFailure(Part.ELSEWHERE, "serverOutsideTheAllowListGivesNoImage");
     }
 
     @Test
     void failsWhenTheKickNeverShowsTheDisconnectScreen() {
+        patient = Duration.ofSeconds(2);
         kickWorks = false;
         assertEquals(List.of("kickedScreenIsCaptured", "serverListAfterADisconnectIsRefused"),
-                refusals().failed());
+                refusals(Part.ALLOWED, Part.MENUS).failed());
     }
 
     @Test
     void transfersFromTheOnlyAllowedServerAndShowsTheSecondServersSet() {
-        refusals();
+        refusals(Part.TRANSFER);
         Launch launch = launches.stream().filter(each -> each.run().equals("refusals-transfer")).findFirst()
                 .orElseThrow();
         assertEquals("127.0.0.1:25565", launch.allowed());
@@ -219,7 +226,7 @@ class RefusalsRunTest {
     @Test
     void failsWhenTheSecondServerIsPhotographedAfterATransfer() {
         picturesAfterTransfer = true;
-        Checks checks = refusals();
+        Checks checks = refusals(Part.TRANSFER);
         assertEquals(List.of("transferToAServerOutsideTheListGivesNoImage"), checks.failed(),
                 checks.results().toString());
         assertTrue(String.valueOf(checks.results().get("transferToAServerOutsideTheListGivesNoImage"))
@@ -228,55 +235,61 @@ class RefusalsRunTest {
 
     @Test
     void failsWhenTheClientNeverLeavesForTheSecondServer() {
+        patient = Duration.ofSeconds(2);
         transferWorks = false;
-        assertOnlyFailure("transferToAServerOutsideTheListGivesNoImage");
+        assertOnlyFailure(Part.TRANSFER, "transferToAServerOutsideTheListGivesNoImage");
     }
 
     @Test
     void failsWhenTheServerListGivesAnImage() {
         picturesOnTheServerList = true;
-        assertOnlyFailure("serverListAfterADisconnectIsRefused");
+        assertOnlyFailure(Part.MENUS, "serverListAfterADisconnectIsRefused");
     }
 
     @Test
     void failsWhenTheDisconnectScreenCannotBeLeft() {
+        patient = Duration.ofSeconds(2);
         disconnectScreenStays = true;
-        assertOnlyFailure("serverListAfterADisconnectIsRefused");
+        assertOnlyFailure(Part.MENUS, "serverListAfterADisconnectIsRefused");
     }
 
     @Test
     void failsWhenSingleplayerGivesAnImage() {
         picturesInSingleplayer = true;
-        assertOnlyFailure("singleplayerIsRefused");
+        assertOnlyFailure(Part.MENUS, "singleplayerIsRefused");
     }
 
     @Test
     void failsWhenTheSingleplayerWorldIsNeverEntered() {
+        patient = Duration.ofSeconds(2);
         worldIsNeverMade = true;
-        assertOnlyFailure("singleplayerIsRefused");
+        assertOnlyFailure(Part.MENUS, "singleplayerIsRefused");
+        assertTrue(String.valueOf(refusals(Part.MENUS).results().get("singleplayerIsRefused"))
+                .endsWith("the last screen was 'Create New World'"));
     }
 
     @Test
     void failsWhenNothingListeningStillGivesAnImage() {
         picturesWithNoServer = true;
-        assertOnlyFailure("serverThatIsNotThereLeavesNoServerAndNoImage");
+        assertOnlyFailure(Part.NOTHING_LISTENING, "serverThatIsNotThereLeavesNoServerAndNoImage");
     }
 
     @Test
     void failsWhenHelloNamesAServerThatIsNotThere() {
         namesAServerThatIsNotThere = true;
-        assertOnlyFailure("serverThatIsNotThereLeavesNoServerAndNoImage");
+        assertOnlyFailure(Part.NOTHING_LISTENING, "serverThatIsNotThereLeavesNoServerAndNoImage");
     }
 
     @Test
     void failsWhenTheMcpServerGivesAnotherReasonForAServerThatIsNotThere() {
         neverConnected = "no_client: No client is on any open session's server.";
-        assertOnlyFailure("serverThatIsNotThereLeavesNoServerAndNoImage");
+        assertOnlyFailure(Part.NOTHING_LISTENING, "serverThatIsNotThereLeavesNoServerAndNoImage");
     }
 
     @Test
     void failsWhenDecliningThePackDoesNotDisconnect() {
+        patient = Duration.ofSeconds(2);
         declineWorks = false;
-        assertOnlyFailure("declinedRequiredPackScreenIsCaptured");
+        assertOnlyFailure(Part.DECLINED, "declinedRequiredPackScreenIsCaptured");
     }
 }
