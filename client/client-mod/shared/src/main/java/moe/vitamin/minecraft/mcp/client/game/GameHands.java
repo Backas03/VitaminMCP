@@ -275,7 +275,7 @@ public final class GameHands implements Hands {
         if (!minecraft.mouseHandler.isMouseGrabbed()) {
             throw ignored("The game does not hold the mouse, so it ignores attacks.");
         }
-        GameRules.pick();
+        CrosshairPick.now();
         String refused = GameRules.attackRefusedByItem(minecraft, expect);
         if (refused != null) {
             throw ignored(refused);

@@ -30,7 +30,7 @@ public final class Crosshair {
         if (minecraft.level == null || minecraft.player == null) {
             return null;
         }
-        GameRules.pick();
+        CrosshairPick.now();
         return target(minecraft.hitResult);
     }
 
