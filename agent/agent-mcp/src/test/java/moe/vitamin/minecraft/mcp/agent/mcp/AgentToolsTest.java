@@ -149,7 +149,9 @@ class AgentToolsTest {
         AgentTools.ToolException thrown = assertThrows(AgentTools.ToolException.class,
                 () -> tools().call("command_exec", args("{\"command\":\"op Someone\"}")));
 
-        assertTrue(thrown.getMessage().contains("read-only"));
+        assertTrue(thrown.getMessage().contains("this agent is running read-only"));
+        assertTrue(thrown.getMessage().contains("Only the person who runs the server"));
+        assertTrue(thrown.getMessage().endsWith("do not change that file for them."));
     }
 
     @Test

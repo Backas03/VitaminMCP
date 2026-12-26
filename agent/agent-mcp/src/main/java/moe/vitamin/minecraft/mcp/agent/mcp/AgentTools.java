@@ -428,8 +428,10 @@ final class AgentTools {
 
         if (readOnly) {
             throw new ToolException(
-                    "command_exec is unavailable: this agent is running read-only. Set "
-                            + "'read-only: false' in config.yml to allow it.");
+                    "command_exec is unavailable: this agent is running read-only. Only the "
+                            + "person who runs the server can let players or scenarios change it, "
+                            + "with 'read-only: false' in the plugin's config.yml and a restart: "
+                            + "ask them, and do not change that file for them.");
         }
 
         String command = text(args.path("command"));

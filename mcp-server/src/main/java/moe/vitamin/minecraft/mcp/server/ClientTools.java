@@ -416,8 +416,17 @@ final class ClientTools {
             ClientPairing.Decision decision, Asked asked, ClientLink.Discovery found) {
         ClientHello hello = client.hello();
         String session = decision.session();
-        if (session == null || hello.player() == null
-                || isAt(hello, session, asked.sessions().get(session))) {
+        if (session == null || hello.player() == null) {
+            return null;
+        }
+        for (Map.Entry<String, Session> each : asked.sessions().entrySet()) {
+            if (each.getValue().hadBotPlaying(hello.player())) {
+                return "session '" + each.getKey() + "' has had a bot with the same player, so "
+                        + "the one the agent sees may be the bot. Give bots other names, and call "
+                        + "session_start for that session again.";
+            }
+        }
+        if (isAt(hello, session, asked.sessions().get(session))) {
             return null;
         }
         for (String name : asked.failures().keySet()) {
@@ -426,21 +435,13 @@ final class ClientTools {
                         + "agent could not be asked.";
             }
         }
-        String elsewhere = "the game is not connected to the address of session '" + session
-                + "', and ";
-        for (Map.Entry<String, Session> each : asked.sessions().entrySet()) {
-            if (each.getValue().hadBotPlaying(hello.player())) {
-                return elsewhere + "session '" + each.getKey() + "' has had a bot with the same "
-                        + "player, so the one its agent sees may be the bot. Open a session for "
-                        + "the server the game is on, and give bots other names.";
-            }
-        }
         for (ClientLink.Client other : found.clients()) {
             ClientHello.Player player = other.hello().player();
             boolean hidden = disallowed(other.hello());
             if (!other.hello().instanceId().equals(hello.instanceId()) && (hidden
                     || player != null && player.uuid().equalsIgnoreCase(hello.player().uuid()))) {
-                return elsewhere + "client '" + other.hello().instanceId() + "' "
+                return "the game is not connected to the address of session '" + session
+                        + "', and client '" + other.hello().instanceId() + "' "
                         + (hidden ? "does not say who its player is" : "has the same player")
                         + ", so the one the agent sees may be that. Open a session for the server "
                         + "the game is on, or ask the user to close the other game.";
