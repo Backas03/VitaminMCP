@@ -277,6 +277,10 @@ final class MenuChecks {
                 slots.stream().map(slot -> number(slot, "slot")).sorted().toList());
         requireEqual("the menu's slot indices", IntStream.range(0, plan.size()).boxed().toList(),
                 indices(slots, "menu"));
+        requireEqual("the menu slots whose number is not their index", List.of(), slots.stream()
+                .filter(slot -> "menu".equals(slot.get("inventory")) && number(slot, "slot") != number(slot, "index"))
+                .map(slot -> number(slot, "slot"))
+                .toList());
         requireEqual("the player's slot indices", IntStream.range(0, PLAYER_SLOTS).boxed().toList(),
                 indices(slots, "player"));
         return slots;
