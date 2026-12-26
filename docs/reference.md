@@ -111,7 +111,7 @@ These need the mod in a Minecraft client on this machine:
 |---|---|
 | `state_query` `kind="player"` | Position, gamemode, op, IP, and any permission nodes you name |
 | `state_query` `kind="block"` | The block at a coordinate |
-| `state_query` `kind="inventory"` | The menu a player has open — the only place a plugin GUI's contents exist |
+| `state_query` `kind="inventory"` | The menu a player has open, as the server holds it. A menu drawn with packets is not there: read it with `bot_inspect` or `client_inspect` |
 | `state_query` `kind="plugin"` | A plugin's commands, permissions and live config |
 
 ### Events and logs

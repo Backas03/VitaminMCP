@@ -40,7 +40,7 @@ lifecycle. That also means it works on plugins you did not write — anything in
 | `events_summary` | Count captured Bukkit events by type over a time window |
 | `events_query` | Read individual captured events, filtered by type and player |
 | `exceptions_recent` | Distinct exceptions with counts; full stack trace on demand |
-| `state_query` | Live server state — `player` (including permission checks), `block`, `inventory` (the only place a plugin GUI's contents exist), `plugin` (commands, permissions, live config) |
+| `state_query` | Live server state — `player` (including permission checks), `block`, `inventory` (the menu a player has open, as the server holds it), `plugin` (commands, permissions, live config) |
 | `command_exec` | Run a command as the console or as any player, permissions and all |
 | `wait_for` | Block until a condition holds — `ticks`, `block_is`, `block_is_not`, `event`, `player_online`, `player_offline`, `player_near`, `player_state`, `inventory_open`, `inventory_contains`, `log_matches` |
 | `bot_spawn` | Connect an offline or Microsoft-authenticated Minecraft protocol client as a test player |

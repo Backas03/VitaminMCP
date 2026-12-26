@@ -164,8 +164,9 @@ changes under refactoring; an event type rarely does.
 `kind="player"` also answers permission questions: put nodes in `permissions` and it reports
 whether each resolves. It cannot list them.
 
-`kind="inventory"` is **the only way to see a plugin GUI.** A menu drawn with packets does not
-exist as a server-side inventory, so nothing else can show it.
+`kind="inventory"` reads a plugin GUI **as the server holds it.** A menu drawn with packets does not
+exist there, and reads as empty or as no menu. Read that one where it arrives: `bot_inspect` for a
+bot, or `client_inspect` with `what="state"` in the user's own client.
 
 ## 3. Driving bots
 

@@ -93,9 +93,13 @@ A `kind="player"` response carries `name`, `uuid`, `online`, `address`, `gameMod
 
 ## Reading a menu GUI — `state_query kind="inventory"`
 
-**This is the only way to read the contents of a menu a plugin opened.** Those items exist only in
-the virtual inventory held by the open view — not in the player's NBT, not in an event payload.
-`/data get entity` will not show them either.
+**On the server, this is the only way to read the contents of a menu a plugin opened.** Those items
+exist only in the virtual inventory held by the open view — not in the player's NBT, not in an event
+payload. `/data get entity` will not show them either.
+
+A menu that a plugin draws with packets is not on the server at all, and this does not show it. Read
+it where it arrives: in a bot with [`bot_inspect`](#what-the-server-cannot-see--bot_inspect), or in a
+real client with [`client_inspect`](#what-is-on-screen--what-state).
 
 ```jsonc
 {"kind": "inventory", "target": "Tester1"}                     // the open menu
@@ -1021,7 +1025,7 @@ When the cause is not visible there, dig in this order:
 | `presented a certificate that no trusted authority signed` | Self-signed server. Pass the `tlsFingerprint` from the startup log |
 | `did not present the pinned certificate` | The certificate was regenerated. Take the new fingerprint from the log |
 | The menu reads empty | No `wait_for inventory_open`. Or check `view` — `CREATIVE`/`CRAFTING` means it never opened |
-| The menu opened but `occupiedSlots: 0` | It may be a packet-drawn GUI. Use `bot_inspect` to see what the client received |
+| The menu opened but `occupiedSlots: 0` | It may be a packet-drawn GUI. Use `bot_inspect`, or `client_inspect` with `what: "state"`, to see what the client received |
 | A command silently does nothing | Check `bot_inspect`'s `messages` — the refusal is in there |
 | A chest will not open | An opaque block sits directly above it (a game rule) |
 | `use_entity` reports no entity there | Either the coordinates are off, or the bot is too far away to have been sent the entity at all. The failure lists what is nearby — `move_to` first if the list is empty |
