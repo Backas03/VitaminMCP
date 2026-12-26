@@ -159,7 +159,7 @@ class PackChecksTest {
     void failsWhenAMissingItemModelIsNotReported() {
         world.acceptsPacks = true;
         fails(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED, packs::drawnProblemsEndWithThePack,
-                "but got [missing_font vitaminmcp:runes]");
+                "but got [missing_font vitaminmcp:runes, missing_glyph minecraft:default U+E600]");
     }
 
     @Test
@@ -174,5 +174,57 @@ class PackChecksTest {
         world.acceptsPacks = true;
         fails(Fault.GAME_MODE_DOES_NOT_CHANGE, packs::drawnProblemsEndWithThePack,
                 "the server never had the hotbar to be drawn");
+    }
+
+    @Test
+    void failsWhenAMissingGlyphIsReportedOnlyOnce() {
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_GLYPH_IS_REPORTED_ONLY_ONCE, packs::drawnProblemsEndWithThePack,
+                "but got [missing_font vitaminmcp:runes, missing_model vitaminmcp:badge]");
+    }
+
+    @Test
+    void failsWhenAMissingGlyphOutlivesThePack() {
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_GLYPH_OUTLIVES_THE_PACK, packs::drawnProblemsEndWithThePack,
+                "expected [] but got [missing_glyph minecraft:default U+E600]");
+    }
+
+    @Test
+    void passesWhenAFailedReloadIsReportedAndRecoveredFrom() {
+        world.acceptsPacks = true;
+        assertDoesNotThrow(packs::failedReload);
+    }
+
+    @Test
+    void failsWhenAPackThatCannotBeAppliedCountsAsLoaded() {
+        world.acceptsPacks = true;
+        fails(Fault.FILTERED_PACK_IS_APPLIED, packs::failedReload, "did not fail with pack_failed_reload");
+    }
+
+    @Test
+    void failsWhenTheGameNeverSaidThatTheReloadFailed() {
+        world.acceptsPacks = true;
+        fails(Fault.FAILED_RELOAD_LEAVES_NO_LOG, packs::failedReload, "nothing shows that the reload failed");
+    }
+
+    @Test
+    void failsWhenAFailedReloadHasNoReason() {
+        world.acceptsPacks = true;
+        fails(Fault.FAILED_RELOAD_HAS_NO_REASON, packs::failedReload,
+                "expected 'Default font failed to load' in the reload's 'failure', got null");
+    }
+
+    @Test
+    void failsWhenAFailedReloadIsNoProblem() {
+        world.acceptsPacks = true;
+        fails(Fault.FAILED_RELOAD_IS_NO_PROBLEM, packs::failedReload, "the problems a reload that failed brings");
+    }
+
+    @Test
+    void failsWhenAFailedReloadOutlivesTheNext() {
+        world.acceptsPacks = true;
+        fails(Fault.FAILED_RELOAD_OUTLIVES_THE_NEXT, packs::failedReload,
+                "the reload's 'failure' once another pack was applied");
     }
 }

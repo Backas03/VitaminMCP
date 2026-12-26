@@ -8,7 +8,8 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
-record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItemAndFont, byte[] working) {
+record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItemAndFont, byte[] filteredDefaultFont,
+        byte[] working) {
 
     static final String TEXTURE = "vitaminmcp:item/coin";
     static final String TEXTURE_FILE = "assets/vitaminmcp/textures/item/coin.png";
@@ -18,6 +19,10 @@ record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItem
     static final String ITEM_FILE = "assets/vitaminmcp/items/badge.json";
     static final String FONT = "vitaminmcp:runes";
     static final String FONT_FILE = "assets/vitaminmcp/font/runes.json";
+    static final String CHARACTER = "\ue600";
+    static final String GLYPH = "minecraft:default U+E600";
+    static final String GLYPH_FILE = "assets/minecraft/font/default.json";
+    static final String GLYPH_TEXTURE_FILE = "assets/vitaminmcp/textures/font/seal.png";
 
     static BrokenPacks read(Path directory) throws IOException {
         Map<String, byte[]> missingTexture = files(directory.resolve("missing-texture"));
@@ -33,12 +38,17 @@ record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItem
                 "model", Map.of("type", "minecraft:model", "model", "vitaminmcp:item/badge"))));
         working.put(FONT_FILE, Pack.json(Map.of("providers", List.of(
                 Map.of("type", "reference", "id", "minecraft:include/default")))));
+        working.put(GLYPH_TEXTURE_FILE, Png.opaque(8, 8, (x, y) -> 0xFFFFFF));
+        working.put(GLYPH_FILE, Pack.json(Map.of("providers", List.of(Map.of(
+                "type", "bitmap", "file", "vitaminmcp:font/seal.png",
+                "height", 8, "ascent", 7, "chars", List.of(CHARACTER))))));
         return new BrokenPacks(Pack.zip(missingTexture), Pack.zip(invalidJson), Pack.zip(missingItemAndFont),
-                Pack.zip(working));
+                Pack.zip(files(directory.resolve("filtered-default-font"))), Pack.zip(working));
     }
 
     static boolean concerns(String subject) {
-        return Stream.of("item/coin", "item/gem", ITEM, "vitaminmcp:item/badge", FONT).anyMatch(subject::contains);
+        return Stream.of("item/coin", "item/gem", ITEM, "vitaminmcp:item/badge", FONT, GLYPH)
+                .anyMatch(subject::contains);
     }
 
     private static Map<String, byte[]> files(Path directory) throws IOException {

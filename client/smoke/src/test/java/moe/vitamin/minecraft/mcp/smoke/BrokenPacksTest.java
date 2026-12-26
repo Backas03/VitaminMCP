@@ -41,7 +41,7 @@ class BrokenPacksTest {
         Map<String, Object> marker = Json.object(Json.object(Pack.metadata(Screens.spec(), Json.object(Json.parse(
                 Files.readString(Path.of(System.getProperty("smoke.formats"))))))).get("pack"));
         for (byte[] zip : List.of(packs().missingTexture(), packs().invalidJson(),
-                packs().missingItemAndFont(), packs().working())) {
+                packs().missingItemAndFont(), packs().filteredDefaultFont(), packs().working())) {
             Map<String, Object> declared = Json.object(
                     Json.at(Json.parse(files(zip).get(Pack.METADATA)), "pack"));
             for (String field : List.of("pack_format", "min_format", "max_format", "supported_formats")) {
@@ -68,8 +68,9 @@ class BrokenPacksTest {
     }
 
     @Test
-    void onlyTheWorkingPackHasTheItemAndTheFont() throws IOException {
-        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.FONT_FILE)) {
+    void onlyTheWorkingPackHasTheItemTheFontAndTheGlyph() throws IOException {
+        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.FONT_FILE,
+                BrokenPacks.GLYPH_FILE, BrokenPacks.GLYPH_TEXTURE_FILE)) {
             assertFalse(files(packs().missingItemAndFont()).containsKey(file), file);
             assertNotNull(files(packs().working()).get(file), file);
         }
