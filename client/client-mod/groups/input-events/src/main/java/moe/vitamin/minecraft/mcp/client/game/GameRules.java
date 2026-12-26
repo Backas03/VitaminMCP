@@ -1,6 +1,5 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
-import moe.vitamin.minecraft.mcp.client.mixin.PickInvoker;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -18,10 +17,6 @@ final class GameRules {
     static final Class<?>[] TYPED = {CharacterEvent.class};
 
     private GameRules() {
-    }
-
-    static void pick() {
-        ((PickInvoker) Minecraft.getInstance()).vitaminmcp$pick(1.0F);
     }
 
     static boolean loaded(LocalPlayer player) {

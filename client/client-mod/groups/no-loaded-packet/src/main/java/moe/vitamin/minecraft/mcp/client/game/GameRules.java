@@ -12,10 +12,6 @@ final class GameRules {
     private GameRules() {
     }
 
-    static void pick() {
-        Minecraft.getInstance().gameRenderer.pick(1.0F);
-    }
-
     static boolean loaded(LocalPlayer player) {
         return true;
     }

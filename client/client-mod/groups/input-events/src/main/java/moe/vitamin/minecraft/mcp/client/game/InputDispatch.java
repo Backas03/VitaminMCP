@@ -4,7 +4,6 @@ import com.mojang.blaze3d.platform.InputConstants;
 import moe.vitamin.minecraft.mcp.client.mixin.KeyboardHandlerInvoker;
 import moe.vitamin.minecraft.mcp.client.mixin.MouseHandlerInvoker;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import org.lwjgl.glfw.GLFW;
@@ -39,7 +38,7 @@ final class InputDispatch {
     }
 
     static void character(int codePoint, int modifiers) {
-        keyboard().vitaminmcp$charTyped(GameWindow.handle(), new CharacterEvent(codePoint));
+        keyboard().vitaminmcp$charTyped(GameWindow.handle(), TypedCharacter.of(codePoint, modifiers));
     }
 
     private static KeyboardHandlerInvoker keyboard() {
