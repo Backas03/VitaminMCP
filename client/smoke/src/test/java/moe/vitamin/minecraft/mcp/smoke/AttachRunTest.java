@@ -26,6 +26,8 @@ class AttachRunTest {
     private boolean synced = true;
     private int listedFrom = 1;
     private boolean explained;
+    private int silentFrom = Integer.MAX_VALUE;
+    private String reason = " did not answer within 1000 ms";
     private int starts;
     private Duration listedWithin = Duration.ofSeconds(30);
     private final Map<String, Object> report = new LinkedHashMap<>();
@@ -43,8 +45,9 @@ class AttachRunTest {
             mcp.clients = session -> ++starts >= listedFrom
                     ? List.of(Map.of("instanceId", client.instanceId))
                     : List.of();
-            mcp.clientsNote = session -> explained && starts < listedFrom
-                    ? "did not answer: " + client.instanceId
+            mcp.clientsNote = session -> explained && starts < listedFrom && starts < silentFrom
+                    ? "Not listed: " + client.instanceId + reason + ". A client that did not answer may belong "
+                            + "to a game that is still starting up: call client_inspect, or session_start again."
                     : null;
             mcp.command = line -> {
                 for (String set : List.of("a", "b")) {
@@ -106,7 +109,7 @@ class AttachRunTest {
         assertEquals(0, attach().exitCode());
         assertEquals(3, starts);
         assertEquals(3, report.get("sessionListedAtAttempt"));
-        assertTrue(report.get("sessionClientsNote").toString().startsWith("did not answer: "), report.toString());
+        assertTrue(report.get("sessionClientsNote").toString().startsWith("Not listed: "), report.toString());
     }
 
     @Test
@@ -114,6 +117,26 @@ class AttachRunTest {
         listedFrom = 2;
         SmokeException failure = assertThrows(SmokeException.class, this::attach);
         assertTrue(failure.getMessage().contains("does not list"), failure.getMessage());
+        assertEquals(1, starts);
+    }
+
+    @Test
+    void failsWhenALaterAnswerLeavesTheClientOutWithoutAWord() {
+        listedFrom = 4;
+        explained = true;
+        silentFrom = 2;
+        SmokeException failure = assertThrows(SmokeException.class, this::attach);
+        assertTrue(failure.getMessage().contains("does not list"), failure.getMessage());
+        assertEquals(2, starts);
+    }
+
+    @Test
+    void failsAtOnceWhenTheClientIsLeftOutForAnotherReason() {
+        listedFrom = 3;
+        explained = true;
+        reason = ": The client answered HTTP 500";
+        SmokeException failure = assertThrows(SmokeException.class, this::attach);
+        assertTrue(failure.getMessage().contains("HTTP 500"), failure.getMessage());
         assertEquals(1, starts);
     }
 

@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -119,15 +120,20 @@ final class SmokeMain {
             return first;
         }
         String missing = "session_start does not list the client " + instanceId + " in 'clients'";
-        if (!(note instanceof String said && said.contains(instanceId))) {
-            throw new SmokeException(missing + " and does not say why: " + Json.write(first));
-        }
+        Consumer<Map<String, Object>> requireSilentClient = answer -> {
+            if (!(answer.get("clientsNote") instanceof String said
+                    && said.contains(instanceId + " did not answer"))) {
+                throw new SmokeException(missing + " and does not say it did not answer: " + Json.write(answer));
+            }
+        };
+        requireSilentClient.accept(first);
         List<Map<String, Object>> answers = new ArrayList<>(List.of(first));
         try {
             return Await.until("session_start to list the client", listedWithin, () -> {
                 Map<String, Object> answer = start.get();
                 answers.add(answer);
                 if (!lists.test(answer)) {
+                    requireSilentClient.accept(answer);
                     return null;
                 }
                 report.put("sessionListedAtAttempt", answers.size());
