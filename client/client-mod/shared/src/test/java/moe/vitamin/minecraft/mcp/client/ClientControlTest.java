@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -37,13 +38,27 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import net.fabricmc.loader.api.FabricLoader;
 import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.apache.logging.log4j.core.config.Property;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ClientControlTest {
 
     private static final Gson JSON = new Gson();
+
+    @AfterEach
+    void stopListening() {
+        gameLog().removeAppender("VitaminMCP-client");
+    }
+
+    private static LoggerConfig gameLog() {
+        return ((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger();
+    }
 
     @Test
     void leavesAHandshakeThatLeadsToAClientOnTheTitleScreen() throws Exception {
@@ -76,8 +91,7 @@ class ClientControlTest {
         assertTrue(Files.exists(FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME)));
 
         assertRefusalsSayWhy(ClientControl.active());
-        assertTrue(((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger().getAppenders()
-                .containsKey("VitaminMCP-client"));
+        assertTrue(gameLog().getAppenders().containsKey("VitaminMCP-client"));
 
         assertEquals(404, send(handshake, "GET", "/harness/state", "").statusCode());
         assertNull(ClientControl.active().state().screen());
@@ -122,6 +136,34 @@ class ClientControlTest {
             Throwable first = assertThrows(Throwable.class, read::get);
             assertSame(first, assertThrows(Throwable.class, read::get));
         }
+    }
+
+    @Test
+    void answersWithoutTheGamesLogWhenItCannotBeRead() throws Exception {
+        List<String> logged = new CopyOnWriteArrayList<>();
+        AbstractAppender listener = new AbstractAppender("listener", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                if (event.getLoggerName().equals("vitaminmcp-client")) {
+                    logged.add(event.getMessage().getFormattedMessage());
+                }
+            }
+        };
+        listener.start();
+        gameLog().addAppender(listener, null, null);
+        List<ClientHandshake> before = ClientHandshake.readAll();
+        try {
+            ClientControl.start(false, diagnosis -> {
+                throw new NoSuchMethodError("another log4j");
+            });
+        } finally {
+            gameLog().removeAppender("listener");
+        }
+        assertTrue(logged.getLast().startsWith("VitaminMCP cannot read the game's log."), logged.toString());
+        assertTrue(logged.stream().noneMatch(line -> line.contains("server did not start")), logged.toString());
+        List<ClientHandshake> added = new ArrayList<>(ClientHandshake.readAll());
+        added.removeAll(before);
+        assertEquals(200, send(added.getFirst(), "GET", ClientWire.HELLO, "").statusCode());
     }
 
     private static void assertRefusalsSayWhy(ClientControl control) throws IOException {

@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
@@ -111,6 +112,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     static void start(boolean harness) throws IOException {
+        start(harness, diagnosis -> LogTap.open(diagnosis));
+    }
+
+    static void start(boolean harness, Consumer<Diagnosis> log) throws IOException {
         ClientControl control = new ClientControl(harness);
         byte[] secret = new byte[TOKEN_BYTES];
         new SecureRandom().nextBytes(secret);
@@ -130,7 +135,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             throw failure;
         }
         active = control;
-        LogTap.open(control.diagnosis);
+        try {
+            log.accept(control.diagnosis);
+        } catch (RuntimeException | LinkageError failure) {
+            LOGGER.error("VitaminMCP cannot read the game's log. Diagnostics will hold no log lines and no problems "
+                    + "that the game only logs; everything else works", failure);
+        }
     }
 
     public static ClientControl active() {
