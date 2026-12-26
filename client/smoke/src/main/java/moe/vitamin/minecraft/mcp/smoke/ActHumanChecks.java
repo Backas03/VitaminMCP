@@ -247,9 +247,6 @@ final class ActHumanChecks {
         hands.tap("Escape");
         long pressed = System.nanoTime();
         Walker.cancelled(walking, "after the human pressed Esc");
-        stage.walker().standsStill("the player to stop after Esc");
-        require(stage.scene().screen() == null,
-                "the Esc that stopped the tool also reached the game: " + stage.scene().screen());
         ClientControl.Response fresh = another();
         require(ActAnswers.CANCELLED.equals(ClientControl.code(fresh.body())),
                 "right after Esc a new holder was not refused: " + fresh.status() + " " + fresh.body());
@@ -257,6 +254,9 @@ final class ActHumanChecks {
         require(seconds >= shortestLockout,
                 "right after Esc the lockout was meant to be at least " + shortestLockout + " seconds, it is "
                         + seconds);
+        stage.walker().standsStill("the player to stop after Esc");
+        require(stage.scene().screen() == null,
+                "the Esc that stopped the tool also reached the game: " + stage.scene().screen());
         Mcp.Reply reply = stage.send(waitTicks(1));
         ActAnswers.refused(reply, ActAnswers.CANCELLED, ActAnswers.PERSON);
         ActAnswers.secondsLeft(reply.text());

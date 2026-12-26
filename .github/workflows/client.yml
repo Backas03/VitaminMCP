@@ -5,6 +5,7 @@ on:
 
   push:
     branches:
+      - master
       - feat/real-client
 
   workflow_dispatch:
@@ -25,12 +26,12 @@ on:
         default: '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]'
         type: string
       mc:
-        description: JSON list of Minecraft versions; 1.21.1 runs on Linux only
+        description: JSON list of Minecraft versions that have a mod folder; empty means every folder
         required: false
-        default: '["1.21.1", "1.21.8", "26.1.2"]'
+        default: ''
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; refusals and pairing run on Linux with 1.21.8 only, diagnose on Linux and Windows with 1.21.8 only, act on Linux with every version and elsewhere with 1.21.8 only
+        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; capture, control, attach and act run on Linux with every version; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8; refusals and pairing run on Linux with 1.21.8 only, diagnose on Linux and Windows with 1.21.8 only
         required: false
         default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]'
         type: string
@@ -39,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: client-${{ github.event_name }}-${{ github.ref }}
+  group: client-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -53,6 +54,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       client: ${{ steps.diff.outputs.client }}
+      smoke: ${{ steps.matrix.outputs.smoke }}
+      mods: ${{ steps.matrix.outputs.mods }}
     steps:
       - name: Refuse a repeat count that would run nothing
         run: |
@@ -74,11 +77,22 @@ jobs:
           client=true
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git diff --name-only "${BASE}...HEAD" > changed.txt
-            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^\.github/workflows/client\.yml$' changed.txt; then
+            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
               client=false
             fi
           fi
           echo "client=${client}" >> "$GITHUB_OUTPUT"
+
+      - name: List the game jobs the mod folders ask for
+        id: matrix
+        env:
+          WANTED_OS: ${{ inputs.os }}
+          WANTED_MC: ${{ inputs.mc }}
+          WANTED_CHECK: ${{ inputs.check }}
+          WANTED_SHARDS: ${{ inputs.shards }}
+        run: |
+          set -euo pipefail
+          python3 client/ci/client_matrix.py >> "$GITHUB_OUTPUT"
 
   jars:
     name: Jars the game jobs drive
@@ -106,17 +120,8 @@ jobs:
       - name: Build the MCP server, the agent plugin and the test plugin
         run: |
           set -euo pipefail
-          build() {
-            ./gradlew dist --no-daemon 2>&1 | tee build.log &&
-              ./gradlew -p client/test-plugin jar --no-daemon 2>&1 | tee build.log
-          }
-          unreachable='Could not (resolve|download|GET|HEAD)|Received status code|Server returned HTTP response code|timed out|Connection reset|java\.net\.'
-          for wait in 60 180 480 0; do
-            if build; then break; fi
-            if [ "$wait" = 0 ] || ! grep -qE "$unreachable" build.log; then exit 1; fi
-            echo "::warning::a download failed, trying again in ${wait}s"
-            sleep "$wait"
-          done
+          bash client/ci/retry-downloads.sh ./gradlew dist --no-daemon
+          bash client/ci/retry-downloads.sh ./gradlew -p client/test-plugin jar --no-daemon
           mkdir -p build/client-jars
           cp build/dist/mcp-server.jar build/dist/VitaminMCP.jar \
             client/test-plugin/build/libs/vitaminmcp-test-plugin.jar build/client-jars/
@@ -127,6 +132,36 @@ jobs:
           path: build/client-jars
           retention-days: 3
           if-no-files-found: error
+
+  client-mods:
+    name: Build the client mod jars
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+
+      - name: Build the mod jars as the release does
+        working-directory: client/client-mod
+        run: |
+          set -euo pipefail
+          JAVA_HOME="$JAVA_HOME_25_X64" bash ../ci/retry-downloads.sh ./gradlew assemble --no-daemon
+
+      - name: Check them as the release does
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' \
+            build-logic/src/main/kotlin/vitaminmcp.java-conventions.gradle.kts)
+          python3 client/ci/release.py collect --version "$version"
+          python3 client/ci/release.py no-test-plugin --dist build/dist/client-mods
 
   unit:
     name: Judge and driver tests
@@ -176,6 +211,9 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.downloads.outputs.cache-primary-key }}
 
+      - name: Test the scripts that list the game jobs and check a release
+        run: python3 -m unittest discover -s client/ci -p 'test_*.py'
+
       - name: Test the judge, the pack and the driver
         run: ./gradlew -p client/smoke test --rerun pack --no-daemon
 
@@ -190,6 +228,9 @@ jobs:
 
       - name: Build the MCP server and the agent plugin
         run: ./gradlew dist --no-daemon
+
+      - name: Check that the test plugin is not among them
+        run: python3 client/ci/release.py no-test-plugin --dist build/dist
 
       - name: Test the MCP server and the testkit
         run: |
@@ -273,7 +314,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mc: ['1.21.1', '1.21.8', '26.1.2']
+        include: ${{ fromJSON(needs.changes.outputs.mods) }}
 
     steps:
       - uses: actions/checkout@v5
@@ -314,7 +355,7 @@ jobs:
           ./gradlew ":${MC}:test" --test-dry-run --no-daemon
 
       - name: Keep the downloads, with the test dependencies, for the next run
-        if: steps.downloads.outputs.cache-hit != 'true'
+        if: steps.downloads.outputs.cache-hit != 'true' && matrix.cache
         uses: actions/cache/save@v6
         with:
           path: |
@@ -349,35 +390,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os || '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]') }}
-        mc: ${{ fromJSON(inputs.mc || '["1.21.1", "1.21.8", "26.1.2"]') }}
-        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]') }}
-        shard: ${{ fromJSON(inputs.shards || '[1]') }}
-        exclude:
-          - { os: windows-2025, mc: '1.21.1' }
-          - { os: macos-15, mc: '1.21.1' }
-          - { os: macos-15-intel, mc: '1.21.1' }
-          - { check: refusals, os: windows-2025 }
-          - { check: refusals, os: macos-15 }
-          - { check: refusals, os: macos-15-intel }
-          - { check: refusals, os: macos-26 }
-          - { check: refusals, mc: '1.21.1' }
-          - { check: refusals, mc: '26.1.2' }
-          - { check: pairing, os: windows-2025 }
-          - { check: pairing, os: macos-15 }
-          - { check: pairing, os: macos-15-intel }
-          - { check: pairing, os: macos-26 }
-          - { check: pairing, mc: '1.21.1' }
-          - { check: pairing, mc: '26.1.2' }
-          - { check: diagnose, os: macos-15 }
-          - { check: diagnose, os: macos-15-intel }
-          - { check: diagnose, os: macos-26 }
-          - { check: diagnose, mc: '1.21.1' }
-          - { check: diagnose, mc: '26.1.2' }
-          - { check: act, os: windows-2025, mc: '26.1.2' }
-          - { check: act, os: macos-15, mc: '26.1.2' }
-          - { check: act, os: macos-15-intel, mc: '26.1.2' }
-          - { check: act, os: macos-26, mc: '26.1.2' }
+        include: ${{ fromJSON(needs.changes.outputs.smoke) }}
 
     steps:
       - uses: actions/checkout@v5
@@ -434,18 +447,9 @@ jobs:
           MC: ${{ matrix.mc }}
         run: |
           set -euo pipefail
-          case "$MC" in
-            1.21.1)
-              PAPER_FILE=paper-1.21.1-133.jar
-              PAPER_SHA256=39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9 ;;
-            1.21.8)
-              PAPER_FILE=paper-1.21.8-60.jar
-              PAPER_SHA256=8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e ;;
-            26.1.2)
-              PAPER_FILE=paper-26.1.2-74.jar
-              PAPER_SHA256=1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7 ;;
-            *) echo "no pinned Paper server for $MC" >&2; exit 1 ;;
-          esac
+          pin=$(jq -r --arg mc "$MC" '.[$mc] | "\(.file) \(.sha256)"' client/ci/paper.json | tr -d '\r')
+          PAPER_FILE="${pin% *}"
+          PAPER_SHA256="${pin#* }"
           $CURL -A vitaminmcp-ci -o paper.jar \
             "https://fill-data.papermc.io/v1/objects/${PAPER_SHA256}/${PAPER_FILE}"
           if command -v sha256sum > /dev/null; then
@@ -509,7 +513,7 @@ jobs:
           fetch
 
       - name: Keep the downloads for the next run
-        if: steps.downloads.outputs.cache-hit != 'true' && matrix.check == fromJSON(inputs.check || '["capture"]')[0] && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
+        if: steps.downloads.outputs.cache-hit != 'true' && matrix.cache && matrix.check == fromJSON(inputs.check || '["capture"]')[0] && matrix.shard == fromJSON(inputs.shards || '[1]')[0]
         uses: actions/cache/save@v6
         with:
           path: |
@@ -584,7 +588,7 @@ jobs:
                 echo
                 echo '```'
                 jq -r '.skipped // {} | to_entries[] | "- not run: \(.key): \(.value)"' "smoke-out/run-${run}/smoke.json" ||
-                  echo "::warning::cannot list what run ${run} did not run"
+                  echo "::warning::cannot list what run ${run} did not run" >&2
               } >> "$GITHUB_STEP_SUMMARY"
             fi
           done
@@ -602,7 +606,7 @@ jobs:
 
   client:
     name: Client gate
-    needs: [changes, jars, unit, contract-windows, mod, smoke]
+    needs: [changes, jars, unit, contract-windows, mod, client-mods, smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

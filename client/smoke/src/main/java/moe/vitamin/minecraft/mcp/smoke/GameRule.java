@@ -14,6 +14,6 @@ enum GameRule {
     }
 
     String set(String mc, boolean value) {
-        return "gamerule " + (mc.startsWith("1.") ? camelCase : snakeCase) + " " + value;
+        return "gamerule " + (McVersion.atLeast(mc, "1.21.11") ? snakeCase : camelCase) + " " + value;
     }
 }

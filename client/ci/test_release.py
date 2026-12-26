@@ -1,0 +1,303 @@
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import client_matrix
+import release
+from test_client_matrix import tree
+
+CI = Path(__file__).resolve().parent
+WORKFLOWS = CI.parents[1] / ".github/workflows"
+
+FIXED = [
+    "VitaminMCP.jar",
+    "mcp-server.jar",
+    "runners/bot-runner-linux-x64",
+    "runners/bot-runner-linux-arm64",
+    "runners/bot-runner-darwin-x64",
+    "runners/bot-runner-darwin-arm64",
+    "runners/bot-runner-win-x64.exe",
+    "assets/bot-runner-viewer-win-x64.tgz",
+]
+
+
+def jar(file, entries):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(file, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+
+
+def mod(file, version, minecraft):
+    jar(file, {"fabric.mod.json": json.dumps({"version": version, "depends": {"minecraft": minecraft}})})
+
+
+def workflow(name):
+    return (WORKFLOWS / name).read_text(encoding="utf-8")
+
+
+def job(text, name):
+    found = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z-]+:\n|\Z)", text, re.MULTILINE | re.DOTALL)
+    return found.group(1)
+
+
+def permissions(text, indent):
+    found = re.search(rf"^{indent}permissions:\n((?:{indent}  .*\n)+)", text, re.MULTILINE)
+    return None if found is None else sorted(line.strip() for line in found.group(1).splitlines())
+
+
+class Assets(unittest.TestCase):
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.dist = self.root / "build/dist"
+        for asset in FIXED:
+            if asset.endswith(".jar"):
+                jar(self.dist / asset, {"plugin.yml": "name: VitaminMCP"})
+            else:
+                (self.dist / asset).parent.mkdir(parents=True, exist_ok=True)
+                (self.dist / asset).write_text("x")
+
+    def built(self, version, jar_version="4.0.0", name=None, minecraft=None):
+        mod(self.root / "client/client-mod/versions" / version / "build/libs" /
+            (name or f"vitaminmcp-client-mod-{version}-{jar_version}.jar"), jar_version, minecraft or version)
+
+    def collected(self, versions):
+        tree(self.root, versions)
+        for version in versions:
+            self.built(version)
+        release.collect(self.root, "4.0.0", self.dist / "client-mods")
+
+    def test_names_each_mod_jar_after_its_minecraft_version(self):
+        self.collected(["1.21.8", "26.1.2"])
+        self.assertEqual(["vitaminmcp-client-mod-1.21.8.jar", "vitaminmcp-client-mod-26.1.2.jar"],
+                         sorted(file.name for file in (self.dist / "client-mods").iterdir()))
+
+    def test_leaves_the_sources_jar_behind(self):
+        tree(self.root, ["1.21.8"])
+        self.built("1.21.8")
+        self.built("1.21.8", name="vitaminmcp-client-mod-1.21.8-4.0.0-sources.jar")
+        release.collect(self.root, "4.0.0", self.dist / "client-mods")
+        self.assertEqual(1, len(list((self.dist / "client-mods").iterdir())))
+
+    def test_refuses_a_version_folder_that_built_nothing(self):
+        tree(self.root, ["1.21.8"])
+        with self.assertRaisesRegex(release.Refused, "1.21.8"):
+            release.collect(self.root, "4.0.0", self.dist / "client-mods")
+
+    def test_lists_the_fixed_assets_and_one_jar_a_folder(self):
+        self.collected(["1.21.8", "26.1.2"])
+        self.assertEqual(FIXED + ["client-mods/vitaminmcp-client-mod-1.21.8.jar",
+                                  "client-mods/vitaminmcp-client-mod-26.1.2.jar"],
+                         release.check(self.root, "4.0.0", self.dist))
+
+    def test_an_old_tag_without_the_mod_has_no_mod_jars(self):
+        self.assertEqual(FIXED, release.check(self.root, "3.2.3", self.dist))
+
+    def test_refuses_a_missing_mod_jar(self):
+        self.collected(["1.21.8", "26.1.2"])
+        (self.dist / "client-mods/vitaminmcp-client-mod-26.1.2.jar").unlink()
+        with self.assertRaisesRegex(release.Refused, "26.1.2"):
+            release.check(self.root, "4.0.0", self.dist)
+
+    def test_refuses_a_mod_jar_no_folder_asked_for(self):
+        self.collected(["1.21.8"])
+        mod(self.dist / "client-mods/vitaminmcp-client-mod-1.20.4.jar", "4.0.0", "1.20.4")
+        with self.assertRaisesRegex(release.Refused, "1.20.4"):
+            release.check(self.root, "4.0.0", self.dist)
+
+    def test_refuses_a_mod_of_another_version_than_the_tag(self):
+        self.collected(["1.21.8"])
+        mod(self.dist / "client-mods/vitaminmcp-client-mod-1.21.8.jar", "0.1.0", "1.21.8")
+        with self.assertRaisesRegex(release.Refused, "0.1.0"):
+            release.check(self.root, "4.0.0", self.dist)
+
+    def test_refuses_a_jar_built_for_another_minecraft_than_its_name(self):
+        self.collected(["1.21.8"])
+        mod(self.dist / "client-mods/vitaminmcp-client-mod-1.21.8.jar", "4.0.0", "1.21.7")
+        with self.assertRaisesRegex(release.Refused, "1.21.7"):
+            release.check(self.root, "4.0.0", self.dist)
+
+    def test_refuses_to_collect_a_jar_built_for_another_minecraft(self):
+        tree(self.root, ["1.21.8"])
+        self.built("1.21.8", minecraft="1.21.7")
+        with self.assertRaisesRegex(release.Refused, "1.21.7"):
+            release.collect(self.root, "4.0.0", self.dist / "client-mods")
+
+    def test_fails_for_a_mod_without_any_version_folder(self):
+        (self.root / "client/client-mod").mkdir(parents=True)
+        self.assertEqual(1, release.main(["check", "--root", str(self.root), "--version", "4.0.0",
+                                          "--dist", str(self.dist)]))
+        self.assertEqual(1, release.main(["versions", "--root", str(self.root)]))
+
+    def test_refuses_a_missing_fixed_asset(self):
+        (self.dist / "mcp-server.jar").unlink()
+        with self.assertRaisesRegex(release.Refused, "mcp-server.jar"):
+            release.check(self.root, "3.2.3", self.dist)
+
+    def test_refuses_the_test_plugin_inside_a_jar(self):
+        jar(self.dist / "VitaminMCP.jar", {"moe/vitamin/minecraft/mcp/testplugin/TestPlugin.class": "x"})
+        with self.assertRaisesRegex(release.Refused, "test plugin"):
+            release.check(self.root, "3.2.3", self.dist)
+
+    def test_refuses_the_test_plugin_as_a_file(self):
+        jar(self.dist / "vitaminmcp-test-plugin.jar", {"plugin.yml": "x"})
+        with self.assertRaisesRegex(release.Refused, "test plugin"):
+            release.no_test_plugin(self.dist)
+
+
+class Proof(unittest.TestCase):
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        tree(self.root, ["1.21.8", "26.1.2"])
+        self.tagged = self.root / "client/ci/client_matrix.py"
+        shutil.copyfile(CI / "client_matrix.py", self.tagged)
+        self.expected = client_matrix.expected_jobs(self.root)
+        self.run = {"id": 7, "head_sha": "abc", "head_branch": "master", "event": "push", "conclusion": "success"}
+        self.jobs = [{"name": name, "conclusion": "success"} for name in self.expected]
+        self.asked = []
+
+    def fetch(self, path):
+        self.asked.append(path)
+        if "/jobs" in path:
+            page = int(path.rsplit("page=", 1)[1])
+            return {"total_count": len(self.jobs), "jobs": self.jobs[(page - 1) * 100:page * 100]}
+        return {"workflow_runs": [self.run]}
+
+    def proof(self):
+        return release.proof(self.root, "o/r", "abc", self.fetch)
+
+    def refused(self, reason):
+        with self.assertRaisesRegex(release.Refused, reason):
+            self.proof()
+
+    def test_accepts_a_run_on_master_in_which_every_job_passed(self):
+        self.assertEqual(7, self.proof())
+        self.assertIn("head_sha=abc", self.asked[0])
+        self.assertIn("branch=master", self.asked[0])
+
+    def test_expects_a_game_job_and_the_mod_tests_for_every_folder(self):
+        self.assertIn("act 26.1.2 on ubuntu-24.04 (1)", self.expected)
+        self.assertIn("Mod tests 26.1.2", self.expected)
+        self.assertIn("Client gate", self.expected)
+
+    def test_refuses_a_commit_with_no_run(self):
+        self.run = {**self.run, "head_sha": "def"}
+        self.refused("no successful Client run")
+
+    def test_refuses_a_run_on_another_branch(self):
+        self.run["head_branch"] = "feat/real-client"
+        self.refused("no successful Client run")
+
+    def test_refuses_a_pull_request_run(self):
+        self.run["event"] = "pull_request"
+        self.refused("no successful Client run")
+
+    def test_refuses_a_failed_run(self):
+        self.run["conclusion"] = "failure"
+        self.refused("no successful Client run")
+
+    def test_refuses_a_run_that_skipped_the_game_jobs(self):
+        self.jobs = [{"name": "Look for client changes", "conclusion": "success"},
+                     {"name": "Jars the game jobs drive", "conclusion": "skipped"},
+                     {"name": "Client gate", "conclusion": "success"}]
+        self.refused("skipped")
+
+    def test_refuses_a_run_that_left_a_version_out(self):
+        self.jobs = [job for job in self.jobs if job["name"] != "act 26.1.2 on ubuntu-24.04 (1)"]
+        self.refused("act 26.1.2 on ubuntu-24.04")
+
+    def test_expects_the_jobs_the_tag_lists_rather_than_todays(self):
+        with self.tagged.open("a", encoding="utf-8") as file:
+            file.write('\nLINUX = "ubuntu-22.04"\nSYSTEMS = [LINUX]\nFIXED_JOBS = ["Client gate"]\n')
+        self.jobs = [{"name": name, "conclusion": "success"} for name in
+                     ["Client gate", "Mod tests 1.21.8", "Mod tests 26.1.2"]
+                     + [f"{check} {mc} on ubuntu-22.04 (1)" for mc, check in (
+                         [("1.21.8", c) for c in client_matrix.CHECKS]
+                         + [("26.1.2", c) for c in ("capture", "control", "attach", "act")])]]
+        self.assertEqual(7, self.proof())
+
+    def test_refuses_a_tag_with_the_mod_and_no_job_list(self):
+        self.tagged.unlink()
+        self.refused("client_matrix.py")
+
+    def test_reads_every_page_of_jobs(self):
+        self.jobs = [{"name": f"extra {n}", "conclusion": "success"} for n in range(100)] + self.jobs
+        self.assertEqual(7, self.proof())
+
+    def test_asks_nothing_for_an_old_tag_without_the_mod(self):
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertIsNone(release.proof(empty, "o/r", "abc", self.fetch))
+        self.assertEqual([], self.asked)
+
+    def test_the_job_names_it_expects_are_those_the_workflow_gives(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/client.yml").read_text(encoding="utf-8")
+        for name in client_matrix.FIXED_JOBS:
+            self.assertIn(f"    name: {name}\n", workflow)
+        self.assertIn("    name: Mod tests ${{ matrix.mc }}\n", workflow)
+        self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})\n",
+                      workflow)
+
+
+class Workflows(unittest.TestCase):
+
+    def test_a_manual_run_on_master_cancels_no_other(self):
+        self.assertIn("  group: client-${{ github.event_name }}-"
+                      "${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}\n",
+                      workflow("client.yml"))
+
+    def test_only_the_release_job_may_write(self):
+        text = workflow("release.yml")
+        self.assertEqual(["contents: read"], permissions(text, ""))
+        self.assertEqual(["actions: read", "contents: read"], permissions(job(text, "proof"), "    "))
+        self.assertEqual(["contents: write", "id-token: write"], permissions(job(text, "release"), "    "))
+        self.assertIsNone(permissions(job(text, "build-runners"), "    "))
+        self.assertIsNone(permissions(job(text, "build-client-mods"), "    "))
+        self.assertEqual(2, text.count(": write\n"))
+
+    def test_the_client_run_builds_and_collects_the_mod_jars_as_the_release_does(self):
+        client = job(workflow("client.yml"), "client-mods")
+        released = job(workflow("release.yml"), "build-client-mods")
+        for text in (client, released):
+            self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", text)
+            self.assertIn("release.py collect --version", text)
+        self.assertIn("needs: [changes, jars, unit, contract-windows, mod, client-mods, smoke]",
+                      job(workflow("client.yml"), "client"))
+
+
+class Retry(unittest.TestCase):
+
+    def run_it(self, says, fails):
+        with tempfile.TemporaryDirectory() as directory:
+            tries = Path(directory) / "tries"
+            command = (f'echo x >> "$TRIES"; if [ "$(wc -l < "$TRIES")" -le {fails} ]; '
+                       f'then echo "{says}"; exit 1; fi')
+            done = subprocess.run(
+                [shutil.which("bash"), (CI / "retry-downloads.sh").as_posix(), "bash", "-c", command],
+                env={**os.environ, "TRIES": tries.as_posix(), "RETRY_WAITS": "0.1 0.1"},
+                capture_output=True, text=True)
+            return done.returncode, len(tries.read_text().split())
+
+    def test_tries_again_after_a_download_that_failed(self):
+        self.assertEqual((0, 2), self.run_it("Could not resolve com.mojang:minecraft", 1))
+
+    def test_gives_up_after_the_last_wait(self):
+        self.assertEqual((1, 3), self.run_it("Read timed out", 9))
+
+    def test_does_not_try_a_compile_error_again(self):
+        self.assertEqual((1, 1), self.run_it("error: cannot find symbol", 9))
+
+
+if __name__ == "__main__":
+    unittest.main()
