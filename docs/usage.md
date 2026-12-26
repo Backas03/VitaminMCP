@@ -1,6 +1,6 @@
 # Usage
 
-Installation is in [../INSTALL.md](../INSTALL.md). This document picks up after it.
+Installation is in [INSTALL.md](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md). This document picks up after it.
 
 There are three ways to use this, and they need different things installed.
 
@@ -672,7 +672,7 @@ block; the server can answer that command before its block update reaches the cl
 A bot does not draw. What a player sees of a resource pack, a custom font, a tooltip or a boss bar
 is read from a Minecraft client that you started, with the VitaminMCP mod in it. Installing the
 mod, what it may do by default and how to widen that are in
-[INSTALL.md](../INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots).
+[INSTALL.md](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots).
 
 `session_start` lists the running games:
 
@@ -693,7 +693,7 @@ mod, what it may do by default and how to widen that are in
 | `modWarning` | the mod is of another release than the MCP server. Names both releases and what to update |
 
 An older mod keeps working for everything it knows. A tool or an option it does not know is refused
-with `wire_mismatch`. [How to update it](../INSTALL.md#update-and-remove).
+with `wire_mismatch`. [How to update it](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#update-and-remove).
 
 `clientsNote` appears beside the list when a game was found but could not be used, because it did not
 answer or is too far from this MCP server's release.
@@ -791,7 +791,7 @@ default and 200 at most. The mod keeps the last 2,000 lines, in memory only.
 ## Acting — `client_act`
 
 Off until the person at the game allows it. **Read
-[Let it control the game](../INSTALL.md#let-it-control-the-game) first**: it says how, and what can
+[Let it control the game](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#let-it-control-the-game) first**: it says how, and what can
 go wrong. The input takes the way a key press or a mouse click takes, so what the game would ignore
 fails instead of passing.
 
@@ -1008,13 +1008,13 @@ When the cause is not visible there, dig in this order:
 
 | Symptom | Cause |
 |---|---|
-| Bot connection refused with `did you forget to enable BungeeCord in spigot.yml?` | The server is not `online-mode=false` + `bungeecord: true` ([INSTALL.md](../INSTALL.md) §3) |
+| Bot connection refused with `did you forget to enable BungeeCord in spigot.yml?` | The server is not `online-mode=false` + `bungeecord: true` ([INSTALL.md](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md) §3) |
 | `Microsoft login required` | Open the URL, enter the device code, finish login, then repeat the same `bot_spawn` call |
 | Microsoft login owns a different profile | `name` must be the authenticated Minecraft Java profile name; keep `account` as the cache alias |
 | Bot actions are unavailable in read-only mode | Set `read-only: false` in the agent config and restart; bot joins and actions change server state |
 | A scenario is refused although some of its steps only read | One step changes the server. [Which steps run](#on-a-read-only-agent) while the agent is read-only |
-| `no_client`, `server_not_allowed`, `not_paired` or `control_disabled` | The real client could not be used. [What each refusal means](../INSTALL.md#when-attaching-is-refused) |
-| `client_inspect` and `client_act` are missing | The MCP server is shared over `--http`, where they are [off unless switched on](../INSTALL.md#client-tools-on-a-shared-server), or it is older than 4.0.0 |
+| `no_client`, `server_not_allowed`, `not_paired` or `control_disabled` | The real client could not be used. [What each refusal means](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#when-attaching-is-refused) |
+| `client_inspect` and `client_act` are missing | The MCP server is shared over `--http`, where they are [off unless switched on](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#client-tools-on-a-shared-server), or it is older than 4.0.0 |
 | `image_too_large` | The screenshot is too big to send. Make the game window smaller |
 | `client_moved` | The game changed servers during the call. Wait until it has arrived, then call again |
 | The game does not answer, again and again | Restart the game |
