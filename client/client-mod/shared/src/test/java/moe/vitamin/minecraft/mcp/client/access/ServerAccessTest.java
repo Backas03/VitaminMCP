@@ -127,6 +127,21 @@ class ServerAccessTest {
     }
 
     @Test
+    void keepsAForgottenServerClosedWhenItsNameIsFoundLate() throws IOException {
+        write("allowed-servers=dev.example.com\n");
+        List<Runnable> lookups = new ArrayList<>();
+        ServerAccess access = access(lookups::add);
+        List<Visit> visits = new ArrayList<>();
+        for (int i = 0; i < ServerAccess.MOST_LEFT + 2; i++) {
+            visits.add(access.enter(ELSEWHERE, ELSEWHERE));
+        }
+        lookups.forEach(Runnable::run);
+        assertEquals(Access.NOT_LISTED, visits.getFirst().access());
+        assertEquals(Access.ALLOWED, visits.get(1).access());
+        assertEquals(Access.ALLOWED, visits.getLast().access());
+    }
+
+    @Test
     void readsTheFileOnlyWhenItsTimeOrSizeChanged() throws IOException {
         write("allowed-servers=localhost:25565\n");
         FileTime time = Files.getLastModifiedTime(file);

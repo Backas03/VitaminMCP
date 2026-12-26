@@ -152,7 +152,8 @@ public final class ServerAccess {
         List<String> unknown = new ArrayList<>();
         boolean named = servers.allows(visit.remote(), name -> note(name, names.apply(name), unknown));
         synchronized (this) {
-            if (config.allowedServers() != servers) {
+            boolean forgotten = visit != current && !left.contains(visit);
+            if (forgotten || config.allowedServers() != servers) {
                 return;
             }
             visit.judged(named ? Visit.Access.ALLOWED
