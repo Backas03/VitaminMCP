@@ -27,6 +27,31 @@ class PrivateFoldersTest {
     }
 
     @Test
+    void leavesALongerNameThatStartsTheSameAlone() {
+        for (String other : List.of(
+                "C:\\Users\\Steven", "C:/Users/steve2/x", "C:\\Users\\Steve_old", "C:\\Users\\Steve\ud64d")) {
+            assertEquals(other, windows.clean(other));
+        }
+        assertEquals("/home/steven /rooted/x", linux.clean("/home/steven /rooted/x"));
+        assertEquals("~\\AppData\\Roaming\\.minecraft2",
+                windows.clean("C:\\Users\\Steve\\AppData\\Roaming\\.minecraft2"));
+        for (String after : List.of("'", "\"", ":", ".", ",", ")", ";", "!", " x", "\n", "\\", "/")) {
+            assertEquals("'~" + after, windows.clean("'C:\\Users\\Steve" + after), after);
+            assertEquals("'~" + after, linux.clean("'/home/steve" + after), after);
+        }
+    }
+
+    @Test
+    void hidesAFolderInsideAnotherOneByItsWholeLength() {
+        String home = "C:\\Users\\Honggildong";
+        String temp = "\\AppData\\Local\\Temp";
+        PrivateFolders folders = new PrivateFolders(List.of(home, "C:\\Users\\HONGGI~1" + temp, home + temp));
+        assertEquals("~\\a.dll", folders.clean("C:\\Users\\HONGGI~1" + temp + "\\a.dll"));
+        assertEquals("~\\a.dll", folders.clean(home + temp + "\\a.dll"));
+        assertEquals("~\\AppData\\Local\\b", folders.clean(home + "\\AppData\\Local\\b"));
+    }
+
+    @Test
     void hidesAFolderThatIsPartOfAnAddress() {
         PrivateFolders korean = new PrivateFolders(List.of("C:\\Users\\\ud64d \uae38\ub3d9"));
         assertEquals("file:/~/a.png file:/~/b.png ~\\c.png", korean.clean(
@@ -41,6 +66,7 @@ class PrivateFoldersTest {
                 "http://h/root/pack.zip")) {
             assertEquals(resource, linux.clean(resource));
         }
+        assertEquals("file://~ x/~", linux.clean("file:///home/steve x//home//steve"));
         PrivateFolders whole = new PrivateFolders(List.of("/", "C:\\"));
         assertEquals("a/b C:\\c", whole.clean("a/b C:\\c"));
     }

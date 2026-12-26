@@ -93,7 +93,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final RecentUse use = new RecentUse(System::nanoTime);
     private final Terrain terrain = new Terrain();
     private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay, PrivateFolders.of(
-            FabricLoader.getInstance().getGameDir(), Path.of(System.getProperty("user.home"))));
+            FabricLoader.getInstance().getGameDir(),
+            Path.of(System.getProperty("user.home")),
+            Path.of(System.getProperty("java.io.tmpdir"))));
     private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "VitaminMCP-client-writer");
         thread.setDaemon(true);

@@ -13,16 +13,18 @@ import java.util.stream.Stream;
 
 public final class PrivateFolders {
 
-    private static final String SEPARATOR = "[\\\\/]+";
+    private static final String SEPARATOR = "[\\\\/]";
+    private static final String SEPARATORS = SEPARATOR + "++";
     private static final String NOTHING = "(?!)";
     private static final String NOT_INSIDE_A_NAME = "(?<![\\p{L}\\p{N}_.-])";
+    private static final String END_OF_THE_NAME = "(?![\\p{L}\\p{M}\\p{N}_])";
 
     private final Pattern folders;
 
     PrivateFolders(List<String> folders) {
         String longestFirst = folders.stream()
                 .sorted(Comparator.comparingInt(String::length).reversed())
-                .map(folder -> folder.split(SEPARATOR))
+                .map(folder -> folder.split(SEPARATORS))
                 .filter(names -> names.length > 1)
                 .map(PrivateFolders::pattern)
                 .collect(Collectors.joining("|"));
@@ -48,8 +50,13 @@ public final class PrivateFolders {
     }
 
     private static String pattern(String[] names) {
-        return (names[0].isEmpty() ? NOT_INSIDE_A_NAME : "")
-                + Arrays.stream(names).map(PrivateFolders::spellings).collect(Collectors.joining(SEPARATOR));
+        boolean fromTheRoot = names[0].isEmpty();
+        return (fromTheRoot ? NOT_INSIDE_A_NAME + SEPARATOR : "")
+                + Arrays.stream(names)
+                        .skip(fromTheRoot ? 1 : 0)
+                        .map(PrivateFolders::spellings)
+                        .collect(Collectors.joining(SEPARATORS))
+                + END_OF_THE_NAME;
     }
 
     private static String spellings(String name) {
