@@ -1,0 +1,10 @@
+{
+  "matched": false,
+  "waitedMillis": 230,
+  "waitingFor": [
+    "pack_failed_download"
+  ],
+  "phase": "play",
+  "visit": 3,
+  "screen": null
+}

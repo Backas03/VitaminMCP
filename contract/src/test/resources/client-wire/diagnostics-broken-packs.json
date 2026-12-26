@@ -1,0 +1,62 @@
+{
+  "phase": "play",
+  "visit": 3,
+  "synced": true,
+  "syncSkipped": null,
+  "reload": {
+    "running": false,
+    "failure": null
+  },
+  "packs": [
+    {
+      "id": "0b7f2a52-3f0b-4a55-9b5e-0f6f3a1d2c44",
+      "url": "http://127.0.0.1:8080/shop.zip",
+      "required": false,
+      "status": "successfully_loaded"
+    },
+    {
+      "id": "6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11",
+      "url": "http://127.0.0.1:9/pack.zip",
+      "required": false,
+      "status": "failed_download"
+    }
+  ],
+  "problems": [
+    {
+      "kind": "missing_texture",
+      "subject": "marker:item/coin",
+      "detail": "used by marker:item/coin",
+      "count": 1
+    },
+    {
+      "kind": "invalid_json",
+      "subject": "marker:models/item/gem.json",
+      "detail": "Expected ':' at line 3 column 5",
+      "count": 1
+    },
+    {
+      "kind": "missing_glyph",
+      "subject": "marker:icons U+E001",
+      "detail": null,
+      "count": 1
+    }
+  ],
+  "problemsDropped": 0,
+  "disconnect": null,
+  "log": {
+    "items": [
+      {
+        "sequence": 41,
+        "epochMillis": 1766700000000,
+        "visit": 3,
+        "level": "warn",
+        "logger": "net.minecraft.client.resources.model.ModelManager",
+        "message": "Missing textures in model marker:item/coin",
+        "thrown": null
+      }
+    ],
+    "nextCursor": "client-6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11:42",
+    "truncated": false,
+    "dropped": 0
+  }
+}

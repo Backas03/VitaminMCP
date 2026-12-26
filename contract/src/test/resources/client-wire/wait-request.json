@@ -1,0 +1,5 @@
+{
+  "condition": "screen_open",
+  "title": "Shop",
+  "timeoutMillis": 10000
+}

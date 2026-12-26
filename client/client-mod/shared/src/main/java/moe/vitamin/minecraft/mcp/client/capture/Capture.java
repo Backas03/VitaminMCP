@@ -37,7 +37,8 @@ public record Capture(
                 visit,
                 readable(state.screen()),
                 state.focused(),
-                state.renderer());
+                state.renderer(),
+                null);
     }
 
     private static String readable(String title) {

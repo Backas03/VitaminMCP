@@ -1,0 +1,33 @@
+{
+  "png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "width": 1,
+  "height": 1,
+  "frame": 18342,
+  "synced": true,
+  "syncSkipped": null,
+  "settled": true,
+  "waitingFor": [],
+  "framesDrawn": 4,
+  "waitedMillis": 61,
+  "phase": "play",
+  "visit": 3,
+  "screen": "Shop",
+  "focused": false,
+  "renderer": "NVIDIA GeForce RTX 3060/PCIe/SSE2",
+  "slots": [
+    {
+      "slot": 13,
+      "x": 624,
+      "y": 268,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "slot": 54,
+      "x": 480,
+      "y": 412,
+      "width": 32,
+      "height": 32
+    }
+  ]
+}

@@ -13,10 +13,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import org.junit.jupiter.api.Test;
 
 class WireFixturesTest {
@@ -56,8 +60,11 @@ class WireFixturesTest {
             return json;
         }
         Class<?> type = name.startsWith("hello-") ? ClientHello.class
-                : name.equals("screenshot-request.json") ? ScreenshotRequest.class
-                : Screenshot.class;
+                : name.startsWith("state-") ? ClientState.class
+                : name.startsWith("diagnostics-") ? ClientDiagnostics.class
+                : name.startsWith("screenshot-")
+                        ? name.endsWith("request.json") ? ScreenshotRequest.class : Screenshot.class
+                : name.endsWith("request.json") ? WaitRequest.class : WaitReply.class;
         return JSON.toJsonTree(JSON.fromJson(written, type));
     }
 

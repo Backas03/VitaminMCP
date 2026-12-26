@@ -1,0 +1,21 @@
+{
+  "phase": "disconnected",
+  "visit": 3,
+  "synced": false,
+  "syncSkipped": "not_in_play",
+  "frame": 18400,
+  "fps": 60,
+  "focused": false,
+  "minimized": true,
+  "reloading": false,
+  "terrainReady": false,
+  "player": null,
+  "screen": {
+    "type": "DisconnectedScreen",
+    "title": "Connection Lost",
+    "container": false,
+    "slots": [],
+    "truncated": false
+  },
+  "hud": null
+}

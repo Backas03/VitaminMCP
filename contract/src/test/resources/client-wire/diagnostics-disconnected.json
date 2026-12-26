@@ -1,0 +1,27 @@
+{
+  "phase": "disconnected",
+  "visit": 3,
+  "synced": false,
+  "syncSkipped": "not_in_play",
+  "reload": {
+    "running": true,
+    "failure": "java.lang.IllegalStateException: broken"
+  },
+  "packs": [],
+  "problems": [
+    {
+      "kind": "reload_failed",
+      "subject": "java.lang.IllegalStateException",
+      "detail": "broken",
+      "count": 1
+    }
+  ],
+  "problemsDropped": 0,
+  "disconnect": "You were kicked",
+  "log": {
+    "items": [],
+    "nextCursor": "client-6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11:0",
+    "truncated": false,
+    "dropped": 0
+  }
+}

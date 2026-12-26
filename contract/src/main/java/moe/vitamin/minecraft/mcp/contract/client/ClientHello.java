@@ -16,6 +16,10 @@ public record ClientHello(
         boolean control) {
 
     public static final String FEATURE_SCREENSHOT = "screenshot";
+    public static final String FEATURE_ANNOTATE = "annotate";
+    public static final String FEATURE_STATE = "state";
+    public static final String FEATURE_DIAGNOSTICS = "diagnostics";
+    public static final String FEATURE_WAIT = "wait";
 
     public ClientHello {
         Objects.requireNonNull(instanceId, "instanceId");

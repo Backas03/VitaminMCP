@@ -1,0 +1,76 @@
+{
+  "phase": "play",
+  "visit": 3,
+  "synced": true,
+  "syncSkipped": null,
+  "frame": 18342,
+  "fps": 143,
+  "focused": true,
+  "minimized": false,
+  "reloading": false,
+  "terrainReady": true,
+  "player": {
+    "x": 0.5,
+    "y": 151.0,
+    "z": -3.5,
+    "yaw": 0.0,
+    "pitch": 4.5,
+    "dimension": "minecraft:overworld"
+  },
+  "screen": {
+    "type": "ContainerScreen",
+    "title": "Shop",
+    "container": true,
+    "slots": [
+      {
+        "slot": 13,
+        "inventory": "menu",
+        "index": 13,
+        "x": 624,
+        "y": 268,
+        "width": 32,
+        "height": 32,
+        "item": {
+          "id": "minecraft:diamond",
+          "count": 1,
+          "name": "Buy",
+          "tooltip": [
+            "Buy",
+            "100 coins"
+          ]
+        }
+      },
+      {
+        "slot": 54,
+        "inventory": "player",
+        "index": 9,
+        "x": 480,
+        "y": 412,
+        "width": 32,
+        "height": 32,
+        "item": null
+      }
+    ],
+    "truncated": false
+  },
+  "hud": {
+    "bossBars": [
+      {
+        "title": "Wave 3",
+        "progress": 0.5
+      }
+    ],
+    "actionBar": "Ready",
+    "title": null,
+    "subtitle": null,
+    "sidebar": {
+      "title": "Stats",
+      "lines": [
+        {
+          "text": "Kills",
+          "score": "12"
+        }
+      ]
+    }
+  }
+}

@@ -19,7 +19,8 @@ public record Screenshot(
         long visit,
         String screen,
         boolean focused,
-        String renderer) {
+        String renderer,
+        List<SlotArea> slots) {
 
     public static final String SKIPPED_NOT_IN_PLAY = "not_in_play";
     public static final String SKIPPED_NO_REPLY = "no_reply";
@@ -33,6 +34,7 @@ public record Screenshot(
         Objects.requireNonNull(png, "png");
         Objects.requireNonNull(phase, "phase");
         waitingFor = waitingFor == null ? List.of() : List.copyOf(waitingFor);
+        slots = slots == null ? null : List.copyOf(slots);
     }
 
     public byte[] image() {

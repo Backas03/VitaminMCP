@@ -81,7 +81,7 @@ class ClientControlTest {
         ServerAccess access = new ServerAccess(file, name -> List.of(), Runnable::run);
         Place place = new Place(ClientPhase.PLAY, 2, "192.0.2.7", access.enter(server, server), null);
         Screenshot picture = new Screenshot(
-                "", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 2, null, true, "gpu");
+                "", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 2, null, true, "gpu", null);
         Function<Place, Refusal> refusal = refused -> new Refusal(ClientError.SERVER_NOT_ALLOWED, "not here");
         assertSame(picture, ClientControl.whileAllowed(access, () -> place, refusal, () -> picture));
 
