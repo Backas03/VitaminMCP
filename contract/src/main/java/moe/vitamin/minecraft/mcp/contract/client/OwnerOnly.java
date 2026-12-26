@@ -14,6 +14,7 @@ import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.attribute.UserPrincipalLookupService;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -80,10 +81,24 @@ public final class OwnerOnly {
     }
 
     private static UserPrincipal currentUser(Path path) throws IOException {
-        String name = System.getProperty("user.name");
-        String domain = System.getenv("USERDOMAIN");
-        return path.getFileSystem().getUserPrincipalLookupService()
-                .lookupPrincipalByName(domain == null || domain.isBlank() ? name : domain + "\\" + name);
+        return user(path.getFileSystem().getUserPrincipalLookupService(),
+                System.getenv("USERDOMAIN"), System.getProperty("user.name"));
+    }
+
+    static UserPrincipal user(UserPrincipalLookupService accounts, String domain, String name) throws IOException {
+        if (domain == null || domain.isBlank()) {
+            return accounts.lookupPrincipalByName(name);
+        }
+        try {
+            return accounts.lookupPrincipalByName(domain + "\\" + name);
+        } catch (IOException unknown) {
+            try {
+                return accounts.lookupPrincipalByName(name);
+            } catch (IOException stillUnknown) {
+                stillUnknown.addSuppressed(unknown);
+                throw stillUnknown;
+            }
+        }
     }
 
     private static boolean posix(Path path) {
