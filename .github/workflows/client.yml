@@ -84,13 +84,46 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Restore the downloaded libraries
+        id: downloads
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-unit-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
+          restore-keys: client-unit-${{ runner.os }}-
+
+      - name: Download everything the tests and the jars need
+        run: |
+          set -euo pipefail
+          download() {
+            ./gradlew -p client/smoke test --test-dry-run --no-daemon &&
+              ./gradlew :contract:test --test-dry-run :mcp-server:test --test-dry-run :testkit:test --test-dry-run dist --no-daemon
+          }
+          for wait in 60 180 480; do
+            if download; then exit 0; fi
+            echo "::warning::the download failed, trying again in ${wait}s"
+            sleep "$wait"
+          done
+          download
+
+      - name: Keep the downloads for the next run
+        if: steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
       - name: Test the judge, the pack and the driver
-        run: ./gradlew -p client/smoke test pack --no-daemon
+        run: ./gradlew -p client/smoke test --rerun pack --no-daemon
 
       - name: Test the contract, with the file permission tests that only run here
         run: |
           set -euo pipefail
-          ./gradlew :contract:test --no-daemon
+          ./gradlew :contract:test --rerun --no-daemon
           if grep -l '<skipped' contract/build/test-results/test/*.xml; then
             echo "a contract test was skipped on Linux" >&2
             exit 1
@@ -102,7 +135,7 @@ jobs:
       - name: Test the MCP server and the testkit
         run: |
           set -euo pipefail
-          ./gradlew :mcp-server:test :testkit:test --no-daemon
+          ./gradlew :mcp-server:test --rerun :testkit:test --rerun --no-daemon
           needs_a_server=(
             mcp-server/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.server.SessionLiveTest.xml
             testkit/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.testkit.ScenarioRunnerLiveTest.xml
