@@ -643,6 +643,7 @@ final class ClientTools {
                 new DiagnosticsQuery(null, since, DiagnosticsQuery.MAX_LIMIT),
                 within(HURRIED_LOG, HURRIED_LOG));
         List<ClientDiagnostics.LogLine> lines = new ArrayList<>(found.log().items());
+        String whyUnread = "there was no time for the lines after these";
         while (found.log().truncated()) {
             Duration left = Duration.ofNanos(end - System.nanoTime());
             if (left.toMillis() < 1) {
@@ -652,14 +653,20 @@ final class ClientTools {
                 found = link.diagnostics(before.client(), new DiagnosticsQuery(
                         ClientLogCursor.parse(found.log().nextCursor()), null,
                         DiagnosticsQuery.MAX_LIMIT), within(left, left));
-            } catch (ClientLink.ClientException tooLate) {
+            } catch (ClientLink.ClientException e) {
+                if (!ClientError.TIMEOUT.wire().equals(e.code())) {
+                    whyUnread = "the lines after these could not be read: "
+                            + ClientReport.printable(e.code(), MAX_CODE_CHARS) + ": "
+                            + withoutFullStop(ClientReport.printable(
+                                    e.getMessage(), MAX_MESSAGE_CHARS));
+                }
                 break;
             }
             lines.addAll(found.log().items());
         }
         requireStayed(asked, before, reading(found), "log");
         return ClientReport.excerpt(before.client().hello().instanceId(), lines,
-                found.log().truncated() ? found.log().nextCursor() : null);
+                found.log().truncated() ? found.log().nextCursor() : null, whyUnread);
     }
 
     private String shootOnce(Asked asked, Chosen before) {

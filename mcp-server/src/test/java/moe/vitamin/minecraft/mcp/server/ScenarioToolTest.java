@@ -389,6 +389,30 @@ class ScenarioToolTest {
     }
 
     @Test
+    void aLogThatBreaksOffHalfwaySaysWhyInsteadOfBlamingTheTime() throws Exception {
+        VitaminMcpServer server = server(true);
+        start(server, agent(), home.resolve("no-runner"));
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.during = path -> {
+            if ("/v1/diagnostics".equals(path)) {
+                logPage(mod, 450);
+                mod.refusal = mod.asked(path).size() == 2 ? "The log file is gone." : null;
+            } else {
+                mod.refusal = null;
+            }
+        };
+
+        String evidence = evidence(run(server, "[{\"action\":\"dance\"}]"));
+
+        assertTrue(evidence.contains("\"message\":\"line 199\"}] (left out "), evidence);
+        assertTrue(evidence.endsWith(" (the lines after these could not be read: internal: The "
+                + "log file is gone; client_inspect what='diagnostics' cursor='client-"
+                + StandInMod.FIRST + ":200' reads them)"), evidence);
+        assertFalse(evidence.contains("no time"), evidence);
+        assertEquals(2, mod.asked("/v1/diagnostics").size());
+    }
+
+    @Test
     void aCaptureThatRunsOutOfTimeSaysSoForWhatIsMissing() throws Exception {
         StandInAgent agent = agent();
         Session session = new Session("127.0.0.1", 25565, agent.port(), "agent-token", false,

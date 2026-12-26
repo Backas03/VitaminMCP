@@ -329,14 +329,15 @@ class ClientReportTest {
 
     @Test
     void anExcerptForAFailedStepKeepsTheLastLinesAndSaysWhatItLeftOut() throws Exception {
-        assertEquals("[]", ClientReport.excerpt(ID, List.of(), null));
-        String whole = ClientReport.excerpt(ID, List.of(line(1, "only", null)), null);
+        assertEquals("[]", ClientReport.excerpt(ID, List.of(), null, null));
+        String whole = ClientReport.excerpt(ID, List.of(line(1, "only", null)), null, "x");
         assertEquals("only", MAPPER.readTree(whole).path(0).path("message").asText());
         assertTrue(whole.endsWith("}]"), whole);
 
         List<ClientDiagnostics.LogLine> lines = IntStream.range(10, 60)
                 .mapToObj(i -> line(i, i + "\uac00".repeat(2_000), null)).toList();
-        String excerpt = ClientReport.excerpt(ID, lines, "client-" + ID + ":60");
+        String excerpt = ClientReport.excerpt(
+                ID, lines, "client-" + ID + ":60", "there was no time for the rest");
 
         assertTrue(excerpt.getBytes(StandardCharsets.UTF_8).length < 9 * 1024);
         JsonNode kept = MAPPER.readTree(excerpt);
@@ -347,8 +348,8 @@ class ClientReportTest {
         assertFalse(kept.path(0).has("thrown"));
         assertTrue(excerpt.endsWith("] (shortened: 'message' to 500 characters) (left out "
                 + (50 - kept.size()) + " earlier lines; client_inspect what='diagnostics' "
-                + "cursor='client-" + ID + ":10' reads them) (there was no time for the lines "
-                + "after these; client_inspect what='diagnostics' cursor='client-" + ID
+                + "cursor='client-" + ID + ":10' reads them) (there was no time for the "
+                + "rest; client_inspect what='diagnostics' cursor='client-" + ID
                 + ":60' reads them)"), excerpt.substring(excerpt.length() - 400));
     }
 

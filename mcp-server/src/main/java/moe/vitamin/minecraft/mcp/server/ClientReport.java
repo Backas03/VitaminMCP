@@ -87,7 +87,8 @@ final class ClientReport {
         return fullerLists != null ? fullerLists : best;
     }
 
-    static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread) {
+    static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread,
+            String whyUnread) {
         ArrayNode kept = MAPPER.createArrayNode();
         Set<String> cut = new LinkedHashSet<>();
         int bytes = 0;
@@ -111,8 +112,7 @@ final class ClientReport {
                 + (cut.isEmpty() ? "" : " (shortened: " + String.join(", ", cut) + ")")
                 + (leftOut == 0 ? "" : " (left out " + leftOut + " earlier lines; "
                         + readWith(new ClientLogCursor(client, lines.get(0).sequence())) + ")")
-                + (unread == null ? "" : " (there was no time for the lines after these; "
-                        + readWith(unread) + ")");
+                + (unread == null ? "" : " (" + whyUnread + "; " + readWith(unread) + ")");
     }
 
     private static String readWith(Object cursor) {
