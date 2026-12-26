@@ -637,7 +637,8 @@ final class ClientTools {
     }
 
     private String logSince(Asked asked, Chosen before, long since) {
-        long end = System.nanoTime() + HURRIED_LOG.toNanos();
+        long end = Math.min(System.nanoTime() + HURRIED_LOG.toNanos(),
+                deadline - HURRIED_LOOKUP.toNanos());
         ClientDiagnostics found = link.diagnostics(before.client(),
                 new DiagnosticsQuery(null, since, DiagnosticsQuery.MAX_LIMIT),
                 within(HURRIED_LOG, HURRIED_LOG));
