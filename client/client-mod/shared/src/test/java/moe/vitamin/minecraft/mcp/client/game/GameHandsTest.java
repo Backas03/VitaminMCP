@@ -290,6 +290,7 @@ class GameHandsTest {
             assertTrue(shared.getMessage().startsWith("key.drop shares its key with key.pickItem,"),
                     shared.getMessage());
         }
+        assertDoesNotThrow(() -> hands.requireSlot(0, "key.pickItem", "key.keyboard.q"));
     }
 
     @Test

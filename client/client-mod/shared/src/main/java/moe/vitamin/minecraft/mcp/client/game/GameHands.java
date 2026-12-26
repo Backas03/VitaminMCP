@@ -489,7 +489,7 @@ public final class GameHands implements Hands {
             throw ignored("A text field takes the keys now, so " + name + " would not reach the slot.");
         } else if (bound(minecraft.options.keyInventory, key)) {
             throw ignored(name + " shares its key with the inventory key, which closes the screen instead.");
-        } else if (drops && bound(minecraft.options.keyPickItem, key)) {
+        } else if (name.equals(minecraft.options.keyDrop.getName()) && bound(minecraft.options.keyPickItem, key)) {
             throw shared(name, minecraft.options.keyPickItem.getName());
         } else if (drops && !slot.hasItem()) {
             throw ignored("Slot " + number + " is empty, so there is nothing to drop.");
