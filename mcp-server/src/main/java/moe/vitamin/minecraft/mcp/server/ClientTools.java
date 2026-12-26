@@ -44,6 +44,7 @@ final class ClientTools {
     static final String INSPECT = "client_inspect";
     static final String SKIPPED_NO_SESSION = "no_session";
     static final String SKIPPED_AGENT_WAIT = "agent_wait_failed";
+    static final String SKIPPED_ON_PURPOSE = "agent_wait_skipped";
     static final String NOT_PAIRED = "not_paired";
 
     private static final String SCREENSHOT = "screenshot";
@@ -586,7 +587,7 @@ final class ClientTools {
                 (int) settled.toMillis(), ScreenshotRequest.ANNOTATE_NONE);
         Screenshot shot = link.screenshot(before.client(), request, answered);
         Chosen after = requireStayed(asked, before, reading(shot), SCREENSHOT);
-        return save(new Taken<>(after, shot, SKIPPED_AGENT_WAIT), request, asked);
+        return save(new Taken<>(after, shot, SKIPPED_ON_PURPOSE), request, asked);
     }
 
     private Chosen requireStayed(Asked asked, Chosen before, Reading<?> reading, String noun) {

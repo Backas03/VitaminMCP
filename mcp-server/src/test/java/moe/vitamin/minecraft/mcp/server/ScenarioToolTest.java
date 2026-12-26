@@ -147,7 +147,7 @@ class ScenarioToolTest {
         assertEquals(2, added.length);
         Path file = Path.of(added[0].substring("client screenshot: ".length()));
         assertEquals(StandInMod.WIDTH, ImageIO.read(file.toFile()).getWidth());
-        assertEquals("agent_wait_failed", MAPPER.readTree(
+        assertEquals("agent_wait_skipped", MAPPER.readTree(
                 file.resolveSibling("000001.json").toFile()).path("syncSkipped").asText());
         assertTrue(added[1].startsWith("client log during this step: [{\"epochMillis\":"),
                 added[1]);
