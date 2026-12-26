@@ -80,7 +80,8 @@ final class SmokeMain {
                     return controlled(spec, settings, transport, run, client);
                 }
                 SmokeRun.Stage stage = settings.check() == Settings.Check.CAPTURE
-                        ? new TerrainChurn(transport, spec.text("server", "username"), run::warmUpAgain)
+                        ? new TerrainChurn(transport, client.control(), run.report(), TerrainChurn.READY_WITHIN,
+                                run::warmUpAgain)
                         : new SmokeRun.Stage() {
                         };
                 return judged(settings, run.run(settings.shots(), stage));

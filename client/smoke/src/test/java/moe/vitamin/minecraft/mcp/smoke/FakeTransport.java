@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-final class FakeTransport implements Transport {
+class FakeTransport implements Transport {
 
     final List<String> log = new ArrayList<>();
     final Spec spec = Screens.spec();
