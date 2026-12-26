@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
@@ -202,13 +203,10 @@ final class RefusalsRun {
                 transport.run(List.of("kick " + player));
                 awaitPhase(client, "disconnected");
                 disconnected(client, "menus-disconnected.png");
-                Await.until("the server list", timeouts.warmup(), () -> {
-                    alive(client);
+                awaitScreen(client, "Multiplayer", () -> {
                     if ("disconnected".equals(client.control().phase())) {
                         client.control().input(keys("key.keyboard.tab", "key.keyboard.enter"));
-                        return null;
                     }
-                    return showing(client, "Multiplayer");
                 });
                 refusedOutsideAServer(client);
             });
@@ -217,14 +215,12 @@ final class RefusalsRun {
                     client.control().input(keys("key.keyboard.escape"));
                     awaitScreen(client, "Title");
                     refusedOutsideAServer(client);
-                    client.control().input(keys("key.keyboard.tab", "key.keyboard.enter"));
+                    client.control().input(keys("key.keyboard.enter"));
                     awaitScreen(client, "Create New World");
                     client.control().input(keys("key.keyboard.enter"));
-                    Await.until("the singleplayer world", timeouts.join(), () -> {
-                        alive(client);
-                        return "singleplayer".equals(client.control().phase())
-                                && Boolean.TRUE.equals(client.control().state().get("inWorld")) ? true : null;
-                    });
+                    awaitShowing(client, "the singleplayer world", timeouts.join(), state ->
+                            "singleplayer".equals(client.control().phase())
+                                    && Boolean.TRUE.equals(state.get("inWorld")));
                     refusedOutsideAServer(client);
                 });
             }
@@ -244,16 +240,35 @@ final class RefusalsRun {
         return steps;
     }
 
-    private Boolean showing(RunningClient client, String title) {
-        Object screen = client.control().state().get("screen");
-        return screen != null && screen.toString().contains(title) ? true : null;
+    private void awaitScreen(RunningClient client, String title) {
+        awaitScreen(client, title, () -> {
+        });
     }
 
-    private void awaitScreen(RunningClient client, String title) {
-        Await.until("the screen '" + title + "'", timeouts.warmup(), () -> {
-            alive(client);
-            return showing(client, title);
+    private void awaitScreen(RunningClient client, String title, Runnable meanwhile) {
+        awaitShowing(client, "the screen '" + title + "'", timeouts.warmup(), state -> {
+            boolean there = String.valueOf(state.get("screen")).contains(title);
+            if (!there) {
+                meanwhile.run();
+            }
+            return there;
         });
+    }
+
+    private void awaitShowing(RunningClient client, String what, Duration within,
+            Predicate<Map<String, Object>> reached) {
+        Object[] screen = {"never read"};
+        try {
+            Await.until(what, within, () -> {
+                alive(client);
+                Map<String, Object> state = client.control().state();
+                screen[0] = state.get("screen");
+                return reached.test(state) ? true : null;
+            });
+        } catch (SmokeException e) {
+            throw new SmokeException(e.getMessage() + "; the last screen was "
+                    + (screen[0] == null ? "none, the game itself" : "'" + screen[0] + "'"));
+        }
     }
 
     private void refusedOutsideAServer(RunningClient client) {
