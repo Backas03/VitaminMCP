@@ -25,6 +25,10 @@ val groupsDirectory = layout.projectDirectory.dir("groups")
 val contractSource = layout.projectDirectory.dir("../../contract/src")
 val contractPackage = "moe/vitamin/minecraft/mcp/contract"
 val markerSpec = layout.projectDirectory.file("../test-pack/marker-spec.json").asFile
+val versionRules = layout.projectDirectory.file("../../build-logic/src/main/kotlin/vitaminmcp.java-conventions.gradle.kts")
+val releaseVersion = Regex("^version = \"(.+)\"", RegexOption.MULTILINE)
+    .find(providers.fileContents(versionRules).asText.get())?.groupValues?.get(1)
+    ?: throw GradleException("${versionRules.asFile} names no version")
 
 val checkOverlays = tasks.register("checkOverlays") {
     group = "verification"
@@ -56,10 +60,14 @@ subprojects {
     apply(plugin = if (obfuscated) "net.fabricmc.fabric-loom-remap" else "net.fabricmc.fabric-loom")
 
     group = "moe.vitamin.minecraft.mcp"
-    version = "0.1.0"
+    version = releaseVersion
 
     extensions.configure<BasePluginExtension> {
         archivesName = "vitaminmcp-client-mod-$minecraftVersion"
+    }
+
+    tasks.withType<AbstractArchiveTask>().configureEach {
+        archiveVersion = ""
     }
 
     extensions.configure<JavaPluginExtension> {
