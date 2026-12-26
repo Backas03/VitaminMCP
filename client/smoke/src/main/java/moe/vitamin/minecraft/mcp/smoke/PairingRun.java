@@ -5,6 +5,7 @@ import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,8 @@ final class PairingRun {
     private static final String PACK_PROMPT = "requires the use of a custom resource pack";
 
     private static final long PAUSE_MILLIS = 50;
+    private static final String RESPAWN_AT = "32 -60 32";
+    private static final Duration RESPAWN_WITHIN = Duration.ofSeconds(60);
 
     private final Spec spec;
     private final Launcher launcher;
@@ -234,8 +237,8 @@ final class PairingRun {
         SmokeRun game = game(backend, moving);
         long before = visit(moving);
         server.run(List.of("gamerule doImmediateRespawn true", "gamemode survival " + BEHIND_PROXY,
-                "kill " + BEHIND_PROXY));
-        reach(server, "entity @a[name=" + BEHIND_PROXY + ",x=0,y=198,z=0,distance=20..]");
+                "spawnpoint " + BEHIND_PROXY + " " + RESPAWN_AT, "kill " + BEHIND_PROXY));
+        respawned(server);
         server.run(List.of("gamemode spectator " + BEHIND_PROXY));
         game.join(BEHIND_PROXY);
         sameVisit(moving, before, "after a respawn");
@@ -244,6 +247,15 @@ final class PairingRun {
             reach(server, "entity @a[name=" + BEHIND_PROXY + ",nbt={Dimension:\"" + dimension + "\"}]");
             game.join(BEHIND_PROXY);
             sameVisit(moving, before, "after going to " + dimension);
+        }
+    }
+
+    private void respawned(Transport server) {
+        String away = "entity @a[name=" + BEHIND_PROXY + ",x=0,y=198,z=0,distance=20..]";
+        Duration within = timeouts.join().compareTo(RESPAWN_WITHIN) < 0 ? timeouts.join() : RESPAWN_WITHIN;
+        if (!server.reaches(away, within)) {
+            throw new SmokeException("the server never reached: " + away + "; the player is at: "
+                    + server.whereIs(BEHIND_PROXY));
         }
     }
 

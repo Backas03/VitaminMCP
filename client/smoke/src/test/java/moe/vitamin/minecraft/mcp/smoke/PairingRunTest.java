@@ -40,6 +40,7 @@ class PairingRunTest {
     private boolean disconnectCountsAsAVisit;
     private boolean picturesRunAheadOfHello;
     private Duration patient = Duration.ofSeconds(5);
+    private Duration joining = Duration.ofSeconds(5);
     private boolean promptOpens = true;
     private String behindProxyPrompt = "last_pair";
     private boolean claimsTheFirstServerAfterATransfer;
@@ -158,7 +159,7 @@ class PairingRunTest {
             opened.add(mcp);
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
-                Duration.ofSeconds(5), patient, patient));
+                Duration.ofSeconds(5), joining, patient));
         for (FakeTransport transport : transports.values()) {
             transport.onCommand = command -> {
                 if (command.startsWith("transfer localhost ") && promptOpens) {
@@ -297,6 +298,34 @@ class PairingRunTest {
         switchKeepsTheVisit = true;
         Checks checks = pairing();
         assertEquals(List.of("visitGrowsByOneWithEveryServerSwitch"), checks.failed(), checks.results().toString());
+    }
+
+    private static final String AWAY = "entity @a[name=" + PairingRun.BEHIND_PROXY
+            + ",x=0,y=198,z=0,distance=20..]";
+
+    @Test
+    void putsTheSpawnAwayFromTheWallBeforeKillingThePlayer() {
+        pairing();
+        List<String> log = transports.get("b").log;
+        int spawn = log.indexOf("spawnpoint " + PairingRun.BEHIND_PROXY + " 32 -60 32");
+        assertTrue(spawn >= 0 && spawn < log.indexOf("kill " + PairingRun.BEHIND_PROXY), log.toString());
+    }
+
+    @Test
+    void waitsOnlyAMinuteForTheRespawn() {
+        joining = Duration.ofMinutes(5);
+        pairing();
+        assertEquals(Duration.ofSeconds(60), transports.get("b").waited.get(AWAY),
+                transports.get("b").waited.toString());
+    }
+
+    @Test
+    void saysWhereThePlayerIsWhenTheRespawnNeverLeavesTheWall() {
+        transports.get("b").reaches = condition -> !condition.equals(AWAY);
+        transports.get("b").position = "[-5.5d, 204.0d, 4.5d]";
+        Checks checks = pairing();
+        String result = String.valueOf(checks.results().get("visitStaysThroughRespawnAndDimensions"));
+        assertTrue(result.contains("never reached") && result.contains("[-5.5d, 204.0d, 4.5d]"), result);
     }
 
     @Test

@@ -22,6 +22,8 @@ final class FakeServerProcess {
             }
             if (line.startsWith("data get storage ")) {
                 System.out.println("Storage " + line.substring(17) + " has the following contents: {}");
+            } else if (line.equals("data get entity Mover Pos")) {
+                System.out.println("Mover has the following entity data: [-5.5d, 204.0d, 4.5d]");
             } else if (line.equals("time query gametime")) {
                 time++;
                 System.out.println("The time is " + time);

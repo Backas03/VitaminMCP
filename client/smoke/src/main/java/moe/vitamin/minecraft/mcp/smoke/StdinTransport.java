@@ -137,6 +137,11 @@ final class StdinTransport implements Transport {
         return false;
     }
 
+    @Override
+    public String whereIs(String player) {
+        return String.join(" ", exchange("data get entity " + player + " Pos"));
+    }
+
     private void awaitPass(String command) {
         Await.until(command, REPLY, () -> passed(exchange(command)) ? true : null);
     }

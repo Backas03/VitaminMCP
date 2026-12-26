@@ -2,7 +2,9 @@ package moe.vitamin.minecraft.mcp.smoke;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -14,6 +16,8 @@ class FakeTransport implements Transport {
     Consumer<String> onCommand = command -> {
     };
     Predicate<String> reaches = condition -> true;
+    final Map<String, Duration> waited = new LinkedHashMap<>();
+    String position = "unknown";
 
     @Override
     public void run(List<String> commands) {
@@ -48,7 +52,13 @@ class FakeTransport implements Transport {
 
     @Override
     public boolean reaches(String condition, Duration within) {
+        waited.put(condition, within);
         return reaches.test(condition);
+    }
+
+    @Override
+    public String whereIs(String player) {
+        return position;
     }
 
     @Override

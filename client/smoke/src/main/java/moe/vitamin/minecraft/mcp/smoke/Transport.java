@@ -21,6 +21,10 @@ interface Transport extends AutoCloseable {
 
     boolean reaches(String condition, Duration within);
 
+    default String whereIs(String player) {
+        return "not known over this transport";
+    }
+
     @Override
     void close();
 

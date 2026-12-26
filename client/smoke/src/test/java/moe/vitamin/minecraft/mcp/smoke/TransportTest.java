@@ -51,6 +51,13 @@ class TransportTest {
     }
 
     @Test
+    void stdinSaysWhereAPlayerIs() throws IOException {
+        try (StdinTransport transport = stdin()) {
+            assertTrue(transport.whereIs("Mover").contains("[-5.5d, 204.0d, 4.5d]"));
+        }
+    }
+
+    @Test
     void stdinRejectsACommandThatFoundNoPlayer() throws IOException {
         try (StdinTransport transport = stdin()) {
             SmokeException failure = assertThrows(SmokeException.class,
