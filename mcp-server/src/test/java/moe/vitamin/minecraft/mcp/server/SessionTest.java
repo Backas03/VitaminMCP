@@ -16,6 +16,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -199,7 +200,7 @@ class SessionTest {
                     () -> tools.call("session_start", start().put("runnerJar", named.toString())));
 
             assertTrue(refused.getMessage().contains("Leave 'runnerJar' out. Only the person who "
-                    + "runs this server can choose the runner, with VITAMINMCP_RUNNER_JAR"),
+                    + "runs this MCP server can choose the runner, with VITAMINMCP_RUNNER_JAR"),
                     refused.getMessage());
             assertTrue(refused.getMessage().endsWith("ask them, and do not change it for them."),
                     refused.getMessage());
@@ -230,9 +231,9 @@ class SessionTest {
                     refused.getMessage());
             assertTrue(refused.getMessage().endsWith("ask them, and do not change it for them."),
                     refused.getMessage());
-            assertEquals("No bot runner is set up. Only the person who runs this server can choose "
-                            + "the runner, with VITAMINMCP_RUNNER_JAR in the environment it starts "
-                            + "with: ask them, and do not change it for them.",
+            assertEquals("No bot runner is set up. Only the person who runs this MCP server can "
+                            + "choose the runner, with VITAMINMCP_RUNNER_JAR in the environment it "
+                            + "starts with: ask them, and do not change it for them.",
                     assertThrows(IllegalArgumentException.class,
                             () -> tools.call("session_start", start())).getMessage());
             assertFalse(Files.exists(marker), "the runner the call named was started");
@@ -252,12 +253,26 @@ class SessionTest {
 
             assertTrue(said.startsWith("No bot runner is set up. Bots run in a child process, and "
                     + "no runner was found in "), said);
-            assertTrue(said.endsWith("belongs. Only the person who runs this server can choose the "
-                    + "runner, with VITAMINMCP_RUNNER_JAR in the environment it starts with: ask "
-                    + "them, and do not change it for them."), said);
+            assertTrue(said.endsWith("belongs. Only the person who runs this MCP server can choose "
+                    + "the runner, with VITAMINMCP_RUNNER_JAR in the environment it starts with: "
+                    + "ask them, and do not change it for them."), said);
         } finally {
             tools.close();
         }
+    }
+
+    @Test
+    void aRunnerStillDownloadingWhenTheWaitIsOverIsLeftToThePerson() throws IOException {
+        Path runner = directory.resolve("bot-runner-win-x64.exe");
+        Path partial = Files.writeString(directory.resolve("bot-runner-win-x64.exe.part"), "half");
+
+        String said = assertThrows(IllegalStateException.class,
+                () -> SessionTools.awaitRunner(runner, Duration.ZERO)).getMessage();
+
+        assertEquals("The bot runner was still downloading after 0 minutes (" + partial + "). Ask "
+                + "the person who runs this MCP server to delete that file and start it again, or "
+                + "to choose the runner with VITAMINMCP_RUNNER_JAR, and do not change it for them.",
+                said);
     }
 
     @Test

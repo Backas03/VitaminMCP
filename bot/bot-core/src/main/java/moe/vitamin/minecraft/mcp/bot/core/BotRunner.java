@@ -306,9 +306,10 @@ public final class BotRunner implements AutoCloseable {
             throw new IOException("This bot runner does not report its version, so it is older "
                     + "than this MCP server, and runners before 3.1.1 ignore auth: the bot would "
                     + "join as an offline player, which an online-mode server kicks as "
-                    + "unverified_username. Nothing was sent. Use the runner that ships with this "
-                    + "MCP server: leave VITAMINMCP_RUNNER_JAR unset, or point it at that "
-                    + "runner.");
+                    + "unverified_username. Nothing was sent. The runner that ships with this MCP "
+                    + "server reports its version. Only the person who runs this MCP server can "
+                    + "choose the runner, with VITAMINMCP_RUNNER_JAR in the environment it starts "
+                    + "with: ask them, and do not change it for them.");
         }
         String[] reply = send(RunnerProtocol.SPAWN, name, clientIp == null ? "" : clientIp,
                 mode, account == null ? "" : account);

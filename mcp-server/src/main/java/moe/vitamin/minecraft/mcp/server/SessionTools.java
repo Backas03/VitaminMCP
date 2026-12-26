@@ -387,19 +387,19 @@ final class SessionTools {
             return "This bot runner does not report its version, so it is older than this MCP "
                     + "server (" + serverVersion + "). Offline bots may still work, but "
                     + "auth='microsoft' is refused, and other actions may behave as they did in "
-                    + "the older release. Use the runner that ships with this server: leave "
-                    + "VITAMINMCP_RUNNER_JAR unset, or point it at that runner.";
+                    + "the older release. The runner that ships with this server matches it. "
+                    + RUNNER_IS_THE_PERSONS_CHOICE;
         }
         if ("dev".equals(serverVersion) || runnerVersion.equals(serverVersion)) {
             return null;
         }
         return "This bot runner is " + runnerVersion + " but this MCP server is " + serverVersion
-                + ". Bot actions behave as the runner's release does. Use the runner that ships "
-                + "with this server: leave VITAMINMCP_RUNNER_JAR unset, or point it at that runner.";
+                + ". Bot actions behave as the runner's release does. The runner that ships with "
+                + "this server matches it. " + RUNNER_IS_THE_PERSONS_CHOICE;
     }
 
     private static final String RUNNER_IS_THE_PERSONS_CHOICE = "Only the person who runs this "
-            + "server can choose the runner, with VITAMINMCP_RUNNER_JAR in the environment it "
+            + "MCP server can choose the runner, with VITAMINMCP_RUNNER_JAR in the environment it "
             + "starts with: ask them, and do not change it for them.";
 
     private java.nio.file.Path runner(String requested) {
@@ -939,6 +939,10 @@ final class SessionTools {
      * half-written jar.
      */
     private static java.nio.file.Path awaitRunner(java.nio.file.Path runner) {
+        return awaitRunner(runner, RUNNER_DOWNLOAD_WAIT);
+    }
+
+    static java.nio.file.Path awaitRunner(java.nio.file.Path runner, java.time.Duration wait) {
         if (java.nio.file.Files.isRegularFile(runner)) {
             return runner;
         }
@@ -951,7 +955,7 @@ final class SessionTools {
         }
 
         System.err.println("Waiting for the bot runner to finish downloading: " + runner);
-        long deadline = System.nanoTime() + RUNNER_DOWNLOAD_WAIT.toNanos();
+        long deadline = System.nanoTime() + wait.toNanos();
         while (System.nanoTime() < deadline) {
             if (java.nio.file.Files.isRegularFile(runner)) {
                 return runner;
@@ -964,10 +968,10 @@ final class SessionTools {
             }
         }
         throw new IllegalStateException(
-                "The bot runner was still downloading after " + RUNNER_DOWNLOAD_WAIT.toMinutes()
-                        + " minutes (" + partial + "). Ask the person who runs this server to "
-                        + "delete that file and start the server again, or to choose the runner "
-                        + "with VITAMINMCP_RUNNER_JAR.");
+                "The bot runner was still downloading after " + wait.toMinutes()
+                        + " minutes (" + partial + "). Ask the person who runs this MCP server to "
+                        + "delete that file and start it again, or to choose the runner with "
+                        + "VITAMINMCP_RUNNER_JAR, and do not change it for them.");
     }
 
     /** The session a call is about. */
