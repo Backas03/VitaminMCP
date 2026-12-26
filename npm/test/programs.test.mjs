@@ -36,15 +36,14 @@ test('takes only absolute PATH entries', async (t) => {
   assert.equal(found.node, process.execPath);
 });
 
-test('searches PATH without its node_modules/.bin entries on Windows', {
-  skip: !WINDOWS,
-}, async (t) => {
+test('searches PATH without its node_modules/.bin entries', async (t) => {
   const { project, installed } = await folders(t);
   const added = path.join(project, 'node_modules', '.bin');
   await programs(added);
-  const found = inTheProject(project, [added, installed]);
+  const found = inTheProject(project, [added, `${added}${path.sep}`, installed]);
 
   assert.equal(found.java, path.join(installed, JAVA));
+  assert.equal(inTheProject(project, [added]).java, null);
 });
 
 test('uses the installed java', async (t) => {

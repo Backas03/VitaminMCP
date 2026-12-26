@@ -15,7 +15,7 @@ export function isUsableSetting(file) {
 export function onPath(name, env = process.env) {
   for (const entry of (env.PATH ?? DEFAULT_PATH).split(path.delimiter)) {
     const directory = WINDOWS ? entry.replace(/^"(.*)"$/, '$1') : entry;
-    if (!isFullPath(directory) || (WINDOWS && isAddedByNpx(directory))) continue;
+    if (!isFullPath(directory) || isAddedByNpx(directory)) continue;
     const file = path.join(directory, name);
     if (isProgram(file)) return file;
   }
