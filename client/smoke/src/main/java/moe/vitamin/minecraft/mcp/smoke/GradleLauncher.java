@@ -42,6 +42,9 @@ final class GradleLauncher implements Launcher {
         List<String> command = new ArrayList<>();
         command.add(settings.clientDirectory().resolve(windows ? "gradlew.bat" : "gradlew").toString());
         command.add("--no-daemon");
+        if (settings.clientJavaHome() != null) {
+            command.add("-Dorg.gradle.java.home=" + settings.clientJavaHome());
+        }
         command.add(":" + settings.mc() + ":markerClient");
         Map<String, String> properties = new LinkedHashMap<>();
         properties.put("marker.server", launch.server());

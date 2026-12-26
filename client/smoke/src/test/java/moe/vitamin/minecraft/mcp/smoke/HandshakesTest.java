@@ -65,4 +65,19 @@ class HandshakesTest {
         assertTrue(command.contains("-Pmarker.run=two -Pmarker.username=Name -Pmarker.allowed=192.0.2.1"), command);
         assertTrue(!command.contains("marker.pack") && !command.contains("token"), command);
     }
+
+    @Test
+    void runsTheClientOnTheJavaItWasGivenWhateverTheUsersGradleSettingsSay() {
+        Spec spec = Screens.spec();
+        java.util.Map<String, String> given = new java.util.HashMap<>(java.util.Map.of(
+                "mc", "1.21.8", "commands", "stdin", "marker.out", home.toString(), "server.jar", "s.jar",
+                "server.dir", "d", "client.dir", home.toString()));
+        Launch launch = new Launch("two", "Name", "127.0.0.1:1", null, null);
+        assertTrue(GradleLauncher.command(Settings.from(spec, given::get), launch, false).stream()
+                .noneMatch(argument -> argument.startsWith("-Dorg.gradle.java.home")));
+        given.put("client.java.home", home.resolve("jdk 25").toString());
+        Settings settings = Settings.from(spec, given::get);
+        assertTrue(GradleLauncher.command(settings, launch, false)
+                .contains("-Dorg.gradle.java.home=" + settings.clientJavaHome()));
+    }
 }
