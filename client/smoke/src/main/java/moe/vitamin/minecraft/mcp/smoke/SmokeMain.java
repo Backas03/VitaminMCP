@@ -24,6 +24,7 @@ final class SmokeMain {
     private static final Duration PATIENCE = Duration.ofSeconds(8);
     private static final Duration LISTED_WITHIN = Duration.ofSeconds(60);
     private static final Duration ANSWERS = Duration.ofMinutes(1);
+    private static final Duration ACT_ANSWERS = Duration.ofSeconds(20);
     private static final Duration BOOT = Duration.ofMinutes(10);
     private static final Duration MCP_REPLY = Duration.ofMinutes(3);
     private static final int SECOND_AGENT_PORT_OFFSET = 1;
@@ -55,6 +56,7 @@ final class SmokeMain {
             case REFUSALS -> refusals(spec, settings);
             case PAIRING -> pairing(spec, settings);
             case DIAGNOSE -> diagnose(spec, settings);
+            case ACT -> act(spec, settings);
         };
     }
 
@@ -236,8 +238,11 @@ final class SmokeMain {
         int secondAgent = Guard.port(firstAgent + SECOND_AGENT_PORT_OFFSET);
         int packAgent = Guard.port(firstAgent + PACK_PORT_OFFSET);
         Path directory = settings.serverDirectory();
+        StdinTransport[] console = new StdinTransport[1];
         PairingRun run = new PairingRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
-                () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS);
+                () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS,
+                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
+                command -> console[0].say(command), new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
         try (PackHost host = new PackHost(settings.pack());
                 Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
                         "server-a.log", List.of(), false);
@@ -248,9 +253,10 @@ final class SmokeMain {
                                 "accepts-transfers=true"), false)) {
             Path proxy = directory.resolve("velocity");
             ServerDirectory.velocity(proxy, proxyPort, Map.of("a", firstPort, "b", secondPort, "pack", packPort), "a");
-            try (Transport velocity = StdinTransport.start(
+            try (StdinTransport velocity = StdinTransport.start(
                     List.of(settings.serverJava(), "-Xmx512M", "-jar", settings.velocityJar().toString()),
                     proxy, settings.out().resolve("velocity.log"), BOOT)) {
+                console[0] = velocity;
                 run.run(new PairingRun.Backend("a", first, firstPort, firstAgent, "a"),
                         new PairingRun.Backend("b", second, secondPort, secondAgent, "b"),
                         new PairingRun.Backend("pack", packed, packPort, packAgent, "a"),
@@ -282,6 +288,37 @@ final class SmokeMain {
                     visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort, readOnlyAgent));
                 }
             });
+        } finally {
+            summarize(settings, run.checks());
+        }
+        return run.checks().exitCode();
+    }
+
+    private static int act(Spec spec, Settings settings) throws IOException {
+        int port = settings.serverPort();
+        int agent = agentPort(spec);
+        int readOnlyPort = Guard.port(port + SECOND_AGENT_PORT_OFFSET);
+        int readOnlyAgent = Guard.port(agent + SECOND_AGENT_PORT_OFFSET);
+        Path directory = settings.serverDirectory();
+        ActRun.Plan plan = ActRun.Plan.of(settings.mc(), System.getProperty("os.name"));
+        ActRun run = new ActRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
+                () -> mcpServer(settings), settings.out(), settings.pack(),
+                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
+                client -> new RealDesktop(() -> client.process() == null
+                        ? Stream.empty()
+                        : client.process().toHandle().descendants()),
+                plan.linux() ? new XdotoolHands() : null, plan, TIMEOUTS,
+                new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
+        try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
+                "server-a.log", List.of(), false)) {
+            run.run(new DiagnoseRun.Site("act", first, port, agent), settings.out().resolve("server-a.log"),
+                    visit -> {
+                        try (Transport readOnly = paper(spec, settings, directory.resolve("read-only"),
+                                readOnlyPort, readOnlyAgent, "server-read-only.log",
+                                List.of("accepts-transfers=true"), true)) {
+                            visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort, readOnlyAgent));
+                        }
+                    });
         } finally {
             summarize(settings, run.checks());
         }

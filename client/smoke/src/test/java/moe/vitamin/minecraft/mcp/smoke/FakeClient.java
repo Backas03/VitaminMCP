@@ -54,6 +54,8 @@ final class FakeClient implements AutoCloseable {
     volatile List<String> features = List.of("screenshot");
     volatile Runnable onInput = () -> {
     };
+    volatile java.util.function.BiFunction<String, String, ClientControl.Response> onAct;
+    volatile java.util.function.Supplier<Boolean> control;
     private final HttpServer server;
     private long frame;
 
@@ -77,6 +79,10 @@ final class FakeClient implements AutoCloseable {
                     && !(harnessOpen && path.startsWith("/harness/"))) {
                 status = 403;
                 reply = Fixtures.read("error-server-not-allowed");
+            } else if (path.equals("/v1/act") && onAct != null) {
+                ClientControl.Response acted = onAct.apply(exchange.getRequestMethod(), body);
+                status = acted.status();
+                reply = Json.parse(acted.body());
             } else if (path.equals("/harness/state")) {
                 reply = state();
             } else if (path.equals("/harness/input")) {
@@ -99,6 +105,11 @@ final class FakeClient implements AutoCloseable {
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(run -> {
+            Thread thread = new Thread(run);
+            thread.setDaemon(true);
+            return thread;
+        }));
         server.start();
     }
 
@@ -112,6 +123,9 @@ final class FakeClient implements AutoCloseable {
         hello.put("phase", phase);
         hello.put("visit", visit);
         hello.put("features", features);
+        if (control != null) {
+            hello.put("control", control.get());
+        }
         if (allowed) {
             Map<String, Object> where = new LinkedHashMap<>(Json.object(hello.get("server")));
             where.put("typed", typed);

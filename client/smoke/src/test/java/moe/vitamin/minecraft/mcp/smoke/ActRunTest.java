@@ -1,0 +1,147 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Color;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import moe.vitamin.minecraft.mcp.smoke.FakeGame.Fault;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class ActRunTest {
+
+    @TempDir
+    Path out;
+
+    private FakeGame game;
+
+    @BeforeEach
+    void start() throws IOException {
+        game = new FakeGame(out);
+    }
+
+    @AfterEach
+    void stop() {
+        game.client.close();
+    }
+
+    private Checks act(ActRun.Plan plan) {
+        ActRun run = new ActRun(Screens.spec(), game, () -> game, out, Path.of("pack.zip"), game.configs(),
+                client -> game.desktop, plan.linux() ? game : null, plan,
+                new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)),
+                new Scene.Patience(Duration.ofSeconds(2), Duration.ofMillis(700), Duration.ofSeconds(1)));
+        run.run(new DiagnoseRun.Site("act", game, 25565, 25595), game.log(),
+                visit -> visit.accept(new DiagnoseRun.Site("read-only", game, 25566, 25596)));
+        return run.checks();
+    }
+
+    private Checks linux() {
+        return act(new ActRun.Plan(true, true));
+    }
+
+    @Test
+    void passesEveryCheckAgainstAGameThatBehaves() {
+        Checks checks = linux();
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(35, checks.results().size(), checks.results().toString());
+        assertEquals(List.of("act", "act-rebound"), game.started);
+    }
+
+    @Test
+    void runsOnlyTheBasicsAndTheCursorCheckOutsideTheFullPlan() {
+        Checks checks = act(new ActRun.Plan(false, true));
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(List.of("helloAndToolsOfferAct", "menuScenarioReachesTheServerAndChangesThePicture",
+                        "rightClickReachesTheServer", "typedTextReachesTheAnvil", "scrollReachesTheServer",
+                        "lookReachesTheServer", "actingWithoutFocusLeavesTheCursorAlone", "client"),
+                List.copyOf(checks.results().keySet()));
+    }
+
+    @Test
+    void leavesTheHumanChecksOutWhereNoHumanCanBeImitatedAndSaysSo() {
+        Checks checks = act(new ActRun.Plan(true, false));
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(27, checks.results().size(), checks.results().toString());
+        assertEquals(false, checks.notes().get("humanInput"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "ACT_IS_NOT_OFFERED, helloAndToolsOfferAct",
+        "CONTROL_OFF_STILL_ACTS, controlOffRefusesAndNamesTheModConfig",
+        "READ_ONLY_STILL_ACTS, readOnlyServerRefusesAndSaysReadOnly",
+        "ONLY_THE_FIRST_BLOCK_IS_NAMED, bothBlocksAreNamedAtOnce",
+        "SECOND_CALLER_ACTS, secondCallerGetsBusy",
+        "THE_MENU_PICTURE_DOES_NOT_CHANGE, menuScenarioReachesTheServerAndChangesThePicture",
+        "PACKET_MENU_STAYS_SILENT, packetMenuScenarioGetsThePluginsAnswer",
+        "SHIFT_IS_LOST, shiftClickIsRecordedAsShiftLeft",
+        "SIGN_DROPS_TEXT, signTextReachesTheServer",
+        "DIALOG_BUTTON_DOES_NOTHING, dialogButtonReachesTheServer",
+        "PROTECTED_BLOCK_IS_REPORTED_BROKEN, protectedBlockIsNotReportedBroken",
+        "FAR_BLOCK_IS_USED, blockOutOfReachFails",
+        "ENTITY_IS_USED_THROUGH_THE_WALL, entityBehindAWallFails",
+        "TEXT_GOES_NOWHERE_SILENTLY, textWithoutAScreenIsIgnored",
+        "CHEST_SWALLOWS_TEXT, textWithAChestOpenIsIgnored",
+        "SAME_TICK_ATTACK_IS_ACCEPTED, attackInTheSameTickAsAMissIsIgnored",
+        "LATER_ATTACK_IS_IGNORED, attackThreeTicksAfterAMissLands",
+        "SCROLL_DOES_NOTHING, scrollReachesTheServer",
+        "LOOK_DOES_NOT_TURN, lookReachesTheServer",
+        "FAILURE_LEAVES_THE_WALK_KEY, failedActionLeavesNoKeyDown",
+        "FAILURE_LEAVES_SNEAK, failedActionLeavesNoKeyDown",
+        "CURSOR_JUMPS, actingWithoutFocusLeavesTheCursorAlone",
+        "OFF_SCREEN_SLOT_IS_CLICKED, slotOffTheScreenFails",
+        "COVERED_SLOT_IS_CLICKED, slotUnderTheRecipeBookFails",
+        "CLICK_AT_MISSES, clickOnADownscaledNumberedPictureHitsTheSlot",
+        "NUMBERS_ARE_WRONG, clickOnADownscaledNumberedPictureHitsTheSlot",
+        "HUMAN_SHIFT_LEAKS, heldShiftLeavesAPlainClickPlain",
+        "HUMAN_WALK_LEAKS, heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter",
+        "ESCAPE_IS_IGNORED, humanEscapeStopsTheActionAndReleasesKeys",
+        "DELETE_LEAVES_THE_KEY, deleteStopsTheActionAndReleasesKeys",
+        "CANCEL_IS_IGNORED, cancelledToolCallStopsTheAction",
+        "KEYS_ARE_NOT_REBOUND, reboundKeysRunTheSameScenario",
+    })
+    void failsTheCheckThatGuardsWhatIsBroken(Fault fault, String check) {
+        game.with(fault);
+        Checks checks = linux();
+        assertTrue(checks.failed().contains(check), fault + ": " + checks.results());
+        assertEquals(1, checks.exitCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "CLICKS_NEVER_REACH_THE_SERVER, menuScenarioReachesTheServerAndChangesThePicture",
+        "ANVIL_DROPS_TEXT, typedTextReachesTheAnvil",
+        "BREAK_DOES_NOTHING, breakBlockBreaksTheBlock",
+        "LEVER_STAYS, rightClickReachesTheServer",
+    })
+    void failsTheBasicCheckThatGuardsWhatIsBroken(Fault fault, String check) {
+        game.with(fault);
+        Checks checks = linux();
+        assertTrue(checks.failed().contains(check), fault + ": " + checks.results());
+    }
+
+    @Test
+    void countsOnlyTheLimeOfASlot() {
+        BufferedImage picture = Screens.solid(new Color(94, 168, 24), 10, 10);
+        assertEquals(1.0, ActChecks.limeShare(picture, new MenuPicture.Area(0, 0, 0, 10, 10)));
+        assertEquals(0.0, ActChecks.limeShare(Screens.solid(new Color(0x8B8B8B), 10, 10),
+                new MenuPicture.Area(0, 0, 0, 10, 10)));
+    }
+
+    @Test
+    void runsTheFullPlanOnlyOnTheProductVersionOutsideMac() {
+        assertEquals(new ActRun.Plan(true, true), ActRun.Plan.of("1.21.8", "Linux"));
+        assertEquals(new ActRun.Plan(true, false), ActRun.Plan.of("1.21.8", "Windows Server 2025"));
+        assertEquals(new ActRun.Plan(false, false), ActRun.Plan.of("1.21.8", "Mac OS X"));
+        assertEquals(new ActRun.Plan(false, true), ActRun.Plan.of("26.1.2", "Linux"));
+    }
+}

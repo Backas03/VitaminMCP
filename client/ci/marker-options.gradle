@@ -1,0 +1,16 @@
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects { project ->
+        if (project.tasks.names.contains('prepareMarkerClient')) {
+            def extra = project.providers.gradleProperty('marker.options').orNull
+            if (extra) {
+                def run = project.providers.gradleProperty('marker.run').orNull ?: 'run'
+                def options = project.layout.projectDirectory.file("${run}/options.txt").asFile
+                project.tasks.named('prepareMarkerClient').configure {
+                    doLast {
+                        extra.split(',').each { options.append(it + '\n') }
+                    }
+                }
+            }
+        }
+    }
+}

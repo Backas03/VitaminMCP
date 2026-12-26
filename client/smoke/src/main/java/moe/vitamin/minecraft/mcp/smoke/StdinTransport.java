@@ -80,6 +80,14 @@ final class StdinTransport implements Transport {
         }
     }
 
+    void say(String command) {
+        try {
+            send(command);
+        } catch (IOException e) {
+            throw new SmokeException("cannot write to the server: " + e);
+        }
+    }
+
     @Override
     public void together(List<String> commands) {
         String command = String.join("; ", commands);
