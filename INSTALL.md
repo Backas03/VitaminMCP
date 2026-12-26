@@ -343,7 +343,8 @@ under the same user, as the MCP server.
 
 ### Install the mod
 
-**If you play through MultiMC or Prism Launcher**, follow the table after step 4 instead of steps 2 and 3.
+**If you play through MultiMC or Prism Launcher**, do step 1, then what the table below the steps says,
+then step 4.
 
 1. **Check that there is a jar for your Minecraft version** in
    [the list](docs/reference.md#real-client-versions). Each jar runs on exactly one version.
