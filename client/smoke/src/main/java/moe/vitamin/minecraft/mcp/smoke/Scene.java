@@ -14,7 +14,8 @@ record Scene(
         RunningClient client,
         Inspector inspector,
         Shots shots,
-        Patience patience) {
+        Patience patience,
+        String mc) {
 
     record Patience(Duration loads, Duration answers, Duration draws) {
     }

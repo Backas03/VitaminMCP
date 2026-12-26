@@ -28,7 +28,6 @@ final class PackChecks {
             Set.of(LOADED, "declined", FAILED, "invalid_url", NOT_APPLIED, "discarded");
     private static final long LONGEST_WAIT_MILLIS = 60_000;
     private static final int FRAMES = 5;
-    private static final String BADGE = "minecraft:paper[minecraft:item_model=\"" + BrokenPacks.ITEM + "\"]";
 
     private final Scene scene;
     private final PackHost host;
@@ -47,6 +46,21 @@ final class PackChecks {
                 INVALID_JSON, packs.invalidJson(),
                 MISSING_ITEM_AND_FONT, packs.missingItemAndFont(),
                 FILTERED_DEFAULT_FONT, packs.filteredDefaultFont());
+    }
+
+    static String badge(String mc) {
+        return McVersion.hasItemModels(mc)
+                ? "minecraft:paper[minecraft:item_model=\"" + BrokenPacks.ITEM + "\"]"
+                : "minecraft:paper";
+    }
+
+    static Set<String> drawnProblems(String mc) {
+        Set<String> problems = new TreeSet<>(Set.of(
+                "missing_font " + BrokenPacks.FONT, "missing_glyph " + BrokenPacks.GLYPH));
+        if (McVersion.hasItemModels(mc)) {
+            problems.add("missing_model " + BrokenPacks.ITEM);
+        }
+        return problems;
     }
 
     void working() {
@@ -105,21 +119,21 @@ final class PackChecks {
 
     void drawnProblemsEndWithThePack() {
         String player = scene.player();
+        String badge = badge(scene.mc());
         scene.server().run(List.of(
                 "clear " + player,
                 "gamemode creative " + player,
-                "item replace entity " + player + " hotbar.0 with " + BADGE,
+                "item replace entity " + player + " hotbar.0 with " + badge,
                 "scoreboard objectives add drawn dummy {\"text\":\"Badge\",\"font\":\"" + BrokenPacks.FONT + "\"}",
                 "scoreboard players set " + BrokenPacks.CHARACTER + " drawn 1",
                 "scoreboard objectives setdisplay sidebar drawn"));
         try {
             on("the hotbar to be drawn", "entity @a[name=" + player + ",gamemode=creative]");
-            on("the item in the hotbar", "items entity " + player + " hotbar.0 " + BADGE);
+            on("the item in the hotbar", "items entity " + player + " hotbar.0 " + badge);
             loaded(MISSING_ITEM_AND_FONT);
             scene.drawFrames(FRAMES);
             requireEqual("the problems of an item without its model and a sidebar without its font and glyph",
-                    Set.of("missing_model " + BrokenPacks.ITEM, "missing_font " + BrokenPacks.FONT,
-                            "missing_glyph " + BrokenPacks.GLYPH), problems());
+                    drawnProblems(scene.mc()), problems());
             loaded(WORKING);
             scene.drawFrames(FRAMES);
             requireEqual("the problems left once a pack with that model, font and glyph was applied",

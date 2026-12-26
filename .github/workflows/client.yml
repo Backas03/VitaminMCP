@@ -31,7 +31,7 @@ on:
         default: ''
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; capture, control, attach and act run on Linux with every version; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8; refusals and pairing run on Linux with 1.21.8 only, diagnose on Linux and Windows with 1.21.8 only
+        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; every check but pairing runs on Linux with every version and pairing there with 1.21.1, 1.21.8 and 26.1.2; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
         required: false
         default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]'
         type: string

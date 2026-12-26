@@ -31,12 +31,13 @@ final class DiagnoseRun {
     private final MenuPlan menu;
     private final SmokeRun.Timeouts timeouts;
     private final Scene.Patience patience;
+    private final String mc;
     private final Checks checks = new Checks();
     private final String nonce = UUID.randomUUID().toString().substring(0, 8);
     private final String secret = "ticket" + UUID.randomUUID().toString().replace("-", "");
 
     DiagnoseRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path marker, MenuPlan menu,
-            SmokeRun.Timeouts timeouts, Scene.Patience patience) {
+            SmokeRun.Timeouts timeouts, Scene.Patience patience, String mc) {
         this.spec = spec;
         this.launcher = launcher;
         this.servers = servers;
@@ -45,6 +46,7 @@ final class DiagnoseRun {
         this.menu = menu;
         this.timeouts = timeouts;
         this.patience = patience;
+        this.mc = mc;
     }
 
     Checks checks() {
@@ -152,6 +154,6 @@ final class DiagnoseRun {
                     "the agent says readOnly is " + Json.at(started, "server", "readOnly"));
         });
         return new Scene(spec, site.server(), client, new Inspector(mcp, site.session()),
-                new Shots(out.resolve("home").resolve("shots")), patience);
+                new Shots(out.resolve("home").resolve("shots")), patience, mc);
     }
 }

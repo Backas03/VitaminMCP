@@ -35,6 +35,27 @@ class ActPluginTest {
     public record Click(int containerId, short slotNum, byte buttonNum, String clickType) {
     }
 
+    public static final class OlderClick {
+        public int getContainerId() {
+            return 111;
+        }
+
+        public int getSlotNum() {
+            return 13;
+        }
+
+        public int getButtonNum() {
+            return 1;
+        }
+
+        public String getClickType() {
+            return "QUICK_MOVE";
+        }
+    }
+
+    public record NewerClick(int containerId, short slotNum, byte buttonNum, String containerInput) {
+    }
+
     @Test
     void readsTheContainerOfAClosePacket() {
         assertEquals(111, PacketFields.containerId(new Close()));
@@ -44,6 +65,13 @@ class ActPluginTest {
     void readsTheClickOfARecordPacket() {
         assertEquals(new PacketFields.Click(111, 13, 1, "QUICK_MOVE"),
                 PacketFields.click(new Click(111, (short) 13, (byte) 1, "QUICK_MOVE")));
+    }
+
+    @Test
+    void readsTheClickUnderTheNamesOfOlderAndNewerServers() {
+        PacketFields.Click expected = new PacketFields.Click(111, 13, 1, "QUICK_MOVE");
+        assertEquals(expected, PacketFields.click(new OlderClick()));
+        assertEquals(expected, PacketFields.click(new NewerClick(111, (short) 13, (byte) 1, "QUICK_MOVE")));
     }
 
     @Test

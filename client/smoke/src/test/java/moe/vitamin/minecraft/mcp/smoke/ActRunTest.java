@@ -46,7 +46,7 @@ class ActRunTest extends ActRunFixture {
         game.client.close();
         out = out.resolve("again");
         game = new FakeGame(out);
-        Checks reduced = act(new ActRun.Plan(false, true, "26.1.2"));
+        Checks reduced = act(new ActRun.Plan(false, false, "1.21.8"));
         Set<String> named = new HashSet<>(reduced.results().keySet());
         named.addAll(reduced.skipped().keySet());
         assertEquals(full.results().keySet(), named);
@@ -71,26 +71,43 @@ class ActRunTest extends ActRunFixture {
                 List.copyOf(checks.skipped().keySet()), checks.results().toString());
     }
 
-    @Test
-    void runsTheChecksEveryVersionShouldPassOnLinux() {
-        Checks checks = act(new ActRun.Plan(false, true, "26.1.2"));
+    @ParameterizedTest
+    @CsvSource({"1.21.6", "1.21.7", "1.21.11", "26.1.2"})
+    void leavesNothingOutOnLinuxWhereAServerHasDialogs(String mc) {
+        Checks checks = act(ActRun.Plan.of(mc, "Linux"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(List.of("helloAndToolsOfferAct", "menuScenarioReachesTheServerAndChangesThePicture",
-                        "rightClickReachesTheServer",
-                        "clicksOfACancelledMenuReachTheirOwnSlots", "typedTextReachesTheAnvil", "scrollReachesTheServer",
-                        "lookReachesTheServer", "actingWithoutFocusLeavesTheCursorAlone",
-                        "shiftClickIsRecordedAsShiftLeft", "signTextReachesTheServer",
-                        "dialogButtonReachesTheServer", "breakBlockBreaksTheBlock",
-                        "protectedBlockIsNotReportedBroken", "stackPickedUpByOneCallLandsInAnotherSlot", "client"),
-                List.copyOf(checks.results().keySet()));
+        assertEquals(40, checks.results().size(), checks.results().toString());
+        assertEquals(Map.of(), checks.skipped());
     }
 
     @ParameterizedTest
-    @CsvSource({"1.21.1", "1.21.5"})
-    void leavesTheDialogOutWhereAServerHasNone(String mc) {
-        Checks checks = act(new ActRun.Plan(false, true, mc));
+    @CsvSource({"1.21.1", "1.21.3", "1.21.4", "1.21.5"})
+    void leavesOnlyTheDialogOutOnLinuxWhereAServerHasNone(String mc) {
+        Checks checks = act(ActRun.Plan.of(mc, "Linux"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals("servers have dialogs from 1.21.6 on", checks.skipped().get("dialogButtonReachesTheServer"));
+        assertEquals(39, checks.results().size(), checks.results().toString());
+        assertEquals(Map.of("dialogButtonReachesTheServer", "servers have dialogs from 1.21.6 on"),
+                checks.skipped());
+        assertTrue(game.commands.stream().noneMatch(command -> command.startsWith("dialog ")),
+                game.commands.toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"THE_LINK_OPENS", "THE_LINK_OPENS_THOUGH_REFUSED", "THE_STAND_IN_IS_NOT_ON_THE_PATH"})
+    void failsTheLinkInTheChatOfAVersionWithoutDialogs(Fault fault) {
+        game.with(fault);
+        Checks checks = act(ActRun.Plan.of("1.21.1", "Linux"));
+        assertEquals(List.of("linkDoesNotLeaveTheGame"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void writesALinkInTheChatAsTheVersionReadsIt() {
+        for (String mc : List.of("1.21.1", "1.21.4")) {
+            assertEquals(Map.of("action", "open_url", "value", ActChecks.LINK),
+                    Json.object(Json.parse(ActChecks.chatLink(mc))).get("clickEvent"), mc);
+        }
+        assertEquals(Map.of("action", "open_url", "url", ActChecks.LINK),
+                Json.object(Json.parse(ActChecks.chatLink("1.21.5"))).get("click_event"));
     }
 
     @Test
@@ -169,7 +186,7 @@ class ActRunTest extends ActRunFixture {
 
     @Test
     void preparesANewerServerWithItsOwnGameRuleNames() {
-        act(new ActRun.Plan(false, true, "26.1.2"));
+        act(ActRun.Plan.of("26.1.2", "Linux"));
         assertTrue(game.commands.containsAll(List.of("gamerule fall_damage false", "gamerule spawn_mobs false")),
                 game.commands.toString());
     }
@@ -210,10 +227,12 @@ class ActRunTest extends ActRunFixture {
     }
 
     @Test
-    void runsTheFullPlanOnlyOnTheProductVersionOutsideMac() {
-        assertEquals(new ActRun.Plan(true, true, "1.21.8"), ActRun.Plan.of("1.21.8", "Linux"));
+    void runsTheFullPlanOnLinuxAndWithTheProductVersionOnWindows() {
+        for (String mc : List.of("1.21.1", "1.21.5", "1.21.8", "1.21.11", "26.1.2")) {
+            assertEquals(new ActRun.Plan(true, true, mc), ActRun.Plan.of(mc, "Linux"));
+        }
         assertEquals(new ActRun.Plan(true, false, "1.21.8"), ActRun.Plan.of("1.21.8", "Windows Server 2025"));
         assertEquals(new ActRun.Plan(false, false, "1.21.8"), ActRun.Plan.of("1.21.8", "Mac OS X"));
-        assertEquals(new ActRun.Plan(false, true, "26.1.2"), ActRun.Plan.of("26.1.2", "Linux"));
+        assertEquals(new ActRun.Plan(false, false, "26.1.2"), ActRun.Plan.of("26.1.2", "Windows Server 2025"));
     }
 }

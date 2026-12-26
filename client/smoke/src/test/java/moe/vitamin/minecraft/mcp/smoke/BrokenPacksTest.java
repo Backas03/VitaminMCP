@@ -69,11 +69,22 @@ class BrokenPacksTest {
 
     @Test
     void onlyTheWorkingPackHasTheItemTheFontAndTheGlyph() throws IOException {
-        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.FONT_FILE,
+        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.ITEM_AS_MODEL_FILE, BrokenPacks.FONT_FILE,
                 BrokenPacks.GLYPH_FILE, BrokenPacks.GLYPH_TEXTURE_FILE)) {
             assertFalse(files(packs().missingItemAndFont()).containsKey(file), file);
             assertNotNull(files(packs().working()).get(file), file);
         }
+    }
+
+    @Test
+    void thePackWithoutTheItemStillHasTheModelTheItemShows() throws IOException {
+        String model = "assets/" + BrokenPacks.ITEM_MODEL.replace(":", "/models/") + ".json";
+        assertNotNull(files(packs().missingItemAndFont()).get(model));
+        Map<String, String> working = files(packs().working());
+        assertNotNull(working.get(model));
+        assertEquals(BrokenPacks.ITEM_MODEL, Json.at(Json.parse(working.get(BrokenPacks.ITEM_FILE)), "model", "model"));
+        assertEquals(BrokenPacks.ITEM_MODEL,
+                Json.at(Json.parse(working.get(BrokenPacks.ITEM_AS_MODEL_FILE)), "parent"));
     }
 
     @Test

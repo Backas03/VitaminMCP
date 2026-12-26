@@ -1,12 +1,15 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
 import moe.vitamin.minecraft.mcp.smoke.FakeWorld.Fault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -146,6 +149,27 @@ class PackChecksTest {
     void passesWhenAMissingItemModelAndFontEndWithThePack() {
         world.acceptsPacks = true;
         assertDoesNotThrow(packs::drawnProblemsEndWithThePack);
+    }
+
+    @Test
+    void expectsNoMissingItemModelOnlyWhereItemsHaveNoneToName() {
+        assertEquals(Set.of("missing_font vitaminmcp:runes", "missing_glyph minecraft:default U+E600"),
+                PackChecks.drawnProblems("1.21.1"));
+        assertEquals("minecraft:paper", PackChecks.badge("1.21.1"));
+        for (String mc : List.of("1.21.3", "1.21.4", "1.21.8", "1.21.11", "26.1.2")) {
+            assertEquals(Set.of("missing_model vitaminmcp:badge", "missing_font vitaminmcp:runes",
+                    "missing_glyph minecraft:default U+E600"), PackChecks.drawnProblems(mc));
+            assertEquals("minecraft:paper[minecraft:item_model=\"vitaminmcp:badge\"]", PackChecks.badge(mc));
+        }
+    }
+
+    @Test
+    void failsWhenAMissingItemModelIsNotReportedWhereTheModelIsTheItem() throws IOException {
+        world.mc = "1.21.3";
+        packs = new PackChecks(world.scene(), host, "s3cret");
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED, packs::drawnProblemsEndWithThePack,
+                "but got [missing_font vitaminmcp:runes, missing_glyph minecraft:default U+E600]");
     }
 
     @Test

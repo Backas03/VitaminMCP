@@ -57,10 +57,10 @@ class Matrix(unittest.TestCase):
             client_matrix.versions(self.root)
         self.assertEqual(1, client_matrix.main(self.root))
 
-    def test_runs_act_and_the_pictures_on_linux_for_every_folder(self):
+    def test_runs_every_check_but_pairing_on_linux_for_every_folder(self):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=True)
-        for check in ("act", "capture", "control", "attach"):
+        for check in ("act", "capture", "control", "attach", "refusals", "diagnose"):
             self.assertEqual(NINE, [e["mc"] for e in jobs(entries, check, os="ubuntu-24.04")])
 
     def test_keeps_the_other_systems_to_the_two_versions_they_ran(self):
@@ -72,18 +72,26 @@ class Matrix(unittest.TestCase):
         self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "act", os="windows-2025")])
         self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "act", os="macos-15-intel")])
 
-    def test_keeps_the_single_version_checks_where_they_ran(self):
+    def test_runs_pairing_on_linux_for_the_three_base_versions(self):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=True)
-        self.assertEqual([("ubuntu-24.04", "1.21.8")], [(e["os"], e["mc"]) for e in jobs(entries, "refusals")])
-        self.assertEqual([("ubuntu-24.04", "1.21.8")], [(e["os"], e["mc"]) for e in jobs(entries, "pairing")])
-        self.assertEqual([("ubuntu-24.04", "1.21.8"), ("windows-2025", "1.21.8")],
-                         [(e["os"], e["mc"]) for e in jobs(entries, "diagnose")])
+        self.assertEqual([("ubuntu-24.04", mc) for mc in ("1.21.1", "1.21.8", "26.1.2")],
+                         [(e["os"], e["mc"]) for e in jobs(entries, "pairing")])
+
+    def test_runs_refusals_on_linux_only_and_diagnose_on_windows_for_one_version(self):
+        tree(self.root, NINE)
+        entries = client_matrix.smoke(self.root, full=True)
+        self.assertEqual({"ubuntu-24.04"}, {e["os"] for e in jobs(entries, "refusals")})
+        self.assertEqual([("windows-2025", "1.21.8")],
+                         [(e["os"], e["mc"]) for e in jobs(entries, "diagnose") if e["os"] != "ubuntu-24.04"])
 
     def test_a_pull_request_runs_three_versions(self):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=False)
         self.assertEqual({"1.21.1", "1.21.8", "26.1.2"}, {e["mc"] for e in entries})
+        for check in ("refusals", "pairing", "diagnose", "act"):
+            self.assertEqual(["1.21.1", "1.21.8", "26.1.2"],
+                             [e["mc"] for e in jobs(entries, check, os="ubuntu-24.04")])
 
     def test_only_the_three_versions_keep_a_cache(self):
         tree(self.root, NINE)

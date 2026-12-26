@@ -115,6 +115,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     private boolean carried;
     private boolean tabbed;
     private boolean dialogOpen;
+    private boolean linkInChat;
     private int shots;
 
     FakeGame(Path out) throws IOException {
@@ -344,6 +345,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 }
             }
             case "press_key" -> {
+                if ("key.chat".equals(action.get("key"))) {
+                    screen = "Chat screen";
+                }
                 if ("key.keyboard.enter".equals(action.get("key"))) {
                     sign = sign + "|";
                 }
@@ -415,6 +419,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 }
             }
             case "click_at" -> {
+                if ("Chat screen".equals(screen)) {
+                    screen = linkInChat ? "Are you sure you want to open the following website?" : screen;
+                    return null;
+                }
                 int slot = has(Fault.CLICK_AT_MISSES) ? 14 : ActChecks.BUY;
                 logged("click MarkerClient slot=" + slot + " type=LEFT");
             }
@@ -734,6 +742,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 yaw = 0;
             } else if (command.startsWith("tp ")) {
                 walked = 0;
+            } else if (command.startsWith("tellraw ")) {
+                linkInChat = command.contains(ActChecks.LINK);
             } else if (command.startsWith("dialog clear")) {
                 dialogOpen = false;
                 if ("vmcp".equals(screen)) {
