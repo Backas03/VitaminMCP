@@ -1,0 +1,103 @@
+{
+  "holder": "f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20",
+  "holdMillis": 60000,
+  "visit": 3,
+  "width": 1280,
+  "height": 720,
+  "steps": [
+    {
+      "type": "look",
+      "x": 0.5,
+      "y": 151.5,
+      "z": -2.5
+    },
+    {
+      "type": "look_entity",
+      "x": 4.5,
+      "y": 150.0,
+      "z": 0.5,
+      "radius": 2.0,
+      "entityType": "minecraft:villager"
+    },
+    {
+      "type": "down",
+      "key": "key.sneak"
+    },
+    {
+      "type": "wait",
+      "ticks": 2
+    },
+    {
+      "type": "press",
+      "key": "key.use",
+      "ticks": 1,
+      "modifiers": [],
+      "until": null,
+      "expect": {
+        "block": null,
+        "entity": "looked",
+        "screen": null,
+        "screenOpen": null
+      }
+    },
+    {
+      "type": "up",
+      "key": "key.sneak"
+    },
+    {
+      "type": "slot",
+      "slot": 13,
+      "key": "key.mouse.left",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "type": "move",
+      "x": 640.0,
+      "y": 360.5
+    },
+    {
+      "type": "press",
+      "key": "key.mouse.left",
+      "ticks": 1,
+      "modifiers": [],
+      "until": null,
+      "expect": {
+        "block": null,
+        "entity": null,
+        "screen": null,
+        "screenOpen": true
+      }
+    },
+    {
+      "type": "scroll",
+      "amount": -1.0
+    },
+    {
+      "type": "widget",
+      "label": "확인",
+      "index": null
+    },
+    {
+      "type": "text",
+      "text": "이름 name"
+    },
+    {
+      "type": "press",
+      "key": "key.keyboard.enter",
+      "ticks": 1,
+      "modifiers": [
+        "shift",
+        "control"
+      ],
+      "until": null,
+      "expect": {
+        "block": null,
+        "entity": null,
+        "screen": "Shop",
+        "screenOpen": null
+      }
+    }
+  ]
+}

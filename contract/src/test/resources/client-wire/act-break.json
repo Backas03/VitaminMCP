@@ -1,0 +1,41 @@
+{
+  "ticks": 27,
+  "phase": "play",
+  "visit": 3,
+  "synced": true,
+  "syncSkipped": null,
+  "screen": null,
+  "results": [
+    {
+      "type": "look_block",
+      "at": {
+        "block": "0 151 2",
+        "entity": null,
+        "entityType": null,
+        "slot": null,
+        "widget": null
+      },
+      "screen": null,
+      "yaw": 0.0,
+      "pitch": 4.25,
+      "verified": null
+    },
+    {
+      "type": "press",
+      "at": {
+        "block": "0 151 2",
+        "entity": null,
+        "entityType": null,
+        "slot": null,
+        "widget": null
+      },
+      "screen": null,
+      "yaw": null,
+      "pitch": null,
+      "verified": true
+    }
+  ],
+  "shortcuts": [
+    "look"
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "ticks": 12,
+  "phase": "play",
+  "visit": 3,
+  "synced": false,
+  "syncSkipped": "no_reply",
+  "screen": "Shop",
+  "results": [
+    {
+      "type": "look_entity",
+      "at": {
+        "block": null,
+        "entity": "0b9a3f52-7a35-4b7e-9f41-6b0f2f8d4c11",
+        "entityType": "minecraft:villager",
+        "slot": null,
+        "widget": null
+      },
+      "screen": null,
+      "yaw": -90.0,
+      "pitch": 12.5,
+      "verified": null
+    },
+    {
+      "type": "press",
+      "at": {
+        "block": null,
+        "entity": "0b9a3f52-7a35-4b7e-9f41-6b0f2f8d4c11",
+        "entityType": "minecraft:villager",
+        "slot": null,
+        "widget": null
+      },
+      "screen": null,
+      "yaw": null,
+      "pitch": null,
+      "verified": null
+    },
+    {
+      "type": "slot",
+      "at": {
+        "block": null,
+        "entity": null,
+        "entityType": null,
+        "slot": 13,
+        "widget": null
+      },
+      "screen": "Shop",
+      "yaw": null,
+      "pitch": null,
+      "verified": null
+    },
+    {
+      "type": "widget",
+      "at": {
+        "block": null,
+        "entity": null,
+        "entityType": null,
+        "slot": null,
+        "widget": "확인"
+      },
+      "screen": "Shop",
+      "yaw": null,
+      "pitch": null,
+      "verified": null
+    },
+    {
+      "type": "text",
+      "at": null,
+      "screen": "Shop",
+      "yaw": null,
+      "pitch": null,
+      "verified": false
+    }
+  ],
+  "shortcuts": [
+    "look"
+  ]
+}

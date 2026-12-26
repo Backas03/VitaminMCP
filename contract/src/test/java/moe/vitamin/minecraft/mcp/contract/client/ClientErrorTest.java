@@ -18,6 +18,6 @@ class ClientErrorTest {
 
     @Test
     void aCodeFromANewerModIsNotAnError() {
-        assertEquals(Optional.empty(), ClientError.of("control_disabled"));
+        assertEquals(Optional.empty(), ClientError.of("not_invented_yet"));
     }
 }

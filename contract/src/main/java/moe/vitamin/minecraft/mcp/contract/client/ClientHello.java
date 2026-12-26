@@ -20,6 +20,7 @@ public record ClientHello(
     public static final String FEATURE_STATE = "state";
     public static final String FEATURE_DIAGNOSTICS = "diagnostics";
     public static final String FEATURE_WAIT = "wait";
+    public static final String FEATURE_ACT = "act";
 
     public ClientHello {
         Objects.requireNonNull(instanceId, "instanceId");
