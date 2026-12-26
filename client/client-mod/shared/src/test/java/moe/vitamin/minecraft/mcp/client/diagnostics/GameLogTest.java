@@ -124,6 +124,26 @@ class GameLogTest {
         assertEquals(new Log(List.of(), "client-0b7f:0", false, 0), log.read(DiagnosticsQuery.latest()));
     }
 
+    @Test
+    void keepsOnlySoManyLetters() {
+        String thrown = "a".repeat(GameLog.MOST_LETTERS / 100);
+        Stay asked = Visits.on(4, Visit.Access.LOOKING_UP);
+        for (Stay on : List.of(here, asked)) {
+            for (int i = 0; i < 150; i++) {
+                log.add(on, 1_000, "error", "game", "", thrown);
+            }
+        }
+        assertEquals(100, sequences(log.read(new DiagnosticsQuery(null, null, 200))).size());
+        assertEquals(50, log.read(new DiagnosticsQuery(new ClientLogCursor(GAME, 0), null, 1)).dropped());
+
+        Visits.judge(asked.visit(), Visit.Access.ALLOWED);
+        Log kept = log.read(new DiagnosticsQuery(null, null, 200));
+        assertEquals(100, kept.items().size());
+        assertEquals(150, kept.items().getFirst().sequence());
+        write(GameLog.MOST_LINES);
+        assertEquals(250, sequences(log.read(new DiagnosticsQuery(null, null, 1))).getFirst());
+    }
+
     private void write(int lines) {
         for (int i = 0; i < lines; i++) {
             log.add(here, 1_000, "info", "game", "line", null);
