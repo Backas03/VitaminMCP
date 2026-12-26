@@ -343,6 +343,8 @@ under the same user, as the MCP server.
 
 ### Install the mod
 
+**If you play through MultiMC or Prism Launcher**, follow the table after step 4 instead of steps 2 and 3.
+
 1. **Check that there is a jar for your Minecraft version** in
    [the list](docs/reference.md#real-client-versions). Each jar runs on exactly one version.
 2. **Install Fabric Loader 0.20.1 or later** for that version with the
@@ -352,16 +354,16 @@ under the same user, as the MCP server.
    the game folder. Unless your launcher profile names another, the game folder is
    `%APPDATA%\.minecraft` on Windows, `~/.minecraft` on Linux and
    `~/Library/Application Support/minecraft` on macOS.
-4. **Start the game** with the Fabric profile.
+4. **Start the game** with the Fabric profile, or start your MultiMC or Prism Launcher instance.
 
-**With MultiMC or Prism Launcher**, do steps 2 and 3 in the instance instead:
+**With MultiMC or Prism Launcher**, this takes the place of steps 2 and 3:
 
 | | MultiMC | Prism Launcher |
 |---|---|---|
-| Open the instance's settings | **Edit Instance** | **Edit** |
-| Install Fabric Loader 0.20.1 or later | page **Version**, **Install Fabric** | page **Version**, **Install Loader**, then Fabric |
-| Open the `mods/` folder for the jar | page **Loader mods**, **View Folder** | page **Mods**, **View Folder** |
-| Java: 21 for Minecraft 1.21.x, 25 for 26.1.2 | install it yourself and choose it on the page **Settings**, tab **Java** | downloaded for you, unless you turned that off |
+| Open the instance's settings | **Edit Instance** | **Edit...** |
+| Install Fabric Loader 0.20.1 or later, without Fabric API | page **Version**, **Install Fabric** | page **Version**, **Install Loader**, then Fabric |
+| Download `vitaminmcp-client-mod-<minecraft version>.jar` from [Releases](https://github.com/Backas03/VitaminMCP/releases/latest) into the `mods/` folder | page **Loader mods**, **View Folder** opens it | page **Mods**, **View Folder** opens it |
+| Java: 21 for Minecraft 1.21.x, 25 for 26.1.2 | install it yourself. Then tick **Java installation** on the page **Settings**, tab **Java**, and choose it there | downloaded for you if **Auto-download Mojang Java** is ticked in the launcher's own **Settings**, page **Java**. That box starts empty if you had already set a Java path: tick **Auto-detect Java version** first and then the box, or install Java yourself |
 | Game folder, inside the instance's folder | `.minecraft` | `minecraft` |
 
 **Every instance has its own game folder.** Where this section says `mods/`, `config/`, `logs/` or
@@ -482,7 +484,7 @@ The answer starts with one of these words, followed by the reason:
 
 | Answer | What to do |
 |---|---|
-| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with Fabric and the mod installed, and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL or container boundary |
+| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with Fabric and the mod installed, and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL, container or Flatpak boundary. The Flatpak version of Prism Launcher has no access to `~/.vitaminmcp` by default: use another version of the launcher |
 | `no_client: No client answered properly` | `Not usable` names the game and the reason. A game that is still loading answers a little later. If it keeps failing, restart the game |
 | `no_client: No client is on ...` | Join the server that `session_start` connected to. The title screen and singleplayer give this answer too |
 | `no_client: The game could not connect to a server` | Check that the server is running, and join again |
