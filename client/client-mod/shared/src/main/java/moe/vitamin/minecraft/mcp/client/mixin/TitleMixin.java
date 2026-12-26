@@ -13,8 +13,8 @@ abstract class TitleMixin {
     @Inject(method = "createTitle()Ljava/lang/String;", at = @At("RETURN"), cancellable = true)
     private void vitaminmcp$markTitle(CallbackInfoReturnable<String> callback) {
         ClientControl control = ClientControl.active();
-        if (control != null && control.marksTitle()) {
-            callback.setReturnValue(callback.getReturnValue() + " [VitaminMCP]");
+        if (control != null && control.titleMark() != null) {
+            callback.setReturnValue(callback.getReturnValue() + control.titleMark());
         }
     }
 }

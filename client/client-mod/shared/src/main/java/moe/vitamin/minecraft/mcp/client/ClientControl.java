@@ -8,11 +8,14 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -36,17 +39,25 @@ import moe.vitamin.minecraft.mcp.client.diagnostics.Diagnosis;
 import moe.vitamin.minecraft.mcp.client.diagnostics.LogTap;
 import moe.vitamin.minecraft.mcp.client.diagnostics.PrivateFolders;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
+import moe.vitamin.minecraft.mcp.client.game.CursorGrab;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
-import moe.vitamin.minecraft.mcp.client.game.GameInput;
+import moe.vitamin.minecraft.mcp.client.game.GameHands;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
 import moe.vitamin.minecraft.mcp.client.game.Png;
 import moe.vitamin.minecraft.mcp.client.game.ScreenReader;
 import moe.vitamin.minecraft.mcp.client.game.ServerLink;
 import moe.vitamin.minecraft.mcp.client.game.StateReader;
 import moe.vitamin.minecraft.mcp.client.game.Terrain;
+import moe.vitamin.minecraft.mcp.client.input.HumanInput;
+import moe.vitamin.minecraft.mcp.client.input.InputOrder;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.client.input.RunReport;
+import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -78,7 +89,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             ClientHello.FEATURE_ANNOTATE,
             ClientHello.FEATURE_STATE,
             ClientHello.FEATURE_DIAGNOSTICS,
-            ClientHello.FEATURE_WAIT);
+            ClientHello.FEATURE_WAIT,
+            ClientHello.FEATURE_ACT);
+    private static final String RECENTLY_USED = " [VitaminMCP]";
+    private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
+    private static final int RELEASE_SECONDS = 5;
+    private static final int GRACE_MILLIS = 5_000;
 
     private static volatile ClientControl active;
 
@@ -88,8 +104,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final Path configFile = FabricLoader.getInstance().getConfigDir()
             .resolve(ModConfig.FILE_NAME).toAbsolutePath().normalize();
     private final ServerLink link = new ServerLink(configFile);
-    private final GameInput keyboardAndMouse = new GameInput();
-    private final InputRunner input = new InputRunner(keyboardAndMouse);
+    private final GameHands hands = new GameHands(button -> this.human.holding(button));
+    private final InputRunner input = new InputRunner(hands, System::nanoTime);
+    private final HumanInput human = new HumanInput(hands::taken, input::escape);
+    private final CursorGrab cursor = new CursorGrab();
     private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
     private final RecentUse use = new RecentUse(System::nanoTime);
     private final Terrain terrain = new Terrain();
@@ -107,7 +125,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     private long frame;
     private String renderer;
-    private boolean marksTitle;
+    private String titleMark;
     private Supplier<List<SlotArea>> drawnSlots = List::of;
     private volatile GameState state = GameState.STARTING;
     private volatile Place place = Place.STARTING;
@@ -168,8 +186,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         return diagnosis;
     }
 
-    public boolean marksTitle() {
-        return marksTitle;
+    public String titleMark() {
+        return titleMark;
     }
 
     public boolean ownsPing(long id) {
@@ -181,6 +199,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void frameStarted() {
+        input.frame();
+        cursor.catchUp();
         Place now = link.look();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
         drawnSlots = List::of;
@@ -188,6 +208,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void frameDrawn() {
+        hands.frameDrawn();
         if (captures.wantsSlots()) {
             drawnSlots = readNow(() -> ScreenReader.slots(Minecraft.getInstance().screen));
         }
@@ -211,8 +232,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             state = observe(terrainReady);
             captures.frameFinished(state, place);
         }
-        if (marksTitle != use.recent()) {
-            marksTitle = !marksTitle;
+        String mark = input.held() ? IN_CONTROL : use.recent() ? RECENTLY_USED : null;
+        if (!Objects.equals(mark, titleMark)) {
+            titleMark = mark;
             Minecraft.getInstance().updateTitle();
         }
     }
@@ -236,20 +258,48 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void tick() {
-        boolean running = input.running();
         input.tick();
-        if (running && !input.running()) {
-            Minecraft.getInstance().mouseHandler.setIgnoreFirstMove();
-        }
+    }
+
+    public boolean answersKeys() {
+        return hands.taken();
     }
 
     public boolean holdsKey(int keyCode) {
-        return keyboardAndMouse.holds(keyCode);
+        return hands.holds(keyCode);
+    }
+
+    public boolean dropsHumanInput() {
+        return !hands.dispatching() && human.dropped();
+    }
+
+    public boolean dropsKey(int key, int action) {
+        return !hands.dispatching() && human.dropsKey(key, action);
+    }
+
+    public boolean dropsButton(int button, int action) {
+        return !hands.dispatching() && human.dropsButton(button, action);
     }
 
     public boolean dropsMouseMove() {
-        return !keyboardAndMouse.dispatching()
-                && (input.running() || link.onAllowedServer() && !GameWindow.focused());
+        return !hands.dispatching() && (hands.taken() || link.onAllowedServer() && !GameWindow.focused());
+    }
+
+    public boolean postponesCursor(int mode, double x, double y) {
+        return cursor.postpone(
+                (hands.taken() || link.onAllowedServer()) && !GameWindow.focused(), mode, x, y);
+    }
+
+    public boolean ownsClipboard() {
+        return hands.taken();
+    }
+
+    public String clipboard() {
+        return hands.clipboard();
+    }
+
+    public void copy(String text) {
+        hands.copy(text);
     }
 
     @Override
@@ -333,17 +383,125 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     @Override
+    public ActResult act(ActRequest request) {
+        long arrivedAt = System.nanoTime();
+        requireAllowed(link.access(), () -> place, this::refusal);
+        if (!link.access().control()) {
+            throw new Refusal(ClientError.CONTROL_DISABLED, "Control is off in this game. Only the person at the game "
+                    + "may turn it on, with control=true in " + configFile + ". Ask them, and do not change it "
+                    + "yourself.");
+        }
+        Refusal elsewhere = elsewhere(place, request);
+        if (elsewhere != null) {
+            throw elsewhere;
+        }
+        CompletableFuture<RunReport> run = input.submit(new InputOrder(request.holder(), request.holdMillis(),
+                arrivedAt, request.steps(), request.width(), request.height(), () -> interruption(request),
+                captures::synced));
+        LOGGER.info("VitaminMCP takes the keyboard and mouse for {} steps. Press Esc to stop it.",
+                request.steps().size());
+        run.thenAccept(ClientControl::logEnd);
+        return result(request, finished(run, arrivedAt));
+    }
+
+    private ActResult result(ActRequest request, RunReport report) {
+        Throwable failure = report.failure();
+        if (failure instanceof Refusal refusal) {
+            throw refusal.after(report.ticks(), report.results());
+        }
+        if (failure != null) {
+            LOGGER.error("The input failed {}", report.position(), failure);
+            throw new Refusal(ClientError.INTERNAL, "The mod failed " + report.position() + ": "
+                    + inOneLine(failure.toString()) + ". The game log has the details.")
+                    .after(report.ticks(), report.results());
+        }
+        boolean looked = request.steps().stream().anyMatch(step -> step instanceof ActStep.Look
+                || step instanceof ActStep.LookBlock || step instanceof ActStep.LookEntity);
+        return new ActResult(report.ticks(), place.phase().wire(), request.visit(), report.synced(),
+                report.synced() ? null : Screenshot.SKIPPED_NO_REPLY, report.screen(), report.results(),
+                looked ? List.of(ActResult.SHORTCUT_LOOK) : List.of());
+    }
+
+    private RunReport finished(CompletableFuture<RunReport> run, long arrivedAt) {
+        long latest = arrivedAt + TimeUnit.MILLISECONDS.toNanos(ActRequest.MAX_MILLIS + GRACE_MILLIS);
+        while (true) {
+            link.access().refresh();
+            try {
+                return run.get(1, TimeUnit.SECONDS);
+            } catch (TimeoutException running) {
+                if (System.nanoTime() - latest >= 0) {
+                    throw new Refusal(ClientError.TIMEOUT, "The game stopped responding, so it is not known what the "
+                            + "steps did. Every key is released as soon as it responds again.");
+                }
+            } catch (ExecutionException failure) {
+                throw new IllegalStateException(failure.getCause());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new Refusal(ClientError.TIMEOUT, "The game is shutting down.");
+            }
+        }
+    }
+
+    private static void logEnd(RunReport report) {
+        LOGGER.info("VitaminMCP gave the keyboard and mouse back after {} ticks and {} steps: {}", report.ticks(),
+                report.results().size(), report.failure() == null ? "done"
+                        : report.failure() instanceof Refusal refusal ? refusal.code() : ClientError.INTERNAL.wire());
+    }
+
+    private Refusal interruption(ActRequest request) {
+        Place now = link.look();
+        if (!now.allowed()) {
+            return refusal(now);
+        }
+        Refusal elsewhere = elsewhere(now, request);
+        return elsewhere != null || !GameWindow.minimized() ? elsewhere : new Refusal(ClientError.NOT_RENDERING,
+                "The game window is minimized. Restore the window and try again.");
+    }
+
+    static Refusal elsewhere(Place now, ActRequest request) {
+        if (now.phase() == ClientPhase.PLAY && now.visitNumber() == request.visit()) {
+            return null;
+        }
+        return new Refusal(ClientError.CANCELLED, now.visitNumber() == request.visit()
+                ? "The player is not in the world of the server now; the phase is " + now.phase().wire() + "."
+                : "The game has joined a server again since the visit this request names. Check which server and "
+                        + "player it is before going on.");
+    }
+
+    @Override
+    public void release(ActRelease request) {
+        try {
+            input.release(request.holder()).get(RELEASE_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException late) {
+            throw new Refusal(ClientError.TIMEOUT, "The game did not respond for " + RELEASE_SECONDS
+                    + " seconds, so its keys may still be held. It releases them as soon as it responds, and this "
+                    + "holder presses nothing more.");
+        } catch (ExecutionException failure) {
+            throw new IllegalStateException(failure.getCause());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new Refusal(ClientError.TIMEOUT, "The game is shutting down.");
+        }
+    }
+
+    @Override
     public GameState state() {
         return state;
     }
 
     @Override
     public CompletableFuture<InputOutcome> input(InputScript script) {
-        CompletableFuture<Integer> run = input.submit(script);
-        CompletableFuture<InputOutcome> outcome = run.thenApply(ticks -> {
+        CompletableFuture<RunReport> run = input.submit(new InputOrder(UUID.randomUUID().toString(), 0,
+                System.nanoTime(), script.steps(), null, null, () -> null, null));
+        CompletableFuture<InputOutcome> outcome = run.thenApply(report -> {
+            if (report.failure() != null) {
+                throw report.failure() instanceof Refusal refusal
+                        ? refusal
+                        : Refusal.conflict("input_failed", report.position() + ": " + report.failure());
+            }
             Minecraft minecraft = Minecraft.getInstance();
             return new InputOutcome(
-                    ticks, GameWindow.describe(minecraft.screen), minecraft.mouseHandler.isMouseGrabbed());
+                    report.ticks(), GameWindow.describe(minecraft.screen), minecraft.mouseHandler.isMouseGrabbed());
         });
         outcome.whenComplete((ignored, failure) -> {
             if (outcome.isCancelled()) {

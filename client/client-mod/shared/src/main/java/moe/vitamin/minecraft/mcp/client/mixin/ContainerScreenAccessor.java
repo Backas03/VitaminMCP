@@ -16,4 +16,10 @@ public interface ContainerScreenAccessor {
 
     @Accessor("hoveredSlot")
     Slot vitaminmcp$hoveredSlot();
+
+    @Accessor("lastClickSlot")
+    Slot vitaminmcp$lastClickSlot();
+
+    @Accessor("lastClickSlot")
+    void vitaminmcp$forgetClick(Slot none);
 }

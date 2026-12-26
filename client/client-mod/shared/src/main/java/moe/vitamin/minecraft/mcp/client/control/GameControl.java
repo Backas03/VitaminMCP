@@ -3,6 +3,9 @@ package moe.vitamin.minecraft.mcp.client.control;
 import java.util.concurrent.CompletableFuture;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
@@ -25,6 +28,10 @@ public interface GameControl {
     ClientDiagnostics diagnose(DiagnosticsQuery query);
 
     WaitReply await(WaitRequest request);
+
+    ActResult act(ActRequest request);
+
+    void release(ActRelease request);
 
     GameState state();
 

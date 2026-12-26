@@ -5,6 +5,8 @@
   "client": [
     "LayerBuffersAccessor",
     "MissingItemModelMixin",
+    "PickInvoker",
+    "PreeditMixin",
     "SectionBuffersAccessor",
     "StagedUploadsAccessor"
   ]

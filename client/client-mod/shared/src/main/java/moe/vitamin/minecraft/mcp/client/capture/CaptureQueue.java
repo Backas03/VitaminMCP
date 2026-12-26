@@ -76,6 +76,10 @@ public final class CaptureQueue {
         return answer(reading(reader));
     }
 
+    public CompletableFuture<Boolean> synced() {
+        return reading(Sighting::synced).result;
+    }
+
     Request<Screenshot> picture(int timeoutMillis, boolean slots) {
         return add(new Picture(timeoutMillis, slots));
     }

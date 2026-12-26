@@ -5,22 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import org.junit.jupiter.api.Test;
 
 class InputScriptTest {
 
     @Test
-    void holdsModifiersAroundThePressedKey() {
+    void readsTheModifiersOfAPress() {
         InputScript script = InputScript.parse("""
                 {"steps":[{"type":"press","key":"key.mouse.left","ticks":2,"modifiers":["shift","control"]}]}""");
-        assertEquals(List.of(
-                new InputStep.Down("key.keyboard.left.shift"),
-                new InputStep.Down("key.keyboard.left.control"),
-                new InputStep.Down("key.mouse.left"),
-                new InputStep.Wait(2),
-                new InputStep.Up("key.mouse.left"),
-                new InputStep.Up("key.keyboard.left.control"),
-                new InputStep.Up("key.keyboard.left.shift")), script.steps());
+        assertEquals(List.of(new ActStep.Press("key.mouse.left", 2, List.of("shift", "control"), null, null)),
+                script.steps());
         assertEquals(2, script.ticks());
     }
 
@@ -35,14 +30,12 @@ class InputScriptTest {
                   {"type":"press","key":"key.keyboard.t"},
                   {"type":"text","text":"안녕 /list"}]}""");
         assertEquals(List.of(
-                new InputStep.Down("key.keyboard.w"),
-                new InputStep.Wait(5),
-                new InputStep.Up("key.keyboard.w"),
-                new InputStep.Move(640, 359.5),
-                new InputStep.Down("key.keyboard.t"),
-                new InputStep.Wait(1),
-                new InputStep.Up("key.keyboard.t"),
-                new InputStep.Text("안녕 /list")), script.steps());
+                new ActStep.Down("key.keyboard.w"),
+                new ActStep.Wait(5),
+                new ActStep.Up("key.keyboard.w"),
+                new ActStep.Move(640, 359.5),
+                new ActStep.Press("key.keyboard.t", 1, List.of(), null, null),
+                new ActStep.Text("안녕 /list")), script.steps());
         assertEquals(6, script.ticks());
     }
 

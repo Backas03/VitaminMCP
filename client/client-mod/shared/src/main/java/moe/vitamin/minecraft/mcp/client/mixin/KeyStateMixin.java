@@ -14,8 +14,8 @@ abstract class KeyStateMixin {
     private static void vitaminmcp$heldByControl(
             long window, int keyCode, CallbackInfoReturnable<Boolean> callback) {
         ClientControl control = ClientControl.active();
-        if (control != null && control.holdsKey(keyCode)) {
-            callback.setReturnValue(true);
+        if (control != null && control.answersKeys()) {
+            callback.setReturnValue(control.holdsKey(keyCode));
         }
     }
 }

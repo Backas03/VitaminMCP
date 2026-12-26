@@ -35,6 +35,8 @@ import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -63,6 +65,7 @@ import org.slf4j.LoggerFactory;
 class ClientControlTest {
 
     private static final Gson JSON = new Gson();
+    private static final String ENDED = "f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20";
 
     @AfterEach
     void stopListening() {
@@ -89,11 +92,12 @@ class ClientControlTest {
         assertEquals(200, answer.statusCode());
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
-                handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait"),
-                ClientPhase.TITLE.wire(), 0, null, null, false), hello);
+                handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait",
+                "act"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
 
         for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},
-                {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"}}) {
+                {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"},
+                {"POST", ClientWire.ACT, act(ENDED)}}) {
             HttpResponse<String> refused = send(handshake, request[0], request[1], request[2]);
             assertEquals(403, refused.statusCode(), request[1]);
             JsonObject error = JSON.fromJson(refused.body(), JsonObject.class);
@@ -108,6 +112,34 @@ class ClientControlTest {
 
         assertEquals(404, send(handshake, "GET", "/harness/state", "").statusCode());
         assertNull(ClientControl.active().state().screen());
+    }
+
+    @Test
+    void aReleaseWorksOnAnyServerAndWithControlOff() throws Exception {
+        List<ClientHandshake> before = ClientHandshake.readAll();
+        ClientControl.start(false);
+        List<ClientHandshake> added = new ArrayList<>(ClientHandshake.readAll());
+        added.removeAll(before);
+        HttpResponse<String> answer = send(
+                added.getFirst(), "DELETE", ClientWire.ACT, "{\"holder\":\"" + ENDED + "\"}");
+        assertEquals(200, answer.statusCode());
+        assertEquals("{}", answer.body());
+        assertFalse(ClientControl.active().dropsHumanInput());
+        assertFalse(ClientControl.active().dropsKey(256, 1));
+    }
+
+    @Test
+    void actsOnlyInTheVisitTheRequestNames() {
+        ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+        assertNull(ClientControl.elsewhere(new Place(ClientPhase.PLAY, 2, null, null, null), request));
+        for (Place place : List.of(new Place(ClientPhase.PLAY, 3, null, null, null),
+                new Place(ClientPhase.CONFIGURATION, 2, null, null, null), Place.STARTING)) {
+            assertEquals("cancelled", ClientControl.elsewhere(place, request).code());
+        }
+    }
+
+    private static String act(String holder) {
+        return "{\"holder\":\"" + holder + "\",\"visit\":0,\"steps\":[{\"type\":\"wait\",\"ticks\":1}]}";
     }
 
     @Test
