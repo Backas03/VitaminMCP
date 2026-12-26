@@ -24,13 +24,34 @@ class UnfoldedTextTest {
 
     @Test
     void countsAnArgumentOnceForEveryPlaceItCanGoTo() {
-        String template = "%s".repeat(99);
-        assertTrue(UnfoldedText.fits(Component.translatableWithFallback("vitaminmcp.a", template, emptyPieces(101))));
-        assertFalse(UnfoldedText.fits(Component.translatableWithFallback("vitaminmcp.a", template, emptyPieces(102))));
-        assertFalse(UnfoldedText.fits(Component.translatable(template, emptyPieces(102))));
+        String key = "vitaminmcp.a";
+        String template = "%s".repeat(4);
+        assertTrue(UnfoldedText.fits(Component.translatableWithFallback(key, template, emptyPieces(2_499))));
+        assertFalse(UnfoldedText.fits(Component.translatableWithFallback(key, template, emptyPieces(2_500))));
+        assertFalse(UnfoldedText.fits(Component.translatable(template, emptyPieces(2_500))));
         assertTrue(UnfoldedText.fits(Component.translatableWithFallback("vitaminmcp.a", "none", emptyPieces(10_000))));
         assertFalse(UnfoldedText.fits(Component.translatableWithFallback(
                 "vitaminmcp.a", "%1$s".repeat(UnfoldedText.MOST_PIECES), 1)));
+    }
+
+    @Test
+    void countsTheLettersOfATranslation() {
+        String longest = "a".repeat((UnfoldedText.MOST_PIECES - 1) * UnfoldedText.LETTERS_PER_PIECE);
+        String tooLong = longest + "a".repeat(UnfoldedText.LETTERS_PER_PIECE);
+        assertTrue(UnfoldedText.fits(Component.translatableWithFallback("vitaminmcp.a", longest)));
+        assertFalse(UnfoldedText.fits(Component.translatableWithFallback("vitaminmcp.a", tooLong)));
+        assertTrue(UnfoldedText.fits(Component.keybind("vitaminmcp.key")));
+        assertFalse(UnfoldedText.fits(Component.keybind(tooLong)));
+    }
+
+    @Test
+    void doesNotGoThroughALongTranslationAgainAndAgain() {
+        Component translated = Component.translatableWithFallback("vitaminmcp.a", "a".repeat(10_000_000));
+        MutableComponent text = Component.empty();
+        for (int i = 2; i < UnfoldedText.MOST_PIECES; i++) {
+            text.append(translated);
+        }
+        assertFalse(assertTimeoutPreemptively(Duration.ofSeconds(20), () -> UnfoldedText.fits(text)));
     }
 
     @Test

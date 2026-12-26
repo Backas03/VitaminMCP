@@ -90,16 +90,16 @@ final class Pointing {
     }
 
     private static AbstractWidget labelledBy(AbstractWidget widget, GuiEventListener previous) {
-        return widget instanceof MultiLineEditBox && whole(widget).isBlank()
+        return widget instanceof MultiLineEditBox && start(widget, PlainText.LONGEST_READ).isBlank()
                 && previous instanceof StringWidget text && text.visible ? text : widget;
     }
 
     private static boolean isLabel(AbstractWidget widget, String label) {
-        return whole(widget).equals(label) || ScreenReader.line(widget.getMessage()).equals(label);
+        return start(widget, label.length() + 1).equals(label) || ScreenReader.line(widget.getMessage()).equals(label);
     }
 
-    private static String whole(AbstractWidget widget) {
-        return UnfoldedText.read(widget.getMessage(), Integer.MAX_VALUE);
+    private static String start(AbstractWidget widget, int longest) {
+        return UnfoldedText.read(widget.getMessage(), longest);
     }
 
     static void requireClickable(Screen screen, Widget found, String label, double x, double y) {
