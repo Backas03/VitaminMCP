@@ -190,22 +190,24 @@ jobs:
           java-version: '21'
 
       - name: Test the contract, with the account tests that only run here
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          for wait in 60 180 480 0; do
-            if ./gradlew :contract:test --test-dry-run --no-daemon; then break; fi
-            echo "::warning::the download failed, trying again in ${wait}s"
-            sleep "$wait"
-          done
-          ./gradlew :contract:test --rerun --no-daemon
-          results=contract/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.contract.client.OwnerOnlyTest
-          for result in "${results}.xml" "${results}\$OnWindows.xml"; do
-            if [ ! -f "$result" ] || grep -q '<skipped' "$result"; then
-              echo "the account tests did not run: ${result}" >&2
+          foreach ($wait in 60, 180, 480, 0) {
+            ./gradlew.bat :contract:test --test-dry-run --no-daemon
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host "::warning::the download failed, trying again in ${wait}s"
+            Start-Sleep -Seconds $wait
+          }
+          ./gradlew.bat :contract:test --rerun --no-daemon
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $results = 'contract/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.contract.client.OwnerOnlyTest'
+          foreach ($result in ($results + '.xml'), ($results + '$OnWindows.xml')) {
+            if (-not (Test-Path -LiteralPath $result) -or
+                (Select-String -LiteralPath $result -SimpleMatch '<skipped' -Quiet)) {
+              Write-Host "::error::the account tests did not run: $result"
               exit 1
-            fi
-          done
+            }
+          }
 
   mod:
     name: Mod tests ${{ matrix.mc }}
