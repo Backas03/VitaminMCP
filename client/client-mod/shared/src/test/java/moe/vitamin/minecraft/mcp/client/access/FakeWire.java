@@ -13,6 +13,7 @@ public final class FakeWire implements Whereabouts.Wire {
 
     public boolean open = true;
     public ClientPhase phase = ClientPhase.PLAY;
+    public Object play = new Object();
     public ClientHello.Player profile;
 
     public FakeWire(InetSocketAddress dialed, SocketAddress remote) {
@@ -44,6 +45,11 @@ public final class FakeWire implements Whereabouts.Wire {
     @Override
     public ClientPhase phase() {
         return phase;
+    }
+
+    @Override
+    public Object play() {
+        return phase == ClientPhase.PLAY ? play : null;
     }
 
     @Override

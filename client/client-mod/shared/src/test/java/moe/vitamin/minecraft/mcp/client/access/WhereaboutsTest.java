@@ -126,6 +126,57 @@ class WhereaboutsTest {
         assertEquals(new ClientHello.Server(null, "127.0.0.1:25565", true), look(ScreenKind.OTHER, true).server());
     }
 
+    @Test
+    void numbersEveryVisitToAServer() {
+        assertVisit(0, ClientPhase.TITLE, look(ScreenKind.MENU, false));
+        whereabouts.connecting("localhost", 25565);
+        assertVisit(1, ClientPhase.CONNECTING, look(ScreenKind.CONNECTING, false));
+        FakeWire wire = new FakeWire(HERE, HERE);
+        wire.phase = ClientPhase.CONFIGURATION;
+        whereabouts.opened(wire);
+        assertVisit(1, ClientPhase.CONFIGURATION, look(ScreenKind.OTHER, false));
+        wire.phase = ClientPhase.PLAY;
+        assertVisit(2, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+
+        assertVisit(2, ClientPhase.PLAY, look(ScreenKind.OTHER, false));
+        assertVisit(2, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+        assertVisit(2, ClientPhase.TITLE, look(ScreenKind.MENU, true));
+
+        wire.open = false;
+        assertVisit(2, ClientPhase.DISCONNECTED, look(ScreenKind.DISCONNECTED, false));
+        assertVisit(2, ClientPhase.TITLE, look(ScreenKind.MENU, false));
+        whereabouts.connecting("localhost", 25565);
+        assertVisit(3, ClientPhase.DISCONNECTED, look(ScreenKind.DISCONNECTED, false));
+    }
+
+    @Test
+    void numbersAMoveBehindAProxyAndTheWayBack() {
+        whereabouts.connecting("localhost", 25565);
+        FakeWire proxy = join(HERE, HERE);
+        assertVisit(2, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+        for (long visit = 3; visit < 6; visit++) {
+            proxy.phase = ClientPhase.CONFIGURATION;
+            assertVisit(visit - 1, ClientPhase.CONFIGURATION, look(ScreenKind.CONNECTING, false));
+            proxy.phase = ClientPhase.PLAY;
+            proxy.play = new Object();
+            assertVisit(visit, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+            assertVisit(visit, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+        }
+        proxy.play = new Object();
+        assertVisit(6, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+    }
+
+    @Test
+    void numbersAConnectionTheGameMadeWithoutTheConnectScreen() {
+        whereabouts.opened(FakeWire.inMemory());
+        assertVisit(2, ClientPhase.SINGLEPLAYER, whereabouts.look(ScreenKind.OTHER, true, true));
+    }
+
+    private static void assertVisit(long number, ClientPhase phase, Place place) {
+        assertEquals(number, place.visitNumber());
+        assertEquals(phase, place.phase());
+    }
+
     private FakeWire join(InetSocketAddress dialed, InetSocketAddress remote) {
         FakeWire wire = new FakeWire(dialed, remote);
         wire.profile = PLAYER;

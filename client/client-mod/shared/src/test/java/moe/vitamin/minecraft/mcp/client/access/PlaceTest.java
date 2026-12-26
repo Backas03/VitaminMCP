@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 class PlaceTest {
 
+    private static final long VISIT = 3;
     private static final ClientHello.Player PLAYER =
             new ClientHello.Player("Backas", "c5ef3347-4593-3f39-8bb1-2eaa40dd986e");
     private static final InetSocketAddress ADDRESS = new InetSocketAddress(InetAddresses.forString("127.0.0.1"), 25565);
@@ -25,12 +26,12 @@ class PlaceTest {
     @Test
     void namesTheServerAndThePlayerOnlyWhereTheContractDoes() {
         for (ClientPhase phase : List.of(ClientPhase.CONFIGURATION, ClientPhase.PLAY)) {
-            Place place = Place.of(ScreenKind.OTHER, phase == ClientPhase.PLAY, false, allowed(true, phase));
+            Place place = Place.of(ScreenKind.OTHER, phase == ClientPhase.PLAY, false, VISIT, allowed(true, phase));
             assertEquals(phase, place.phase());
             assertEquals(SERVER, place.server());
             assertEquals(PLAYER, place.player());
         }
-        Place login = Place.of(ScreenKind.CONNECTING, false, false, allowed(true, ClientPhase.CONNECTING));
+        Place login = Place.of(ScreenKind.CONNECTING, false, false, VISIT, allowed(true, ClientPhase.CONNECTING));
         assertEquals(ClientPhase.CONNECTING, login.phase());
         assertEquals(SERVER, login.server());
         assertNull(login.player());
@@ -41,7 +42,7 @@ class PlaceTest {
         for (ClientPhase phase : List.of(ClientPhase.CONNECTING, ClientPhase.CONFIGURATION, ClientPhase.PLAY)) {
             for (Access access : List.of(Access.NOT_LISTED, Access.LOOKING_UP, Access.NAME_UNKNOWN)) {
                 Link link = new Link(false, true, phase, "secret.example.com", visit(access), PLAYER);
-                Place place = Place.of(ScreenKind.OTHER, true, false, link);
+                Place place = Place.of(ScreenKind.OTHER, true, false, VISIT, link);
                 assertEquals(phase, place.phase());
                 assertEquals(ClientHello.Server.notAllowed(), place.server());
                 assertNull(place.player());
@@ -52,37 +53,37 @@ class PlaceTest {
     @Test
     void usesTheLastAddressOnlyWhileTheDisconnectScreenIsUp() {
         Link closed = allowed(false, ClientPhase.PLAY);
-        Place dropped = Place.of(ScreenKind.DISCONNECTED, false, false, closed);
-        assertEquals(new Place(ClientPhase.DISCONNECTED, "localhost", ALLOWED, PLAYER), dropped);
+        Place dropped = Place.of(ScreenKind.DISCONNECTED, false, false, VISIT, closed);
+        assertEquals(new Place(ClientPhase.DISCONNECTED, VISIT, "localhost", ALLOWED, PLAYER), dropped);
         assertEquals(SERVER, dropped.server());
         assertEquals(PLAYER, dropped.player());
 
-        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, closed));
-        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.OTHER, false, false, closed));
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, VISIT, closed));
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.OTHER, false, false, VISIT, closed));
     }
 
     @Test
     void refusesTheDisconnectScreenOfAServerItNeverReached() {
-        assertRefused(ClientPhase.DISCONNECTED, Place.of(ScreenKind.DISCONNECTED, false, false, null));
+        assertRefused(ClientPhase.DISCONNECTED, Place.of(ScreenKind.DISCONNECTED, false, false, VISIT, null));
     }
 
     @Test
     void refusesEveryPlaceWithoutAServer() {
         Link memory = new Link(true, true, ClientPhase.PLAY, null, null, PLAYER);
         assertRefused(ClientPhase.TITLE, Place.STARTING);
-        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, null));
-        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, allowed(true, ClientPhase.PLAY)));
-        assertRefused(ClientPhase.CONNECTING, Place.of(ScreenKind.CONNECTING, false, false, null));
-        assertRefused(ClientPhase.SINGLEPLAYER, Place.of(ScreenKind.OTHER, true, true, memory));
-        assertRefused(ClientPhase.SINGLEPLAYER, Place.of(ScreenKind.OTHER, false, true, null));
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, VISIT, null));
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, false, false, VISIT, allowed(true, ClientPhase.PLAY)));
+        assertRefused(ClientPhase.CONNECTING, Place.of(ScreenKind.CONNECTING, false, false, VISIT, null));
+        assertRefused(ClientPhase.SINGLEPLAYER, Place.of(ScreenKind.OTHER, true, true, VISIT, memory));
+        assertRefused(ClientPhase.SINGLEPLAYER, Place.of(ScreenKind.OTHER, false, true, VISIT, null));
     }
 
     @Test
     void refusesTheTitleAndTheServerListEvenInsideAWorld() {
         Link playing = allowed(true, ClientPhase.PLAY);
-        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, true, false, playing));
-        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, true, true, null));
-        assertEquals(SERVER, Place.of(ScreenKind.OTHER, true, false, playing).server());
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, true, false, VISIT, playing));
+        assertRefused(ClientPhase.TITLE, Place.of(ScreenKind.MENU, true, true, VISIT, null));
+        assertEquals(SERVER, Place.of(ScreenKind.OTHER, true, false, VISIT, playing).server());
     }
 
     @Test

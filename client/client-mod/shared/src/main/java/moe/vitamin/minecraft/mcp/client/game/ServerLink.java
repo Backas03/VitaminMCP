@@ -53,9 +53,7 @@ public final class ServerLink {
 
     public ClientPacketListener playing() {
         GameConnection wire = whereabouts.wire();
-        return wire != null && wire.connection.getPacketListener() instanceof ClientPacketListener listener
-                ? listener
-                : null;
+        return wire == null ? null : wire.play();
     }
 
     public Place look() {
@@ -109,6 +107,11 @@ public final class ServerLink {
                 case CONFIGURATION -> ClientPhase.CONFIGURATION;
                 default -> ClientPhase.CONNECTING;
             };
+        }
+
+        @Override
+        public ClientPacketListener play() {
+            return connection.getPacketListener() instanceof ClientPacketListener play ? play : null;
         }
 
         @Override

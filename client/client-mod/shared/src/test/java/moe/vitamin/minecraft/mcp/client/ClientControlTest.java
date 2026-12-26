@@ -51,7 +51,7 @@ class ClientControlTest {
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
                 handshake.minecraftVersion(), List.of(ClientHello.FEATURE_SCREENSHOT), ClientPhase.TITLE.wire(),
-                null, null, false), hello);
+                0, null, null, false), hello);
 
         HttpResponse<String> refused = send(handshake, "POST", ClientWire.SCREENSHOT);
         assertEquals(403, refused.statusCode());
@@ -99,7 +99,7 @@ class ClientControlTest {
     }
 
     private static String refusal(ClientControl control, Visit visit) {
-        Refusal refusal = control.refusal(new Place(ClientPhase.DISCONNECTED, "secret.example.com", visit, null));
+        Refusal refusal = control.refusal(new Place(ClientPhase.DISCONNECTED, 1, "secret.example.com", visit, null));
         assertEquals("server_not_allowed", refusal.code());
         assertFalse(refusal.getMessage().contains("secret"), refusal.getMessage());
         assertFalse(refusal.getMessage().contains("192.0.2.7"), refusal.getMessage());

@@ -126,7 +126,7 @@ class ControlServerTest {
     @Test
     void refusesAPictureTheResponseCannotHold() throws IOException {
         game.screenshot = new Screenshot("A".repeat(ClientWire.MAX_RESPONSE_BYTES), 1, 1, 1, true, null, true,
-                List.of(), 3, 60, "play", null, true, "gpu");
+                List.of(), 3, 60, "play", 1, null, true, "gpu");
         Response response = authorized("POST", ClientWire.SCREENSHOT, "");
         assertEquals(409, response.status);
         assertEquals("image_too_large", response.error());
@@ -387,9 +387,9 @@ class ControlServerTest {
         private volatile CountDownLatch screenshotAsked = new CountDownLatch(1);
         private volatile CountDownLatch held = new CountDownLatch(0);
         private volatile ClientHello hello =
-                new ClientHello(1, "id", "0", "0", List.of(), "title", null, null, false);
+                new ClientHello(1, "id", "0", "0", List.of(), "title", 0, null, null, false);
         private volatile Screenshot screenshot =
-                new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", null, true, "gpu");
+                new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 1, null, true, "gpu");
         private volatile ScreenshotRequest requested;
         private volatile Refusal refusal;
 

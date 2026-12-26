@@ -37,7 +37,7 @@ class CaptureTest {
 
     private static String screen(String title) {
         GameState state = new GameState(true, title, true, false, false, true, null, 7, "gpu");
-        return new Capture(state, ClientPhase.PLAY, true, null, true, List.of(), 3, 60)
+        return new Capture(state, ClientPhase.PLAY, 3, true, null, true, List.of(), 3, 60)
                 .screenshot(new byte[] {1}, 1, 1).screen();
     }
 }

@@ -203,6 +203,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 minecraftVersion,
                 List.of(ClientHello.FEATURE_SCREENSHOT),
                 now.phase().wire(),
+                now.visitNumber(),
                 now.player(),
                 now.server(),
                 link.access().control());
