@@ -33,6 +33,7 @@ class TerrainChurnTest {
         }
     };
     private FakeClient client;
+    private long clock;
     private Runnable onWait = () -> {
     };
 
@@ -48,8 +49,8 @@ class TerrainChurnTest {
 
     private void churn(Duration readyWithin) throws IOException {
         try (ClientControl control = client.control()) {
-            new TerrainChurn(transport, control, report, readyWithin, () -> transport.log.add("settle"))
-                    .beforeCaptures();
+            new TerrainChurn(transport, control, report, readyWithin, () -> transport.log.add("settle"),
+                    () -> clock).beforeCaptures();
         }
     }
 
@@ -198,6 +199,38 @@ class TerrainChurnTest {
         failClearing();
         SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(5)));
         assertEquals("the server is gone", failure.getMessage());
+    }
+
+    private void everyWaitTakes(Duration time) {
+        onWait = () -> clock += time.toNanos();
+    }
+
+    private int cyclesRun() {
+        return ((List<?>) report.get("terrainChurn")).size();
+    }
+
+    @Test
+    void runsEveryCycleWhenTheyAreQuick() throws IOException {
+        everyWaitTakes(Duration.ofSeconds(8));
+        churn(Duration.ofSeconds(5));
+        assertEquals(TerrainChurn.CYCLES, cyclesRun());
+        assertEquals(0, report.get("terrainChurnCyclesSkipped"));
+    }
+
+    @Test
+    void leavesOutTheRemainingCyclesOnceTheirTimeIsUp() throws IOException {
+        everyWaitTakes(Duration.ofSeconds(50));
+        churn(Duration.ofSeconds(5));
+        assertEquals(3, cyclesRun());
+        assertEquals(TerrainChurn.CYCLES - 3, report.get("terrainChurnCyclesSkipped"));
+    }
+
+    @Test
+    void runsOneCycleHoweverSlowTheClientIs() throws IOException {
+        everyWaitTakes(Duration.ofHours(1));
+        churn(Duration.ofSeconds(5));
+        assertEquals(1, cyclesRun());
+        assertEquals(TerrainChurn.CYCLES - 1, report.get("terrainChurnCyclesSkipped"));
     }
 
     @Test
