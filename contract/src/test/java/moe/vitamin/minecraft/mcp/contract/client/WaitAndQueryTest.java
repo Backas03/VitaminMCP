@@ -19,6 +19,13 @@ class WaitAndQueryTest {
     }
 
     @Test
+    void aBlankTitleWouldMatchEveryScreen() {
+        assertDoesNotThrow(() -> new WaitRequest(WaitRequest.SCREEN_OPEN, null, 1));
+        assertThrows(IllegalArgumentException.class, () -> new WaitRequest(WaitRequest.SCREEN_OPEN, "", 1));
+        assertThrows(IllegalArgumentException.class, () -> new WaitRequest(WaitRequest.SCREEN_OPEN, " ", 1));
+    }
+
+    @Test
     void refusesAnUnknownConditionAndATimeoutOutOfRange() {
         assertThrows(IllegalArgumentException.class, () -> new WaitRequest("client_settled", null, 1));
         assertThrows(IllegalArgumentException.class, () -> new WaitRequest(WaitRequest.SETTLED, null, 0));
