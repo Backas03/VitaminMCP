@@ -5,6 +5,8 @@ import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import javax.imageio.ImageIO;
@@ -89,6 +91,16 @@ record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFi
     MenuPicture.Area slot(int number) {
         return slots().stream().map(MenuPicture.Area::of).filter(area -> area.slot() == number).findFirst()
                 .orElseThrow(() -> new SmokeException("the state has no slot " + number));
+    }
+
+    void keepPicture(String name) {
+        Path file = scene.shots().beside("pictures").resolve(name + ".png");
+        try {
+            Files.createDirectories(file.getParent());
+            Files.write(file, control().screenshot().png());
+        } catch (IOException e) {
+            throw new SmokeException("cannot keep the picture " + file + ": " + e);
+        }
     }
 
     BufferedImage picture() {

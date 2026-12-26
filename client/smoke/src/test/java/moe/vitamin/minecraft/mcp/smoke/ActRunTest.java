@@ -127,6 +127,14 @@ class ActRunTest {
     }
 
     @Test
+    void keepsAPictureOfTheDialogAndOfTheAnvil() {
+        linux();
+        for (String name : List.of("dialog", "anvil")) {
+            assertTrue(Files.isRegularFile(out.resolve("home/pictures/" + name + ".png")), name);
+        }
+    }
+
+    @Test
     void leavesTheHumanChecksOutWhereNoHumanCanBeImitatedAndSaysSo() {
         Checks checks = act(new ActRun.Plan(true, false, "1.21.8"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());

@@ -232,6 +232,7 @@ final class ActChecks {
         int mark = stage.log().mark();
         stage.act(pressKey("key.keyboard.end", 1), pressKey("key.keyboard.home", 1, "shift"), typeText(name));
         stage.log().await(mark, "anvil " + stage.player() + " name=" + name, stage.scene().patience().answers());
+        stage.keepPicture("anvil");
         stage.act(clickSlot(2, "left"));
         stage.log().await(mark, "anvil-taken " + stage.player() + " name=" + name,
                 stage.scene().patience().answers());
@@ -258,7 +259,9 @@ final class ActChecks {
                 + "action:{type:\"minecraft:dynamic/run_command\",template:\"vmcpdialog $(name)\"}}}"));
         stage.scene().awaitScreen("the dialog to open", screen -> screen != null);
         int mark = stage.log().mark();
-        stage.act(clickWidget("vmcp-name"), typeText(nonce), clickWidget("vmcp-confirm"));
+        stage.act(clickWidget("vmcp-name"), typeText(nonce));
+        stage.keepPicture("dialog");
+        stage.act(clickWidget("vmcp-confirm"));
         String said = "dialog " + stage.player() + " value=" + nonce;
         boolean asks = Await.until("the command to run or the game to ask about it",
                 stage.scene().patience().answers(), () -> {
