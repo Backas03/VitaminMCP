@@ -1,8 +1,10 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
 import com.mojang.blaze3d.platform.Window;
+import java.net.URI;
 import java.util.List;
 import java.util.function.IntConsumer;
+import java.util.function.IntPredicate;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
@@ -12,6 +14,7 @@ import moe.vitamin.minecraft.mcp.client.input.Scale;
 import moe.vitamin.minecraft.mcp.client.input.TextField;
 import moe.vitamin.minecraft.mcp.client.mixin.ClickLockAccessor;
 import moe.vitamin.minecraft.mcp.client.mixin.ContainerScreenAccessor;
+import moe.vitamin.minecraft.mcp.client.mixin.KeyboardHandlerInvoker;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActTarget;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
@@ -29,14 +32,17 @@ import org.lwjgl.glfw.GLFW;
 
 public final class GameHands implements Hands {
 
+    private static final String LEFT_CLICK = "key.mouse.left";
     private static final String RIGHT_CLICK = "key.mouse.right";
     private static final double CLOSE_ENOUGH = 1.0E-6;
 
     private final GameInput input = new GameInput();
     private final ToggleKeys toggles = new ToggleKeys();
+    private final IntPredicate humanHolds;
     private final IntConsumer heldByHuman;
 
-    private boolean taken;
+    private volatile boolean taken;
+    private volatile String opening;
     private String owner;
     private String clipboard = "";
     private long frames;
@@ -44,10 +50,16 @@ public final class GameHands implements Hands {
     private double cursorY;
     private Screen aimedOn;
     private Pointing.Widget widget;
+    private String puttingDown;
     private ClientLevel world;
 
-    public GameHands(IntConsumer heldByHuman) {
+    public GameHands(IntPredicate humanHolds, IntConsumer heldByHuman) {
+        this.humanHolds = humanHolds;
         this.heldByHuman = heldByHuman;
+    }
+
+    public static boolean heldInWindow(int button) {
+        return GLFW.glfwGetMouseButton(GameWindow.handle(), button) == GLFW.GLFW_PRESS;
     }
 
     public void frameDrawn() {
@@ -74,6 +86,14 @@ public final class GameHands implements Hands {
         clipboard = text;
     }
 
+    public boolean refusesToOpen(URI address) {
+        if (!taken) {
+            return false;
+        }
+        opening = "file".equalsIgnoreCase(address.getScheme()) ? "a file or folder" : "a link";
+        return true;
+    }
+
     @Override
     public boolean ready() {
         LocalPlayer player = Minecraft.getInstance().player;
@@ -83,7 +103,9 @@ public final class GameHands implements Hands {
     @Override
     public void take(String holder) {
         Minecraft minecraft = Minecraft.getInstance();
+        opening = null;
         taken = true;
+        ((KeyboardHandlerInvoker) minecraft.keyboardHandler).vitaminmcp$crashKeyHeldSince(-1);
         if (!holder.equals(owner)) {
             owner = holder;
             clipboard = "";
@@ -91,7 +113,7 @@ public final class GameHands implements Hands {
         toggles.save(minecraft.options.keyMappings);
         KeyMapping.releaseAll();
         for (int button = GLFW.GLFW_MOUSE_BUTTON_1; button <= GLFW.GLFW_MOUSE_BUTTON_LAST; button++) {
-            if (GLFW.glfwGetMouseButton(GameWindow.handle(), button) == GLFW.GLFW_PRESS) {
+            if (humanHolds.test(button)) {
                 heldByHuman.accept(button);
                 input.button(button, false, 0);
             }
@@ -113,22 +135,27 @@ public final class GameHands implements Hands {
     }
 
     @Override
-    public String key(String name) {
-        KeyMapping action = action(name);
-        if (action != null) {
-            if (action.isUnbound()) {
-                return null;
-            }
-            if (!GameInput.knows(action.saveString())) {
-                throw ignored(name + " is bound to a key that this mod cannot press. Bind it to another one.");
-            }
-            return action.saveString();
-        }
-        if (!GameInput.knows(name)) {
+    public void requireKnown(String name) {
+        if (action(name) == null && !GameInput.knows(name)) {
             throw Refusal.badRequest("There is no key or action \"" + name
                     + "\". Use names such as key.keyboard.e, key.mouse.left or key.attack.");
         }
-        return name;
+    }
+
+    @Override
+    public String key(String name) {
+        KeyMapping action = action(name);
+        if (action == null) {
+            return name;
+        }
+        if (action.isUnbound()) {
+            return null;
+        }
+        if (!GameInput.knows(action.saveString())) {
+            throw ignored(name + " is bound to a key that this mod cannot press. Ask the person at the game to bind "
+                    + "it to another one.");
+        }
+        return action.saveString();
     }
 
     private static KeyMapping action(String name) {
@@ -169,17 +196,31 @@ public final class GameHands implements Hands {
     }
 
     @Override
+    public void requireNothingOpened() {
+        if (opening != null) {
+            throw ignored("The game tried to open " + opening + " outside the game, and nothing may do that while "
+                    + "these steps run. It was not opened.");
+        }
+    }
+
+    @Override
     public void requirePress(String name, String key, ActExpect expect) {
         Minecraft minecraft = Minecraft.getInstance();
         world = minecraft.level;
+        if (GameInput.mouse(key)) {
+            aimedOn = minecraft.screen;
+            puttingDown = putsDown(minecraft.screen, key) ? key : null;
+        }
         if (minecraft.screen != null || minecraft.player == null) {
             return;
         }
         List<KeyMapping> routes = KeyRoutes.of(key);
         KeyMapping action = action(name);
         if (action != null && !routes.contains(action)) {
-            throw ignored(name + " shares its key with another action, and the game gives the key to that one. "
-                    + "Change one of them in the game's controls.");
+            throw ignored(name + " shares its key with " + (routes.isEmpty() ? "another action"
+                    : String.join(" and ", routes.stream().map(KeyMapping::getName).toList()))
+                    + ", and the game gives the key to that one. "
+                    + "Ask the person at the game to change one of them in the controls.");
         }
         if (routes.contains(minecraft.options.keyAttack)) {
             requireAttack(minecraft, expect);
@@ -190,6 +231,31 @@ public final class GameHands implements Hands {
                         + "the attack is released. Wait 1 tick first.");
             }
             requireFreeHands(minecraft.player);
+        }
+    }
+
+    private static boolean putsDown(Screen screen, String key) {
+        return (key.equals(LEFT_CLICK) || key.equals(RIGHT_CLICK))
+                && screen instanceof AbstractContainerScreen<?> container
+                && !container.getMenu().getCarried().isEmpty()
+                && Pointing.over(container, guiX(), guiY()) == null;
+    }
+
+    @Override
+    public void requireRelease(String key) {
+        if (!key.equals(puttingDown)) {
+            return;
+        }
+        puttingDown = null;
+        requireInput();
+        Screen screen = Minecraft.getInstance().screen;
+        if (screen != aimedOn) {
+            throw Crosshair.mismatch((screen == null ? "The screen closed"
+                    : "The screen \"" + Pointing.title(screen) + "\" opened")
+                    + " before the item on the cursor was put down.");
+        }
+        if (container().getMenu().getCarried().isEmpty()) {
+            throw Crosshair.mismatch("The item left the cursor before it was put down.");
         }
     }
 
@@ -390,6 +456,7 @@ public final class GameHands implements Hands {
         }
         Minecraft minecraft = Minecraft.getInstance();
         boolean carrying = !container.getMenu().getCarried().isEmpty();
+        boolean clones = false;
         boolean drops = bound(minecraft.options.keyDrop, key);
         boolean swaps = bound(minecraft.options.keySwapOffhand, key)
                 || List.of(minecraft.options.keyHotbarSlots).stream().anyMatch(hotbar -> bound(hotbar, key));
@@ -399,12 +466,18 @@ public final class GameHands implements Hands {
                 throw Crosshair.mismatch(
                         "Slot " + number + " is covered by " + over + ", which takes the click first.");
             }
-            boolean plain = key.equals("key.mouse.left") || key.equals(RIGHT_CLICK);
-            boolean clones = bound(minecraft.options.keyPickItem, key) && minecraft.player.hasInfiniteMaterials();
+            boolean plain = key.equals(LEFT_CLICK) || key.equals(RIGHT_CLICK);
+            clones = bound(minecraft.options.keyPickItem, key) && minecraft.player.hasInfiniteMaterials();
             if (plain ? !name.equals(key) : !swaps && !clones) {
                 throw ignored("The game does nothing with " + key + " on a slot"
-                        + (name.equals(key) ? "." : " for " + name + ". Bind it to a keyboard key."));
+                        + (name.equals(key) ? "." : " for " + name + ". Ask the person at the game to bind it "
+                                + "to a keyboard key."));
             }
+            if (!swaps && minecraft.options.touchscreen().get()) {
+                throw ignored("Touchscreen mode is on in the game's mouse settings, and the game then ignores a click "
+                        + "that stays on one slot. Ask the person at the game to turn it off.");
+            }
+            puttingDown = plain && carrying ? key : null;
         } else if (TextFields.receiving(container) != null) {
             throw ignored("A text field takes the keys now, so " + name + " would not reach the slot.");
         } else if (bound(minecraft.options.keyInventory, key)) {
@@ -412,14 +485,19 @@ public final class GameHands implements Hands {
         } else if (drops && !slot.hasItem()) {
             throw ignored("Slot " + number + " is empty, so there is nothing to drop.");
         }
-        if (swaps && carrying) {
-            throw ignored("The cursor holds an item, and the game ignores hotbar and offhand keys until it is put "
-                    + "down.");
+        if (carrying && (swaps || drops || clones)) {
+            throw ignored("The cursor holds an item, and until it is put down the game ignores " + name
+                    + " on a slot.");
         }
     }
 
     private static boolean bound(KeyMapping mapping, String key) {
         return mapping.saveString().equals(key);
+    }
+
+    @Override
+    public boolean clickedJustNow(String key) {
+        return input.justClicked(key);
     }
 
     @Override

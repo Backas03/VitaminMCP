@@ -11,6 +11,8 @@ public interface Hands {
 
     void giveBack();
 
+    void requireKnown(String name);
+
     String key(String name);
 
     String modifier(String name);
@@ -23,7 +25,11 @@ public interface Hands {
 
     void requireInput();
 
+    void requireNothingOpened();
+
     void requirePress(String name, String key, ActExpect expect);
+
+    void requireRelease(String key);
 
     void requireTarget(ActExpect expect, String looked);
 
@@ -48,6 +54,8 @@ public interface Hands {
     void requireSlotClicked(int slot, String key);
 
     boolean clickedJustNow(int slot, String key);
+
+    boolean clickedJustNow(String key);
 
     void pointAtWidget(String label, Integer index);
 

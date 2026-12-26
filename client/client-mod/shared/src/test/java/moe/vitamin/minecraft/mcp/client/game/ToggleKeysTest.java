@@ -20,7 +20,7 @@ class ToggleKeysTest {
     private KeyMapping[] keys;
 
     @BeforeAll
-    static void loadTheGame() {
+    static void loadTheGame() throws ReflectiveOperationException {
         FakeMinecraft.load();
     }
 

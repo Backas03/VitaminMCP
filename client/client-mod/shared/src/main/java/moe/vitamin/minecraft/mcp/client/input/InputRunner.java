@@ -34,35 +34,26 @@ public final class InputRunner {
         return current.result;
     }
 
-    public CompletableFuture<?> release(String holder) {
-        return end(holder, "The caller let go of the controls.");
-    }
-
-    public synchronized boolean escape() {
-        String holder = lease.holder();
-        if (holder == null) {
-            return false;
-        }
-        end(holder, "The person at the game pressed Esc to stop this. Do not go on unless they ask you to.");
-        return true;
-    }
-
-    private synchronized CompletableFuture<?> end(String holder, String why) {
+    public synchronized CompletableFuture<?> release(String holder) {
         if (!lease.end(holder)) {
             return CompletableFuture.completedFuture(null);
         }
         if (current.stop == null) {
-            current.stop = new Refusal(ClientError.CANCELLED, why);
+            current.stop = new Refusal(ClientError.CANCELLED, "The caller let go of the controls.");
         }
         return current.result;
     }
 
-    public synchronized boolean held() {
-        return lease.holder() != null;
+    public synchronized boolean escape() {
+        boolean held = held();
+        if (lease.stop() && current != null) {
+            current.stop = lease.stopped();
+        }
+        return held;
     }
 
-    public boolean running() {
-        return current() != null;
+    public synchronized boolean held() {
+        return lease.holder() != null;
     }
 
     private synchronized Run current() {
@@ -142,7 +133,9 @@ public final class InputRunner {
                 if (action == null) {
                     action = steps.start(order.steps().get(results.size()));
                 }
-                if (!action.advance()) {
+                boolean over = action.advance();
+                hands.requireNothingOpened();
+                if (!over) {
                     return false;
                 }
                 results.add(action.result());
@@ -170,7 +163,8 @@ public final class InputRunner {
                 return failure;
             }
             Throwable first = failure;
-            for (Runnable last : List.<Runnable>of(steps::releaseAll, hands::giveBack)) {
+            for (Runnable last : List.<Runnable>of(
+                    steps::releaseAll, hands::requireNothingOpened, hands::giveBack)) {
                 try {
                     last.run();
                 } catch (RuntimeException | LinkageError thrown) {

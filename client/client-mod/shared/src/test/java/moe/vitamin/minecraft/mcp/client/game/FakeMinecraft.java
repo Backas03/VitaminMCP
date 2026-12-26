@@ -9,23 +9,32 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.client.mixin.KeyRoutesAccessor;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
+import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
+import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 final class FakeMinecraft implements AutoCloseable {
 
@@ -33,6 +42,8 @@ final class FakeMinecraft implements AutoCloseable {
 
     final Minecraft game;
     final MouseHandler mouse;
+    final KeyboardHandler keyboard;
+    final OptionInstance<Boolean> touchscreen = OptionInstance.createBoolean("options.touchscreen", false);
     final KeyMapping attack = mapping("key.attack", "key.mouse.left");
     final KeyMapping use = mapping("key.use", "key.mouse.right");
     final KeyMapping pick = mapping("key.pickItem", "key.mouse.middle");
@@ -43,6 +54,8 @@ final class FakeMinecraft implements AutoCloseable {
 
     private final Object before;
     private final Map<InputConstants.Key, Object> routes;
+    private final Map<String, KeyMapping> all;
+    private final Map<String, KeyMapping> allBefore;
 
     FakeMinecraft(KeyMapping... others) throws ReflectiveOperationException {
         routes = Map.copyOf(KeyRoutesAccessor.vitaminmcp$routes());
@@ -50,6 +63,8 @@ final class FakeMinecraft implements AutoCloseable {
         mouse = GameObjects.withoutConstructor(MouseHandler.class);
         GameObjects.set(mouse, "minecraft", game);
         GameObjects.set(game, "mouseHandler", mouse);
+        keyboard = GameObjects.withoutConstructor(KeyboardHandler.class);
+        GameObjects.set(game, "keyboardHandler", keyboard);
         Options options = GameObjects.withoutConstructor(Options.class);
         GameObjects.set(options, "keyAttack", attack);
         GameObjects.set(options, "keyUse", use);
@@ -61,16 +76,24 @@ final class FakeMinecraft implements AutoCloseable {
         List<KeyMapping> keys = new ArrayList<>(List.of(attack, use, pick, drop, offhand, inventory, hotbar));
         keys.addAll(List.of(others));
         GameObjects.set(options, "keyMappings", keys.toArray(KeyMapping[]::new));
+        GameObjects.set(options, "touchscreen", touchscreen);
         GameObjects.set(game, "options", options);
         KeyRoutesAccessor.vitaminmcp$routes().clear();
         keys.forEach(this::route);
+        all = all();
+        allBefore = Map.copyOf(all);
+        all.clear();
+        keys.forEach(key -> all.put(key.getName(), key));
         before = Minecraft.getInstance();
         instance().set(null, game);
     }
 
-    static void load() {
+    static void load() throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        if (VERSION.equals("26.1.2")) {
+            GameObjects.set(BuiltInRegistries.ITEM.wrapAsHolder(Items.DIAMOND), "components", DataComponentMap.EMPTY);
+        }
     }
 
     void window(int width, int height, int framebufferWidth, int framebufferHeight, int guiWidth, int guiHeight)
@@ -87,10 +110,14 @@ final class FakeMinecraft implements AutoCloseable {
 
     LocalPlayer play() throws ReflectiveOperationException {
         LocalPlayer player = GameObjects.withoutConstructor(LocalPlayer.class);
+        GameObjects.set(player, "abilities", new Abilities());
+        GameObjects.set(player, "attributes", new AttributeMap(Player.createAttributes().build()));
         GameObjects.set(game, "player", player);
+        GameObjects.set(game, "level", GameObjects.withoutConstructor(ClientLevel.class));
         GameObjects.set(game, "gameMode", GameObjects.withoutConstructor(MultiPlayerGameMode.class));
         GameRenderer renderer = GameObjects.withoutConstructor(GameRenderer.class);
         GameObjects.set(renderer, "minecraft", game);
+        GameObjects.set(renderer, "mainCamera", GameObjects.withoutConstructor(Camera.class));
         GameObjects.set(game, "gameRenderer", renderer);
         return player;
     }
@@ -150,6 +177,15 @@ final class FakeMinecraft implements AutoCloseable {
         instance().set(null, before);
         KeyRoutesAccessor.vitaminmcp$routes().clear();
         KeyRoutesAccessor.vitaminmcp$routes().putAll(routes);
+        all.clear();
+        all.putAll(allBefore);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, KeyMapping> all() throws ReflectiveOperationException {
+        Field all = KeyMapping.class.getDeclaredField("ALL");
+        all.setAccessible(true);
+        return (Map<String, KeyMapping>) all.get(null);
     }
 
     private static Field instance() throws ReflectiveOperationException {

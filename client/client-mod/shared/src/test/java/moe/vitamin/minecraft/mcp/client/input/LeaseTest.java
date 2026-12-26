@@ -77,6 +77,50 @@ class LeaseTest {
     }
 
     @Test
+    void aStopByThePersonHoldsForEveryoneForAMinute() {
+        assertFalse(lease.stop());
+        take("a");
+        assertTrue(lease.stop());
+        lease.ran(60_000);
+        assertNull(lease.holder());
+        for (String holder : new String[] {"a", "b"}) {
+            assertEquals("cancelled", refusal(holder).code());
+            assertTrue(refusal(holder).getMessage().contains("for 60 more seconds"), refusal(holder).getMessage());
+        }
+        nanos.addAndGet(60 * SECOND);
+        assertEquals("cancelled", refusal("a").code());
+        assertFalse(refusal("a").getMessage().contains("holder"), refusal("a").getMessage());
+        take("b");
+    }
+
+    @Test
+    void aStopCountsUntilFiveSecondsAfterTheRun() {
+        take("a");
+        lease.ran(0);
+        nanos.addAndGet(5 * SECOND - 1);
+        assertTrue(lease.stop());
+        assertEquals("cancelled", refusal("b").code());
+        nanos.addAndGet(60 * SECOND);
+        assertFalse(lease.stop());
+        assertEquals("cancelled", refusal("a").code());
+        take("b");
+        lease.end("b");
+        lease.ran(0);
+        nanos.addAndGet(5 * SECOND);
+        assertFalse(lease.stop());
+        take("c");
+    }
+
+    @Test
+    void aReleaseByTheCallerStopsOnlyThatHolder() {
+        take("a");
+        lease.end("a");
+        lease.ran(0);
+        assertNull(lease.stopped());
+        take("b");
+    }
+
+    @Test
     void remembersTheLastSixtyFour() {
         lease.end("first");
         lease.end("again");

@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class BookFieldTest {
 
     @BeforeAll
-    static void loadTheGame() {
+    static void loadTheGame() throws ReflectiveOperationException {
         FakeMinecraft.load();
     }
 

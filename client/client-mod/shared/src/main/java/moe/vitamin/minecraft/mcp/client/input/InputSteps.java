@@ -1,10 +1,9 @@
 package moe.vitamin.minecraft.mcp.client.input;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.ActStep;
@@ -18,7 +17,6 @@ final class InputSteps {
 
     private final Hands hands;
     private final InputOrder order;
-    private final Map<String, String> keys = new HashMap<>();
     private final Set<String> held = new LinkedHashSet<>();
 
     private int ticks = -1;
@@ -36,11 +34,9 @@ final class InputSteps {
                 default -> null;
             };
             if (name != null) {
-                keys.put(name, hands.key(name));
+                hands.requireKnown(name);
             }
         }
-        keys.putIfAbsent(ActStep.LEFT_CLICK, ActStep.LEFT_CLICK);
-        KeyPlan.check(order.steps(), keys::get, hands::modifier);
     }
 
     void tick() {
@@ -89,7 +85,7 @@ final class InputSteps {
     }
 
     private String bound(String name) {
-        String key = keys.get(name);
+        String key = hands.key(name);
         if (key == null) {
             throw new Refusal(ClientError.INPUT_IGNORED,
                     "No key is bound to " + name + " in this game's controls, so it cannot be pressed.");
@@ -110,6 +106,13 @@ final class InputSteps {
     private List<String> press(List<String> modifiers, String key) {
         List<String> pressed = new ArrayList<>(modifiers.stream().map(hands::modifier).toList());
         pressed.add(key);
+        Set<String> all = new HashSet<>(held);
+        for (String next : pressed) {
+            if (!all.add(next)) {
+                throw new Refusal(ClientError.INPUT_IGNORED,
+                        next + " is already held down, so the game would not notice that it is pressed again.");
+            }
+        }
         pressed.forEach(this::press);
         return pressed;
     }
@@ -169,7 +172,10 @@ final class InputSteps {
                 case ActStep.BROKEN -> broken(over);
                 case null, default -> {
                     if (over) {
+                        hands.requireRelease(pressed.getLast());
                         release(pressed);
+                    } else {
+                        hands.requireInput();
                     }
                     yield over;
                 }
@@ -183,6 +189,7 @@ final class InputSteps {
                             + "\" is still open after " + step.ticks() + " ticks. The game may have refused what was "
                             + "entered, or a list of suggestions took the key.");
                 }
+                hands.requireInput();
                 return false;
             }
             release(pressed);
@@ -203,6 +210,7 @@ final class InputSteps {
                             + step.ticks() + " ticks.");
                 }
                 if (!gone) {
+                    hands.requireInput();
                     return false;
                 }
                 release(pressed);
@@ -238,7 +246,7 @@ final class InputSteps {
             hands.requireInput();
             hands.requirePress(step.key(), key, null);
             at = hands.pointed();
-            press(key);
+            press(List.of(), key);
             return true;
         }
     }
@@ -253,7 +261,13 @@ final class InputSteps {
 
         @Override
         boolean advance() {
-            release(bound(step.key()));
+            String key = bound(step.key());
+            if (!held.contains(key)) {
+                throw new Refusal(ClientError.INPUT_IGNORED,
+                        step.key() + " is bound to another key than when it was pressed.");
+            }
+            hands.requireRelease(key);
+            release(key);
             return true;
         }
     }
@@ -344,7 +358,13 @@ final class InputSteps {
 
         @Override
         boolean advance() {
-            return ticks >= over;
+            if (ticks >= over) {
+                return true;
+            }
+            if (!held.isEmpty()) {
+                hands.requireInput();
+            }
+            return false;
         }
     }
 
@@ -361,6 +381,7 @@ final class InputSteps {
         @Override
         boolean advance() {
             if (pressed != null) {
+                hands.requireRelease(pressed.getLast());
                 release(pressed);
                 return true;
             }
@@ -410,6 +431,9 @@ final class InputSteps {
                 return false;
             }
             hands.requireWidget(step.label());
+            if (hands.clickedJustNow(ActStep.LEFT_CLICK)) {
+                return false;
+            }
             at = new ActTarget(null, null, null, null, null, step.label());
             pressed = press(List.of(), ActStep.LEFT_CLICK);
             return false;

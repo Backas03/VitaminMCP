@@ -12,26 +12,37 @@ final class Lease {
 
     static final int REMEMBERED = 64;
 
+    private static final long STOPPED_NANOS = TimeUnit.SECONDS.toNanos(60);
+    private static final long LATE_STOP_NANOS = TimeUnit.SECONDS.toNanos(5);
+
     private final LongSupplier nanos;
     private final Set<String> ended = new LinkedHashSet<>();
 
     private String holder;
     private boolean running;
     private long until;
+    private String last;
+    private long lastEnd;
+    private boolean stopped;
+    private long stoppedUntil;
 
     Lease(LongSupplier nanos) {
         this.nanos = nanos;
     }
 
     void take(String by, long latestEnd) {
+        Refusal stop = stopped();
+        if (stop != null) {
+            throw stop;
+        }
         if (ended.contains(by)) {
-            throw new Refusal(ClientError.CANCELLED, "This holder was stopped, by its caller or by the person at the "
-                    + "game, so it presses nothing more. Take a new holder only if you are meant to go on.");
+            throw new Refusal(ClientError.CANCELLED, "These controls were stopped, by the caller or by the person at "
+                    + "the game. Ask the person at the game before you go on.");
         }
         if (holder() != null && (running || !holder.equals(by))) {
             throw new Refusal(ClientError.BUSY, (holder.equals(by)
                     ? "An earlier request of this holder is still running, for up to "
-                    : "Another caller holds the controls for up to ") + secondsLeft() + " more seconds.");
+                    : "Another caller holds the controls for up to ") + seconds(until) + " more seconds.");
         }
         holder = by;
         running = true;
@@ -40,7 +51,9 @@ final class Lease {
 
     void ran(int holdMillis) {
         running = false;
-        until = nanos.getAsLong() + TimeUnit.MILLISECONDS.toNanos(holdMillis);
+        last = holder;
+        lastEnd = nanos.getAsLong();
+        until = lastEnd + TimeUnit.MILLISECONDS.toNanos(holdMillis);
         if (ended.contains(holder)) {
             holder = null;
         }
@@ -63,6 +76,27 @@ final class Lease {
         return running;
     }
 
+    boolean stop() {
+        String stopping = holder();
+        if (stopping == null && last != null && nanos.getAsLong() - lastEnd < LATE_STOP_NANOS) {
+            stopping = last;
+        }
+        if (stopping == null) {
+            return false;
+        }
+        stopped = true;
+        stoppedUntil = nanos.getAsLong() + STOPPED_NANOS;
+        end(stopping);
+        return true;
+    }
+
+    Refusal stopped() {
+        stopped = stopped && nanos.getAsLong() - stoppedUntil < 0;
+        return stopped ? new Refusal(ClientError.CANCELLED, "The person at the game pressed Esc to stop this, and "
+                + "nothing is pressed for " + seconds(stoppedUntil) + " more seconds. Ask that person before you go "
+                + "on, also after that time.") : null;
+    }
+
     String holder() {
         if (holder != null && !running && nanos.getAsLong() - until >= 0) {
             holder = null;
@@ -70,8 +104,8 @@ final class Lease {
         return holder;
     }
 
-    private long secondsLeft() {
-        long millis = TimeUnit.NANOSECONDS.toMillis(until - nanos.getAsLong());
+    private long seconds(long end) {
+        long millis = TimeUnit.NANOSECONDS.toMillis(end - nanos.getAsLong());
         return Math.max(1, (millis + 999) / 1000);
     }
 }

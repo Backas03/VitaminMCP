@@ -4,10 +4,14 @@ import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(KeyboardHandler.class)
 public interface KeyboardHandlerInvoker {
+
+    @Accessor("debugCrashKeyTime")
+    void vitaminmcp$crashKeyHeldSince(long millis);
 
     @Invoker("keyPress")
     void vitaminmcp$keyPress(long window, int action, KeyEvent event);
