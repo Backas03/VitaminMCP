@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "moe.vitamin.minecraft.mcp"
-version = "3.2.3"
+version = "4.0.0"
 
 repositories {
     mavenCentral()
