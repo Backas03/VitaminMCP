@@ -30,6 +30,10 @@ final class ActCalls {
         return action("click_slot", "slot", slot, "click", click);
     }
 
+    static Map<String, Object> scroll(double amount) {
+        return action("scroll", "amount", amount);
+    }
+
     static Map<String, Object> closeMenu() {
         return action("close_menu");
     }

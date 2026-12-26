@@ -312,7 +312,7 @@ final class SmokeMain {
                 client -> new RealDesktop(() -> client.process() == null
                         ? Stream.empty()
                         : client.process().toHandle().descendants()),
-                plan.linux() ? new XdotoolHands() : null, trap, plan, TIMEOUTS,
+                plan.linux() ? new XdotoolHands() : null, trap, plan, ActAnswers.SHORTEST_LOCKOUT_SECONDS, TIMEOUTS,
                 new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
         try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
                 "server-a.log", List.of(), false)) {
@@ -353,6 +353,7 @@ final class SmokeMain {
         report.put("mc", settings.mc());
         report.put("checks", checks.results());
         report.put("failed", checks.failed());
+        report.put("skipped", checks.skipped());
         report.putAll(checks.notes());
         write(settings, report);
     }

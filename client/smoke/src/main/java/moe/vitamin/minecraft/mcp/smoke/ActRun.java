@@ -40,6 +40,7 @@ final class ActRun {
     private final Hands hands;
     private final LinkTrap trap;
     private final Plan plan;
+    private final int shortestLockout;
     private final SmokeRun.Timeouts timeouts;
     private final Scene.Patience patience;
     private final Checks checks = new Checks();
@@ -47,7 +48,7 @@ final class ActRun {
 
     ActRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path marker,
             Function<String, ModConfigFile> configs, Function<RunningClient, Desktop> desktops, Hands hands,
-            LinkTrap trap, Plan plan, SmokeRun.Timeouts timeouts, Scene.Patience patience) {
+            LinkTrap trap, Plan plan, int shortestLockout, SmokeRun.Timeouts timeouts, Scene.Patience patience) {
         this.spec = spec;
         this.launcher = launcher;
         this.servers = servers;
@@ -58,6 +59,7 @@ final class ActRun {
         this.hands = hands;
         this.trap = trap;
         this.plan = plan;
+        this.shortestLockout = shortestLockout;
         this.timeouts = timeouts;
         this.patience = patience;
     }
@@ -75,28 +77,43 @@ final class ActRun {
                 arrive(first, client);
                 ActStage stage = stage(first, serverLog, client, mcp, CLIENT);
                 ActChecks act = new ActChecks(stage, nonce);
+                ActHumanChecks human = new ActHumanChecks(stage, act, hands, shortestLockout);
                 checks.run("helloAndToolsOfferAct", act::listed);
                 basics(act);
-                cursor(stage, act, client);
-                if (!plan.full()) {
-                    return;
-                }
+                cursor(human, client);
                 full(act);
-                if (plan.linux()) {
-                    human(new ActHumanChecks(stage, act, hands));
+                human(human);
+                check(notFull(), "secondCallerGetsBusy", act::secondCallerIsBusy);
+                check(notFull(), "controlOffRefusesAndNamesTheModConfig", act::controlOffIsNamed);
+                check(noHuman(), "humanEscapeStopsTheActionAndLocksOutEveryHolder", human::escapeStopsAndLocksOut);
+                if (notFull() == null) {
+                    checks.run("readOnlyServer", () -> readOnly.during(site -> readOnly(first, site, client, mcp)));
+                } else {
+                    List.of("readOnlyServer", "readOnlyServerRefusesAndSaysReadOnly", "bothBlocksAreNamedAtOnce")
+                            .forEach(name -> checks.skip(name, notFull()));
                 }
-                checks.run("secondCallerGetsBusy", act::secondCallerIsBusy);
-                checks.run("controlOffRefusesAndNamesTheModConfig", act::controlOffIsNamed);
-                if (plan.linux()) {
-                    checks.run("humanEscapeStopsTheActionAndLocksOutEveryHolder",
-                            new ActHumanChecks(stage, act, hands)::escapeStopsAndLocksOut);
-                }
-                checks.run("readOnlyServer", () -> readOnly.during(site -> readOnly(first, site, client, mcp)));
             }
-            if (plan.full()) {
-                checks.run("reboundKeysRunTheSameScenario", () -> rebound(first, serverLog));
-            }
+            check(notFull(), "reboundKeysRunTheSameScenario", () -> rebound(first, serverLog));
         });
+    }
+
+    private String notFull() {
+        return plan.full() ? null : "only 1.21.8 on Linux and Windows runs the full plan";
+    }
+
+    private String noHuman() {
+        if (notFull() != null) {
+            return notFull();
+        }
+        return plan.linux() ? null : "a human at the game is imitated with xdotool, which is for Linux only";
+    }
+
+    private void check(String whyNot, String name, Checks.Body body) {
+        if (whyNot == null) {
+            checks.run(name, body);
+        } else {
+            checks.skip(name, whyNot);
+        }
     }
 
     private void basics(ActChecks act) {
@@ -108,42 +125,49 @@ final class ActRun {
         checks.run("lookReachesTheServer", act::look);
     }
 
-    private void cursor(ActStage stage, ActChecks act, RunningClient client) {
+    private void cursor(ActHumanChecks human, RunningClient client) {
         checks.run("actingWithoutFocusLeavesTheCursorAlone", () -> {
             try (Desktop desktop = desktops.apply(client)) {
-                new ActHumanChecks(stage, act, hands).cursorStaysWithoutFocus(desktop);
+                if (!human.cursorStaysWithoutFocus(desktop)) {
+                    checks.skip("actingWithoutFocusLeavesTheCursorAlone (a trapped cursor)",
+                            "the real pointer could not be moved before the action either");
+                }
             }
         });
     }
 
     private void full(ActChecks act) {
-        checks.run("packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
-        checks.run("shiftClickIsRecordedAsShiftLeft", act::shiftClick);
-        checks.run("signTextReachesTheServer", act::sign);
-        checks.run("dialogButtonReachesTheServer", act::dialog);
-        checks.run("breakBlockBreaksTheBlock", act::breaks);
-        checks.run("protectedBlockIsNotReportedBroken", act::protectedBlock);
-        checks.run("blockOutOfReachFails", act::farBlock);
-        checks.run("entityBehindAWallFails", act::entityBehindAWall);
-        checks.run("textWithoutAScreenIsIgnored", act::textWithoutAScreen);
-        checks.run("textWithAChestOpenIsIgnored", act::textInAChest);
-        checks.run("attackInTheSameTickAsAMissIsIgnored", act::attackInTheSameTick);
-        checks.run("attackThreeTicksAfterAMissLands", act::attackThreeTicksAfterAMiss);
-        checks.run("failedActionLeavesNoKeyDown", act::failureLeavesNoKeyDown);
-        checks.run("stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
-        checks.run("dropKeyWithAnItemOnTheCursorIsIgnored", act::dropWithAnItemOnTheCursor);
-        checks.run("linkDoesNotLeaveTheGame", () -> act.linkStaysInTheGame(trap, hands));
-        checks.run("controlTurnedOffStopsTheWalk", act::controlTurnedOffStops);
-        checks.run("deleteStopsTheActionAndReleasesKeys", act::deleteStops);
-        checks.run("cancelledToolCallStopsTheAction", act::cancelledCallStops);
+        check(notFull(), "packetMenuScenarioGetsThePluginsAnswer", act::packetMenuScenario);
+        check(notFull(), "shiftClickIsRecordedAsShiftLeft", act::shiftClick);
+        check(notFull(), "signTextReachesTheServer", act::sign);
+        check(notFull(), "dialogButtonReachesTheServer", act::dialog);
+        check(notFull(), "breakBlockBreaksTheBlock", act::breaks);
+        check(notFull(), "protectedBlockIsNotReportedBroken", act::protectedBlock);
+        check(notFull(), "blockOutOfReachFails", act::farBlock);
+        check(notFull(), "entityBehindAWallFails", act::entityBehindAWall);
+        check(notFull(), "textWithoutAScreenIsIgnored", act::textWithoutAScreen);
+        check(notFull(), "textWithAChestOpenIsIgnored", act::textInAChest);
+        check(notFull(), "attackInTheSameTickAsAMissIsIgnored", act::attackInTheSameTick);
+        check(notFull(), "attackThreeTicksAfterAMissLands", act::attackThreeTicksAfterAMiss);
+        check(notFull(), "failedActionLeavesNoKeyDown", act::failureLeavesNoKeyDown);
+        check(notFull(), "stackPickedUpByOneCallLandsInAnotherSlot", act::stackMovesBetweenSlots);
+        check(notFull(), "dropKeyWithAnItemOnTheCursorIsIgnored", act::dropWithAnItemOnTheCursor);
+        check(notFull(), "linkDoesNotLeaveTheGame", () -> act.linkStaysInTheGame(trap, hands));
+        if (notFull() == null && trap == null) {
+            checks.skip("linkDoesNotLeaveTheGame (the system's opener)",
+                    "there is no stand-in for it outside Linux, so only the mod's refusal was checked");
+        }
+        check(notFull(), "controlTurnedOffStopsTheWalk", act::controlTurnedOffStops);
+        check(notFull(), "deleteStopsTheActionAndReleasesKeys", act::deleteStops);
+        check(notFull(), "cancelledToolCallStopsTheAction", act::cancelledCallStops);
     }
 
     private void human(ActHumanChecks human) {
-        checks.run("slotOffTheScreenFails", human::slotOffTheScreen);
-        checks.run("slotUnderTheRecipeBookFails", human::slotUnderTheRecipeBook);
-        checks.run("clickOnADownscaledNumberedPictureHitsTheSlot", human::downscaledPicture);
-        checks.run("heldShiftLeavesAPlainClickPlain", human::heldShift);
-        checks.run("heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter", human::heldWalkKey);
+        check(noHuman(), "slotOffTheScreenFails", human::slotOffTheScreen);
+        check(noHuman(), "slotUnderTheRecipeBookFails", human::slotUnderTheRecipeBook);
+        check(noHuman(), "clickOnADownscaledNumberedPictureHitsTheSlot", human::downscaledPicture);
+        check(noHuman(), "heldShiftLeavesAPlainClickPlain", human::heldShift);
+        check(noHuman(), "heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter", human::heldWalkKey);
     }
 
     private void readOnly(DiagnoseRun.Site first, DiagnoseRun.Site site, RunningClient client, Mcp mcp) {

@@ -31,6 +31,14 @@ final class XdotoolHands implements Hands {
     }
 
     @Override
+    public void click(int x, int y) {
+        String window = window();
+        run("mousemove", "--window", window, Integer.toString(x + 3), Integer.toString(y + 3));
+        run("mousemove", "--window", window, Integer.toString(x), Integer.toString(y));
+        run("click", "1");
+    }
+
+    @Override
     public void resizeGame(int width, int height) {
         run("windowsize", window(), Integer.toString(width), Integer.toString(height));
     }

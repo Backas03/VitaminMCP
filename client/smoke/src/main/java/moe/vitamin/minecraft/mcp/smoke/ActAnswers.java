@@ -26,6 +26,7 @@ final class ActAnswers {
     static final String CURSOR_FULL = "cursor holds an item";
     static final String LINK = "tried to open a link outside the game";
     static final String PERSON = "person at the game";
+    static final int SHORTEST_LOCKOUT_SECONDS = 50;
     static final int LONGEST_LOCKOUT_SECONDS = 60;
     private static final Pattern SECONDS = Pattern.compile("(\\d+) (?:more )?seconds?");
 

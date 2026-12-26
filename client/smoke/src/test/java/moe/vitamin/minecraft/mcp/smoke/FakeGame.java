@@ -47,6 +47,12 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         LOOK_DOES_NOT_TURN,
         FAILURE_LEAVES_THE_WALK_KEY,
         FAILURE_LEAVES_SNEAK,
+        FAILURE_LEAVES_THE_ATTACK_KEY,
+        NOTHING_WALKS_BEFORE_THE_FAILURE,
+        THE_HUMANS_SHIFT_NEVER_ARRIVES,
+        A_SHIFT_LET_GO_COMES_BACK,
+        A_WALK_KEY_LET_GO_COMES_BACK,
+        THE_LOCKOUT_IS_TOO_SHORT,
         CURSOR_JUMPS,
         OFF_SCREEN_SLOT_IS_CLICKED,
         COVERED_SLOT_IS_CLICKED,
@@ -86,6 +92,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     private boolean humanWalks;
     private boolean humanShift;
     private boolean sneakStuck;
+    private boolean attackStuck;
+    private boolean shiftLetGo;
+    private boolean walkLetGo;
     private boolean marked;
     private boolean wall;
     private boolean villager;
@@ -190,10 +199,15 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         List<Map<String, Object>> actions = Json.array(arguments.get("steps")).stream().map(Json::object).toList();
         boolean walks = actions.getFirst().get("action").equals("press_key");
         boolean waits = actions.getFirst().get("action").equals("wait_ticks");
+        boolean pauses = !walks && !waits
+                && actions.stream().anyMatch(action -> "wait_ticks".equals(action.get("action")));
         if (walks) {
             toolWalks = true;
         }
-        acting = waits;
+        if (pauses) {
+            act(actions.subList(0, 1));
+        }
+        acting = waits || pauses;
         return new Pending() {
 
             private Reply answer;
@@ -201,7 +215,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
 
             @Override
             public boolean done() {
-                if (waits) {
+                if (waits || pauses) {
                     return answer != null;
                 }
                 if (++asked > 1) {
@@ -217,8 +231,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             @Override
             public Reply await() {
                 if (answer == null) {
-                    answer = walks ? text(Map.of()) : act(actions);
-                    acting = false;
+                    answer = walks ? text(Map.of()) : act(pauses ? actions.subList(1, actions.size()) : actions);
+                    ended();
                 }
                 return answer;
             }
@@ -227,9 +241,18 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             public void cancel() {
                 if (!has(Fault.CANCEL_IS_IGNORED)) {
                     toolWalks = false;
+                    ended();
                 }
             }
         };
+    }
+
+    private void ended() {
+        acting = false;
+        humanShift |= shiftLetGo && has(Fault.A_SHIFT_LET_GO_COMES_BACK);
+        humanWalks |= walkLetGo && has(Fault.A_WALK_KEY_LET_GO_COMES_BACK);
+        shiftLetGo = false;
+        walkLetGo = false;
     }
 
     private static Reply text(Object value) {
@@ -266,6 +289,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         if (holder != null && !has(Fault.SECOND_CALLER_ACTS)) {
             return error("busy: another caller holds the controls");
         }
+        toolWalks = false;
         int attacks = 0;
         for (Map<String, Object> action : actions) {
             Reply refused = perform(action, attacks);
@@ -394,6 +418,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 int slot = has(Fault.CLICK_AT_MISSES) ? 14 : ActChecks.BUY;
                 logged("click MarkerClient slot=" + slot + " type=LEFT");
             }
+            case "scroll" -> hotbar += has(Fault.SCROLL_DOES_NOTHING) ? 0 : 1;
             case "wait_ticks" -> {
             }
             default -> throw new AssertionError(action);
@@ -436,7 +461,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     }
 
     private String lockout() {
-        return "The person at the game pressed Esc. Ask the person at the game. 2 more seconds.";
+        return "The person at the game pressed Esc. Ask the person at the game. "
+                + (has(Fault.THE_LOCKOUT_IS_TOO_SHORT) ? 1 : 2) + " more seconds.";
     }
 
     private Reply click(int slot, String button) {
@@ -497,11 +523,15 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             return new ClientControl.Response(409,
                     Json.write(Map.of("error", "cancelled", "message", lockout())));
         }
+        toolWalks = false;
+        boolean forward = false;
         for (Object element : Json.array(request.get("steps"))) {
             Map<String, Object> step = Json.object(element);
             switch ((String) step.get("type")) {
-                case "scroll" -> hotbar += has(Fault.SCROLL_DOES_NOTHING) ? 0 : 1;
+                case "down" -> forward |= "key.forward".equals(step.get("key"));
+                case "wait" -> walked += forward && !has(Fault.NOTHING_WALKS_BEFORE_THE_FAILURE) ? 0.3 : 0;
                 case "text" -> {
+                    attackStuck = has(Fault.FAILURE_LEAVES_THE_ATTACK_KEY);
                     toolWalks = has(Fault.FAILURE_LEAVES_THE_WALK_KEY);
                     sneakStuck = has(Fault.FAILURE_LEAVES_SNEAK);
                     return refusal(409, "input_ignored");
@@ -676,6 +706,11 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         for (String command : commands) {
             if (command.startsWith("setblock ")) {
                 blocks.remove("broken");
+                if (command.endsWith("minecraft:dirt")) {
+                    blocks.add("dirt");
+                } else if (command.startsWith("setblock 0 151 2 ")) {
+                    blocks.remove("dirt");
+                }
                 if (command.contains("chest")) {
                     blocks.add("chest");
                     chest.clear();
@@ -693,7 +728,10 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             } else if (command.startsWith("fill -6 150 -6")) {
                 wall = false;
                 blocks.clear();
+                walked = 0;
                 yaw = 0;
+            } else if (command.startsWith("tp ")) {
+                walked = 0;
             } else if (command.startsWith("dialog clear")) {
                 dialogOpen = false;
                 if ("vmcp".equals(screen)) {
@@ -724,6 +762,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
 
     @Override
     public void awaitTicks(int ticks) {
+        if (ticks == 40 && attackStuck) {
+            blocks.add("broken");
+        }
     }
 
     @Override
@@ -743,13 +784,22 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
         if (condition.contains("y_rotation")) {
             return yaw == -90;
         }
-        return true;
+        if (condition.startsWith("block 0 151 2 minecraft:dirt")) {
+            return blocks.contains("dirt") && !blocks.contains("broken");
+        }
+        if (condition.startsWith("block 0 151 2 minecraft:sponge")) {
+            return blocks.contains("sponge") && !blocks.contains("broken");
+        }
+        throw new AssertionError("no such condition in the fake game: " + condition);
     }
 
     @Override
     public String whereIs(String player) {
         boolean walking = toolWalks || humanWalks && (!acting || has(Fault.HUMAN_WALK_LEAKS));
         walked += walking ? 1.5 : 0;
+        if (blocks.contains("dirt")) {
+            walked = Math.min(walked, 1.2);
+        }
         return "has the following entity data: [0.5d, 150.0d, " + walked + "d]";
     }
 
@@ -770,12 +820,17 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
 
     @Override
     public void up(String key) {
+        shiftLetGo |= acting && humanShift && key.equals("shift");
+        walkLetGo |= acting && humanWalks && key.equals("w");
         humanWalks &= !key.equals("w");
         humanShift &= !key.equals("shift");
     }
 
     @Override
     public synchronized void tap(String key) {
+        if (!acting && (key.equals("1") || key.equals("2"))) {
+            hotbar = Integer.parseInt(key) - 1;
+        }
         if (key.equals("Escape") && !has(Fault.ESCAPE_IS_IGNORED)) {
             toolWalks = false;
             cancelling = latestHolder;
@@ -788,6 +843,13 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
             screen = null;
         }
         tabbed = key.equals("Tab");
+    }
+
+    @Override
+    public void click(int x, int y) {
+        int slot = (x - 400) / 36 + (y - 200) / 36 * 9;
+        boolean shift = humanShift && !has(Fault.THE_HUMANS_SHIFT_NEVER_ARRIVES);
+        logged("click MarkerClient slot=" + slot + " type=" + (shift ? "SHIFT_LEFT" : "LEFT"));
     }
 
     @Override
