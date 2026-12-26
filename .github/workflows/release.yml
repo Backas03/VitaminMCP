@@ -23,9 +23,7 @@ on:
         type: string
 
 permissions:
-  actions: read
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   VERSION: ${{ inputs.version || github.ref_name }}
@@ -36,6 +34,9 @@ jobs:
   proof:
     name: Find the Client run that passed this commit
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -92,7 +93,7 @@ jobs:
         working-directory: client/client-mod
         run: |
           set -euo pipefail
-          JAVA_HOME="$JAVA_HOME_25_X64" ./gradlew assemble --no-daemon
+          JAVA_HOME="$JAVA_HOME_25_X64" bash ../../release-tools/client/ci/retry-downloads.sh ./gradlew assemble --no-daemon
 
       - name: Name each jar after its Minecraft version
         if: steps.mods.outputs.count != '0'
@@ -231,6 +232,9 @@ jobs:
   release:
     needs: [build-runners, build-client-mods]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
       # The released source, not the branch. A dispatch runs this file from the default branch,

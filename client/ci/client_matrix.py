@@ -11,6 +11,14 @@ CHECKS = ["capture", "control", "attach", "refusals", "pairing", "diagnose", "ac
 PICTURES = ["capture", "control", "attach"]
 OTHER_SYSTEMS_VERSIONS = ["1.21.8", "26.1.2"]
 PRODUCT = "1.21.8"
+FIXED_JOBS = [
+    "Look for client changes",
+    "Jars the game jobs drive",
+    "Judge and driver tests",
+    "Contract tests on Windows",
+    "Build the client mod jars",
+    "Client gate",
+]
 
 
 class Refused(Exception):
@@ -22,10 +30,17 @@ def order(version):
 
 
 def versions(root):
-    folders = Path(root) / "client/client-mod/versions"
-    if not folders.is_dir():
+    mod = Path(root) / "client/client-mod"
+    if not mod.is_dir():
         return []
-    return sorted((f.name for f in folders.iterdir() if (f / "gradle.properties").is_file()), key=order)
+    folders = mod / "versions"
+    found = [f for f in folders.iterdir() if f.is_dir()] if folders.is_dir() else []
+    if not found:
+        raise Refused(f"{mod} has no version folder")
+    broken = sorted(f.name for f in found if not (f / "gradle.properties").is_file())
+    if broken:
+        raise Refused(f"no gradle.properties in the version folder {', '.join(broken)}")
+    return sorted((f.name for f in found), key=order)
 
 
 def runs(system, mc, check):
@@ -60,6 +75,12 @@ def smoke(root, full, os=None, mc=None, checks=None, shards=None):
 
 def mods(root):
     return [{"mc": version, "cache": version in BASE} for version in versions(root)]
+
+
+def expected_jobs(root):
+    return (FIXED_JOBS
+            + [f"Mod tests {entry['mc']}" for entry in mods(root)]
+            + [f"{e['check']} {e['mc']} on {e['os']} ({e['shard']})" for e in smoke(root, full=True)])
 
 
 def read(root, name):
@@ -97,17 +118,19 @@ def chosen(name):
 
 
 def main(root="."):
-    for difference in differences(root):
-        print(f"::warning::{difference}", file=sys.stderr)
-    found = problems(root)
-    for problem in found:
-        print(f"::error::{problem}", file=sys.stderr)
-    if found:
-        return 1
-    event = os.environ.get("GITHUB_EVENT_NAME", "")
-    full = event == "workflow_dispatch" or (event == "push" and os.environ.get("GITHUB_REF") == "refs/heads/master")
     try:
-        entries = smoke(root, full, chosen("WANTED_OS"), chosen("WANTED_MC"), chosen("WANTED_CHECK"), chosen("WANTED_SHARDS"))
+        for difference in differences(root):
+            print(f"::warning::{difference}", file=sys.stderr)
+        found = problems(root)
+        for problem in found:
+            print(f"::error::{problem}", file=sys.stderr)
+        if found:
+            return 1
+        event = os.environ.get("GITHUB_EVENT_NAME", "")
+        full = (event == "workflow_dispatch"
+                or (event == "push" and os.environ.get("GITHUB_REF") == "refs/heads/master"))
+        entries = smoke(root, full, chosen("WANTED_OS"), chosen("WANTED_MC"), chosen("WANTED_CHECK"),
+                        chosen("WANTED_SHARDS"))
     except (Refused, ValueError) as refused:
         print(f"::error::{refused}", file=sys.stderr)
         return 1

@@ -1,4 +1,5 @@
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -19,13 +20,6 @@ ASSETS = [
     "runners/bot-runner-win-x64.exe",
     "assets/bot-runner-viewer-win-x64.tgz",
 ]
-FIXED_JOBS = [
-    "Look for client changes",
-    "Jars the game jobs drive",
-    "Judge and driver tests",
-    "Contract tests on Windows",
-    "Client gate",
-]
 TEST_PLUGIN = "moe/vitamin/minecraft/mcp/testplugin/"
 
 
@@ -44,18 +38,21 @@ def collect(root, tag, out):
         built = [f for f in libs.glob("*.jar") if not f.stem.endswith(("-sources", "-dev"))]
         if len(built) != 1:
             raise Refused(f"expected one mod jar for {version} in {libs}, found {[f.name for f in built]}")
-        require_version(built[0], tag)
+        require_version(built[0], tag, version)
         out.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(built[0], out / mod_jar(version))
 
 
-def require_version(jar, tag):
+def require_version(jar, tag, minecraft):
     with zipfile.ZipFile(jar) as archive:
         if "fabric.mod.json" not in archive.namelist():
             raise Refused(f"{jar.name} is not a Fabric mod")
-        found = json.loads(archive.read("fabric.mod.json"))["version"]
-    if found != tag:
-        raise Refused(f"{jar.name} is version {found}, the release is {tag}")
+        mod = json.loads(archive.read("fabric.mod.json"))
+    if mod["version"] != tag:
+        raise Refused(f"{jar.name} is version {mod['version']}, the release is {tag}")
+    accepts = mod.get("depends", {}).get("minecraft")
+    if accepts != minecraft:
+        raise Refused(f"{jar.name} is named for Minecraft {minecraft} and accepts {accepts}")
 
 
 def no_test_plugin(dist):
@@ -72,13 +69,14 @@ def no_test_plugin(dist):
 
 def check(root, tag, dist):
     dist = Path(dist)
-    expected = [mod_jar(version) for version in client_matrix.versions(root)]
+    versions = client_matrix.versions(root)
+    expected = [mod_jar(version) for version in versions]
     folder = dist / "client-mods"
     found = sorted(f.name for f in folder.iterdir()) if folder.is_dir() else []
     if sorted(expected) != found:
         raise Refused(f"the mod folders ask for {sorted(expected)}, the release has {found}")
-    for name in expected:
-        require_version(folder / name, tag)
+    for version, name in zip(versions, expected):
+        require_version(folder / name, tag, version)
     assets = ASSETS + [f"client-mods/{name}" for name in expected]
     missing = [asset for asset in assets if not (dist / asset).is_file()]
     if missing:
@@ -88,9 +86,16 @@ def check(root, tag, dist):
 
 
 def expected_jobs(root):
-    return (FIXED_JOBS
-            + [f"Mod tests {entry['mc']}" for entry in client_matrix.mods(root)]
-            + [f"{e['check']} {e['mc']} on {e['os']} ({e['shard']})" for e in client_matrix.smoke(root, full=True)])
+    file = Path(root) / "client/ci/client_matrix.py"
+    if not file.is_file():
+        raise Refused(f"the released source has the client mod and no {file}")
+    spec = importlib.util.spec_from_file_location("released_client_matrix", file)
+    released = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(released)
+    try:
+        return released.expected_jobs(root)
+    except released.Refused as refused:
+        raise Refused(str(refused))
 
 
 def jobs_of(repo, run, fetch):
@@ -157,7 +162,7 @@ def main(arguments):
             print("\n".join(check(given.root, given.version, given.dist)))
         else:
             no_test_plugin(given.dist)
-    except Refused as refused:
+    except (Refused, client_matrix.Refused) as refused:
         print(f"::error::{refused}", file=sys.stderr)
         return 1
     return 0

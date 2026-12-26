@@ -45,6 +45,18 @@ class Matrix(unittest.TestCase):
     def test_a_tree_without_the_mod_has_no_versions(self):
         self.assertEqual([], client_matrix.versions(self.root))
 
+    def test_refuses_a_mod_without_any_version_folder(self):
+        (Path(self.root) / "client/client-mod/versions").mkdir(parents=True)
+        with self.assertRaisesRegex(client_matrix.Refused, "no version folder"):
+            client_matrix.versions(self.root)
+
+    def test_refuses_a_version_folder_without_gradle_properties(self):
+        tree(self.root, ["1.21.8"])
+        (Path(self.root) / "client/client-mod/versions/1.21.9").mkdir()
+        with self.assertRaisesRegex(client_matrix.Refused, "1.21.9"):
+            client_matrix.versions(self.root)
+        self.assertEqual(1, client_matrix.main(self.root))
+
     def test_runs_act_and_the_pictures_on_linux_for_every_folder(self):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=True)
