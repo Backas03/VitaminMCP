@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,12 +46,31 @@ class TerrainChurnTest {
         }
     }
 
-    private void stopBeingReadyFrom(int change) {
+    private void onChange(int change, Runnable action) {
         AtomicInteger changes = new AtomicInteger();
         transport.onCommand = command -> {
-            if (command.startsWith(firstChangedLine()) && changes.incrementAndGet() >= change) {
-                client.terrainReady = false;
+            if (command.startsWith(firstChangedLine()) && changes.incrementAndGet() == change) {
+                action.run();
             }
+        };
+    }
+
+    private void stopBeingReadyFrom(int change) {
+        onChange(change, () -> client.terrainReady = false);
+    }
+
+    private static boolean clearsTheHeavyBlocks(String command) {
+        return command.startsWith("fill " + TerrainChurn.WEST + " " + TerrainChurn.SECTION_FLOORS.getFirst() + " ")
+                && command.endsWith(" minecraft:air");
+    }
+
+    private void failClearing() {
+        Consumer<String> before = transport.onCommand;
+        transport.onCommand = command -> {
+            if (clearsTheHeavyBlocks(command)) {
+                throw new SmokeException("the server is gone");
+            }
+            before.accept(command);
         };
     }
 
@@ -102,15 +122,68 @@ class TerrainChurnTest {
         assertEquals(TerrainChurn.CYCLES, cycles.size());
         for (Object cycle : cycles) {
             Map<String, Object> entry = Json.object(cycle);
-            assertTrue(entry.containsKey("millisUntilReady") && entry.containsKey("changeMillis"),
+            assertTrue(entry.containsKey("millisWaited") && entry.containsKey("changeMillis"),
                     entry.toString());
             assertTrue((long) entry.get("framesDuringChanges") > 0, entry.toString());
         }
     }
 
     @Test
+    void passesWhenTheTerrainIsSlowButFinishes() throws IOException {
+        onChange(TerrainChurn.TICKS_PER_CYCLE,
+                () -> client.unreadyStates.set(TerrainChurn.TICKS_PER_CYCLE + 20));
+        churn(Duration.ofSeconds(30));
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        assertTrue((int) first.get("framesNotReady") >= 10, first.toString());
+    }
+
+    @Test
+    void saysTheClientIsTooSlowWhenItHardlyDrawsAFrame() {
+        onChange(1, () -> {
+            client.framesPerState = 0;
+            client.terrainReady = false;
+        });
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofMillis(500)));
+        assertTrue(failure.getMessage().startsWith(
+                "the client draws too slowly to judge the terrain after cycle 1: only "), failure.getMessage());
+    }
+
+    @Test
+    void recordsTheFramesOfTheWaitThatFailed() {
+        onChange(1, () -> {
+            client.framesPerState = 100;
+            client.terrainReady = false;
+        });
+        assertThrows(SmokeException.class, () -> churn(Duration.ofMillis(500)));
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        assertTrue((long) first.get("framesWaited") >= TerrainChurn.FRAMES_TO_JUDGE, first.toString());
+        assertTrue((int) first.get("framesNotReady") > 0, first.toString());
+    }
+
+    @Test
+    void keepsTheFirstReasonWhenCleaningUpFailsToo() {
+        stopBeingReadyFrom(1);
+        failClearing();
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofMillis(500)));
+        assertTrue(failure.getMessage().contains("after cycle 1"), failure.getMessage());
+        assertEquals("the server is gone", failure.getSuppressed()[0].getMessage());
+        assertTrue(batches.getLast().getFirst().endsWith(" minecraft:air"), batches.getLast().toString());
+        assertEquals(TerrainChurn.SECTION_FLOORS.size() * 3, batches.getLast().size());
+    }
+
+    @Test
+    void reportsAFailedCleanUpWhenNothingElseFailed() {
+        failClearing();
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(5)));
+        assertEquals("the server is gone", failure.getMessage());
+    }
+
+    @Test
     void namesTheCycleAfterWhichTheTerrainNeverFinishes() {
-        stopBeingReadyFrom(2 * TerrainChurn.TICKS_PER_CYCLE + 1);
+        onChange(2 * TerrainChurn.TICKS_PER_CYCLE + 1, () -> {
+            client.framesPerState = 100;
+            client.terrainReady = false;
+        });
         SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofMillis(500)));
         assertTrue(failure.getMessage().startsWith("the terrain verdict never finishes after cycle 3"),
                 failure.getMessage());
