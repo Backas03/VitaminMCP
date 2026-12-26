@@ -124,7 +124,7 @@ final class TerrainChurn implements SmokeRun.Stage {
                 frames.see(number(state.get("frame")), Boolean.TRUE.equals(state.get("terrainReady")));
                 return frames.readyInARow >= READY_FRAMES ? true : null;
             });
-        } catch (SmokeException e) {
+        } catch (Await.TimedOut e) {
             throw new SmokeException(frames.verdict(when) + ": " + e.getMessage());
         } finally {
             entry.put("millisWaited", Duration.ofNanos(System.nanoTime() - started).toMillis());

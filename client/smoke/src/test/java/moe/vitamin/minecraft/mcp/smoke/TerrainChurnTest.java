@@ -26,8 +26,15 @@ class TerrainChurnTest {
             batches.add(commands);
             super.together(commands);
         }
+
+        @Override
+        public void awaitTicks(int ticks) {
+            onWait.run();
+        }
     };
     private FakeClient client;
+    private Runnable onWait = () -> {
+    };
 
     @BeforeEach
     void start() throws IOException {
@@ -158,6 +165,21 @@ class TerrainChurnTest {
         Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
         assertTrue((long) first.get("framesWaited") >= TerrainChurn.FRAMES_TO_JUDGE, first.toString());
         assertTrue((int) first.get("framesNotReady") > 0, first.toString());
+    }
+
+    @Test
+    void passesOnTheReasonWhenTheGameGoesAwayDuringAWait() {
+        AtomicInteger waits = new AtomicInteger();
+        onWait = () -> {
+            if (waits.incrementAndGet() == 2) {
+                client.close();
+            }
+        };
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(5)));
+        assertTrue(failure.getMessage().startsWith("client GET /harness/state failed: "), failure.getMessage());
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        assertTrue(first.keySet().containsAll(List.of("millisWaited", "framesWaited", "framesNotReady")),
+                first.toString());
     }
 
     @Test
