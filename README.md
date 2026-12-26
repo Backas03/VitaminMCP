@@ -154,7 +154,8 @@ It is also on the [official MCP registry](https://registry.modelcontextprotocol.
 
 Clients that keep one stdio process per loaded project can instead connect all projects to
 [one shared loopback server](INSTALL.md#one-shared-process-for-many-client-sessions). On Windows,
-`npx -y vitaminmcp service install` installs and verifies that shared server in one command.
+`npx -y vitaminmcp service install` installs and verifies that shared server in one command. Every
+account on the computer can use it, so keep to stdio on one you share.
 
 **3. Let the agent wire itself up** — ask it to run the `setup` prompt (in Claude Code:
 `/mcp__vitaminmcp__setup`). It finds the running server, checks the plugin, and connects.
