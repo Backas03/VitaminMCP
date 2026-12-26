@@ -5,6 +5,7 @@
   "client": [
     "CompileQueueAccessor",
     "CompileTaskAccessor",
-    "CompileTasksAccessor"
+    "CompileTasksAccessor",
+    "MissingItemModelMixin"
   ]
 }

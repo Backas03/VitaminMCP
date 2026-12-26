@@ -15,8 +15,19 @@ final class GameObjects {
     }
 
     static void set(Object target, String name, Object value) throws ReflectiveOperationException {
-        Field field = target.getClass().getDeclaredField(name);
+        Field field = field(target.getClass(), name);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
+        try {
+            return type.getDeclaredField(name);
+        } catch (NoSuchFieldException missing) {
+            if (type.getSuperclass() == null) {
+                throw missing;
+            }
+            return field(type.getSuperclass(), name);
+        }
     }
 }

@@ -38,6 +38,8 @@ public final class ServerAccess {
     private final Function<String, List<InetAddress>> names;
     private final Executor lookups;
 
+    private final List<Visit> left = new ArrayList<>();
+
     private Stamp stamp;
     private Visit current;
     private volatile ModConfig config;
@@ -61,6 +63,9 @@ public final class ServerAccess {
     }
 
     public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {
+        if (current != null && current.access() != Visit.Access.RELAYED) {
+            left.add(current);
+        }
         current = new Visit(dialed, remote);
         judge(current, config);
         return current;
@@ -100,6 +105,10 @@ public final class ServerAccess {
 
     private synchronized void apply(ModConfig changed) {
         config = changed;
+        for (Visit visit : left) {
+            visit.judged(changed.allowedServers().allows(visit.remote(), name -> List.of())
+                    ? Visit.Access.ALLOWED : Visit.Access.NOT_LISTED);
+        }
         if (current != null) {
             judge(current, changed);
         }

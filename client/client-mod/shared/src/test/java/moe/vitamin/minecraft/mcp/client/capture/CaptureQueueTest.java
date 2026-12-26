@@ -30,11 +30,13 @@ import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
 import org.junit.jupiter.api.Test;
 
 class CaptureQueueTest implements CaptureQueue.Camera {
 
     private static final byte[] PNG = {1, 2, 3};
+    private static final List<SlotArea> SLOTS = List.of(new SlotArea(13, 624, 268, 32, 32));
     private static final Object SESSION = new Object();
     private static final Path CONFIG = Path.of("capture-queue", ModConfig.FILE_NAME);
     private static final InetSocketAddress SERVER = new InetSocketAddress(InetAddress.getLoopbackAddress(), 25565);
@@ -55,7 +57,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Test
     void countsNoFrameBeforeTheServerAnswered() throws Exception {
-        CompletableFuture<Screenshot> shot = queue.request(10_000);
+        CompletableFuture<Screenshot> shot = request(10_000);
         frames(20, SESSION, world(true), PLAY);
         assertEquals(1, pings.size());
         assertFalse(shot.isDone());
@@ -80,7 +82,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void ignoresAFrameThatWasAlreadyBeingDrawn() throws Exception {
         startFrame(null);
-        CompletableFuture<Screenshot> shot = queue.request(10_000);
+        CompletableFuture<Screenshot> shot = request(10_000);
         queue.frameFinished(menu(), DISCONNECTED);
         frames(2, null, menu(), DISCONNECTED);
         assertFalse(shot.isDone());
@@ -106,7 +108,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void takesAPictureWithoutAWorldAndSaysItDidNotAskTheServer() throws Exception {
         for (Place place : List.of(CONFIGURATION, DISCONNECTED)) {
-            CompletableFuture<Screenshot> shot = queue.request(10_000);
+            CompletableFuture<Screenshot> shot = request(10_000);
             frames(1, null, reloading(), place);
             frames(2, null, menu(), place);
             assertFalse(shot.isDone());
@@ -121,7 +123,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Test
     void asksAgainWhenThePlayerEntersPlayWhileItWaits() throws Exception {
-        CompletableFuture<Screenshot> shot = queue.request(10_000);
+        CompletableFuture<Screenshot> shot = request(10_000);
         frames(2, null, menu(), CONFIGURATION);
         frames(5, SESSION, world(true), PLAY);
         assertEquals(1, pings.size());
@@ -157,7 +159,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Test
     void givesTheLastFrameWhenTheServerNeverAnswers() throws Exception {
-        CompletableFuture<Screenshot> shot = queue.request(500);
+        CompletableFuture<Screenshot> shot = request(500);
         frames(30, SESSION, world(true), PLAY);
         now = 501;
         frames(1, SESSION, world(true), PLAY);
@@ -173,7 +175,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Test
     void timesOutOnlyWhenNoFrameWasDrawn() {
-        Refusal refusal = assertThrows(Refusal.class, () -> queue.take(50));
+        Refusal refusal = assertThrows(Refusal.class, () -> queue.take(50, false));
         assertEquals(ClientError.TIMEOUT.wire(), refusal.code());
         assertEquals("The game drew no frame in 50 ms.", refusal.getMessage());
         frames(5, null, menu(), DISCONNECTED);
@@ -194,7 +196,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         });
         try {
             assertTrue(running.await(10, TimeUnit.SECONDS));
-            Screenshot screenshot = live.take(500);
+            Screenshot screenshot = live.take(500, false);
             assertFalse(screenshot.settled());
             assertEquals(Screenshot.SKIPPED_NO_REPLY, screenshot.syncSkipped());
             assertTrue(screenshot.waitedMillis() >= 500);
@@ -258,7 +260,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         assertEquals(3, shot.get().visit());
         assertEquals("play", shot.get().phase());
 
-        CompletableFuture<Screenshot> kicked = queue.request(10_000);
+        CompletableFuture<Screenshot> kicked = request(10_000);
         proxy.open = false;
         frames(3, null, menu(), whereabouts.look(Place.ScreenKind.DISCONNECTED, false, false));
         assertEquals(3, kicked.get().visit());
@@ -266,15 +268,24 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     }
 
     @Test
+    void addsTheSlotsOnlyWhenAskedFor() throws Exception {
+        CompletableFuture<Screenshot> plain = request(10_000);
+        CompletableFuture<Screenshot> annotated = queue.picture(10_000, true).result;
+        frames(3, null, menu(), DISCONNECTED);
+        assertNull(plain.get().slots());
+        assertEquals(SLOTS, annotated.get().slots());
+    }
+
+    @Test
     void refusesAMinimizedWindow() {
-        CompletableFuture<Screenshot> shot = queue.request(10_000);
-        frames(1, null, new GameState(false, null, false, true, false, false, null, 0, "gpu"), DISCONNECTED);
+        CompletableFuture<Screenshot> shot = request(10_000);
+        frames(1, null, new GameState(false, null, false, true, false, false, null, null, 0, "gpu"), DISCONNECTED);
         assertEquals(ClientError.NOT_RENDERING.wire(), refusal(shot).code());
     }
 
     @Test
     void forgetsARequestNobodyIsWaitingFor() {
-        queue.request(10_000).cancel(false);
+        request(10_000).cancel(false);
         frames(5, null, menu(), DISCONNECTED);
         assertEquals(List.of(), grabbed);
     }
@@ -282,7 +293,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void knowsItsOwnPingsFromTheGames() {
         answeredRequest(10_000);
-        queue.request(10_000);
+        request(10_000);
         frames(1, SESSION, world(true), PLAY);
         assertEquals(2, pings.size());
         assertTrue(pings.stream().allMatch(queue::ownsPing));
@@ -294,7 +305,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Test
     void stillKnowsAPingWhoseReplyComesAfterTheRequestIsGone() {
-        CompletableFuture<Screenshot> shot = queue.request(500);
+        CompletableFuture<Screenshot> shot = request(500);
         now = 500;
         frames(1, SESSION, world(true), PLAY);
         assertTrue(shot.isDone());
@@ -305,12 +316,12 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void waitsForAGameThatStoppedDrawingAndThenGivesUp() {
         CaptureQueue impatient = new CaptureQueue(this, () -> 0, 1);
-        CaptureQueue.Request request = impatient.add(1);
+        CaptureQueue.Request<Screenshot> request = impatient.picture(1, false);
         for (int i = 0; i < 5; i++) {
             impatient.frameStarted(SESSION);
             impatient.frameFinished(world(false), PLAY);
         }
-        Refusal refusal = assertThrows(Refusal.class, () -> impatient.take(request));
+        Refusal refusal = assertThrows(Refusal.class, () -> impatient.answer(request));
         assertEquals(ClientError.TIMEOUT.wire(), refusal.code());
         assertEquals("The game drew 5 frames in 1 ms and then stopped before one could be read. "
                 + "Try again when it responds.", refusal.getMessage());
@@ -324,7 +335,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void saysWhetherAnyFrameHasToBeLookedAt() {
         assertFalse(queue.waiting());
-        CompletableFuture<Screenshot> shot = queue.request(10_000);
+        CompletableFuture<Screenshot> shot = request(10_000);
         startFrame(null);
         assertTrue(queue.waiting());
         queue.frameFinished(menu(), DISCONNECTED);
@@ -351,8 +362,17 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         return new Refusal(ClientError.SERVER_NOT_ALLOWED, "not here");
     }
 
+    @Override
+    public List<SlotArea> slots() {
+        return SLOTS;
+    }
+
+    private CompletableFuture<Screenshot> request(int timeoutMillis) {
+        return queue.picture(timeoutMillis, false).result;
+    }
+
     private CompletableFuture<Screenshot> answeredRequest(int timeoutMillis) {
-        CompletableFuture<Screenshot> shot = queue.request(timeoutMillis);
+        CompletableFuture<Screenshot> shot = request(timeoutMillis);
         startFrame(SESSION);
         queue.answered(pings.getLast());
         queue.frameFinished(world(true), PLAY);
@@ -374,7 +394,8 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     private GameState state(GameState state) {
         return new GameState(state.inWorld(), state.screen(), state.focused(), state.minimized(), state.reloading(),
-                state.terrainReady(), state.pointingAtBlock(), frame, state.renderer());
+                state.terrainReady(), state.pointingAtBlock(), state.hoveredSlot(), frame,
+                state.renderer());
     }
 
     private static Refusal refusal(CompletableFuture<Screenshot> shot) {
@@ -383,15 +404,15 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     }
 
     private static GameState world(boolean terrainReady) {
-        return new GameState(true, null, true, false, false, terrainReady, null, 0, "gpu");
+        return new GameState(true, null, true, false, false, terrainReady, null, null, 0, "gpu");
     }
 
     private static GameState menu() {
-        return new GameState(false, "Connection Lost", true, false, false, false, null, 0, "gpu");
+        return new GameState(false, "Connection Lost", true, false, false, false, null, null, 0, "gpu");
     }
 
     private static GameState reloading() {
-        return new GameState(false, null, true, false, true, false, null, 0, "gpu");
+        return new GameState(false, null, true, false, true, false, null, null, 0, "gpu");
     }
 
     private static Place place(ClientPhase phase, boolean allowed) {

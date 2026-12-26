@@ -5,10 +5,14 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import java.util.List;
 import java.util.Map;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 
 final class ScreenshotBody {
+
+    private static final List<String> ANNOTATIONS =
+            List.of(ScreenshotRequest.ANNOTATE_NONE, ScreenshotRequest.ANNOTATE_SLOTS);
 
     private ScreenshotBody() {
     }
@@ -27,7 +31,7 @@ final class ScreenshotBody {
         return new ScreenshotRequest(timeoutMillis, annotate);
     }
 
-    private static Map<String, JsonElement> fields(String body) {
+    static Map<String, JsonElement> fields(String body) {
         if (body.isBlank()) {
             return Map.of();
         }
@@ -41,7 +45,7 @@ final class ScreenshotBody {
         throw Refusal.badRequest("The body must be a JSON object, or empty for the defaults.");
     }
 
-    private static int timeout(JsonElement value) {
+    static int timeout(JsonElement value) {
         if (value instanceof JsonPrimitive number && number.isNumber()) {
             double millis = number.getAsDouble();
             if (millis == Math.rint(millis) && millis >= 1 && millis <= ScreenshotRequest.MAX_TIMEOUT_MILLIS) {
@@ -53,10 +57,9 @@ final class ScreenshotBody {
     }
 
     private static String annotation(JsonElement value) {
-        if (value instanceof JsonPrimitive text && text.isString()
-                && text.getAsString().equals(ScreenshotRequest.ANNOTATE_NONE)) {
-            return ScreenshotRequest.ANNOTATE_NONE;
+        if (value instanceof JsonPrimitive text && text.isString() && ANNOTATIONS.contains(text.getAsString())) {
+            return text.getAsString();
         }
-        throw Refusal.badRequest("annotate must be \"" + ScreenshotRequest.ANNOTATE_NONE + "\" in this mod.");
+        throw Refusal.badRequest("annotate must be one of " + ANNOTATIONS + ".");
     }
 }

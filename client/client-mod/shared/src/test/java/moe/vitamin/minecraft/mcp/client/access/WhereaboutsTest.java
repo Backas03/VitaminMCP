@@ -127,6 +127,42 @@ class WhereaboutsTest {
     }
 
     @Test
+    void staysOnTheServerUntilItsKickHasBeenRead() {
+        assertEquals(new Stay(0, null, true), whereabouts.stay());
+        whereabouts.connecting("localhost", 25565);
+        assertFalse(whereabouts.stay().allowed());
+        FakeWire wire = join(HERE, HERE);
+        assertFalse(whereabouts.stay().visible());
+        look(ScreenKind.OTHER, true);
+        assertTrue(whereabouts.stay().allowed());
+        assertEquals(2, whereabouts.stay().number());
+
+        wire.open = false;
+        assertFalse(whereabouts.onAllowedServer());
+        assertTrue(whereabouts.stay().allowed());
+        look(ScreenKind.DISCONNECTED, false);
+        assertTrue(whereabouts.stay().allowed());
+        look(ScreenKind.MENU, false);
+        assertFalse(whereabouts.stay().allowed());
+
+        join(HERE, HERE);
+        look(ScreenKind.OTHER, true);
+        whereabouts.connecting("play.example.com", 25565);
+        assertFalse(whereabouts.stay().allowed());
+        join(ELSEWHERE, ELSEWHERE);
+        look(ScreenKind.OTHER, true);
+        assertFalse(whereabouts.stay().visible());
+    }
+
+    @Test
+    void callsASingleplayerWorldLocal() {
+        whereabouts.opened(FakeWire.inMemory());
+        look(ScreenKind.OTHER, true);
+        assertTrue(whereabouts.stay().local());
+        assertFalse(whereabouts.stay().allowed());
+    }
+
+    @Test
     void numbersEveryVisitToAServer() {
         assertVisit(0, ClientPhase.TITLE, look(ScreenKind.MENU, false));
         whereabouts.connecting("localhost", 25565);

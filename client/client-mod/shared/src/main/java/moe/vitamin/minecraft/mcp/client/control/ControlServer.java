@@ -108,8 +108,16 @@ public final class ControlServer {
         return switch (route) {
             case "GET " + ClientWire.HELLO -> game.hello();
             case "POST " + ClientWire.SCREENSHOT -> game.screenshot(ScreenshotBody.parse(body(exchange)));
+            case "GET " + ClientWire.STATE -> {
+                QueryParameters.none(exchange.getRequestURI().getRawQuery());
+                yield game.look();
+            }
+            case "GET " + ClientWire.DIAGNOSTICS ->
+                    game.diagnose(QueryParameters.diagnostics(exchange.getRequestURI().getRawQuery()));
+            case "POST " + ClientWire.WAIT -> game.await(WaitBody.parse(body(exchange)));
             default -> throw new Refusal(ClientError.NOT_FOUND, "There is no " + route + ". This mod answers GET "
-                    + ClientWire.HELLO + " and POST " + ClientWire.SCREENSHOT + ".");
+                    + ClientWire.HELLO + ", POST " + ClientWire.SCREENSHOT + ", GET " + ClientWire.STATE + ", GET "
+                    + ClientWire.DIAGNOSTICS + " and POST " + ClientWire.WAIT + ".");
         };
     }
 

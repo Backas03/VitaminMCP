@@ -35,9 +35,15 @@ class CaptureTest {
         assertEquals("a".repeat(200), screen("\n".repeat(300) + "a".repeat(201)));
     }
 
+    @Test
+    void dropsTheOldColourCodesTheGameHides() {
+        assertEquals("Shop open", screen("\u00a7aShop \u00a7lopen\u00a7"));
+        assertEquals("\ue001 Coins", screen("\ue001 Coins"));
+    }
+
     private static String screen(String title) {
-        GameState state = new GameState(true, title, true, false, false, true, null, 7, "gpu");
-        return new Capture(state, ClientPhase.PLAY, 3, true, null, true, List.of(), 3, 60)
+        GameState state = new GameState(true, title, true, false, false, true, null, null, 7, "gpu");
+        return new Capture(state, ClientPhase.PLAY, 3, true, null, true, List.of(), 3, 60, null)
                 .screenshot(new byte[] {1}, 1, 1).screen();
     }
 }

@@ -35,6 +35,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import net.fabricmc.loader.api.FabricLoader;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LoggerContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -54,23 +56,29 @@ class ClientControlTest {
         assertEquals(ClientWire.VERSION, handshake.wire());
         assertEquals(System.getProperty("client.minecraft.version"), handshake.minecraftVersion());
 
-        HttpResponse<String> answer = send(handshake, "GET", ClientWire.HELLO);
+        HttpResponse<String> answer = send(handshake, "GET", ClientWire.HELLO, "");
         assertEquals(200, answer.statusCode());
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
-                handshake.minecraftVersion(), List.of(ClientHello.FEATURE_SCREENSHOT), ClientPhase.TITLE.wire(),
-                0, null, null, false), hello);
+                handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait"),
+                ClientPhase.TITLE.wire(), 0, null, null, false), hello);
 
-        HttpResponse<String> refused = send(handshake, "POST", ClientWire.SCREENSHOT);
-        assertEquals(403, refused.statusCode());
-        JsonObject error = JSON.fromJson(refused.body(), JsonObject.class);
-        assertEquals("server_not_allowed", error.get("error").getAsString());
-        assertTrue(error.get("message").getAsString().contains(ModConfig.FILE_NAME));
+        for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},
+                {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"}}) {
+            HttpResponse<String> refused = send(handshake, request[0], request[1], request[2]);
+            assertEquals(403, refused.statusCode(), request[1]);
+            JsonObject error = JSON.fromJson(refused.body(), JsonObject.class);
+            assertEquals("server_not_allowed", error.get("error").getAsString());
+            assertTrue(error.get("message").getAsString().contains(ModConfig.FILE_NAME));
+        }
+        assertEquals(400, send(handshake, "GET", ClientWire.DIAGNOSTICS + "?cursor=client-0b7f:0", "").statusCode());
         assertTrue(Files.exists(FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME)));
 
         assertRefusalsSayWhy(ClientControl.active());
+        assertTrue(((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger().getAppenders()
+                .containsKey("VitaminMCP-client"));
 
-        assertEquals(404, send(handshake, "GET", "/harness/state").statusCode());
+        assertEquals(404, send(handshake, "GET", "/harness/state", "").statusCode());
         assertNull(ClientControl.active().state().screen());
     }
 
@@ -146,12 +154,12 @@ class ClientControlTest {
         return refusal.getMessage();
     }
 
-    private static HttpResponse<String> send(ClientHandshake handshake, String method, String path)
+    private static HttpResponse<String> send(ClientHandshake handshake, String method, String path, String body)
             throws IOException, InterruptedException {
         try (HttpClient http = HttpClient.newHttpClient()) {
             return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + handshake.port() + path))
                     .header("Authorization", "Bearer " + handshake.token())
-                    .method(method, HttpRequest.BodyPublishers.noBody())
+                    .method(method, HttpRequest.BodyPublishers.ofString(body))
                     .build(), HttpResponse.BodyHandlers.ofString());
         }
     }
