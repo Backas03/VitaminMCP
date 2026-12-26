@@ -1,0 +1,131 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import client_matrix
+
+NINE = ["1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.11", "26.1.2"]
+
+
+def tree(root, versions, paper=None, formats=None, spec=None, matrix_file=None):
+    root = Path(root)
+    for version in versions:
+        folder = root / "client/client-mod/versions" / version
+        folder.mkdir(parents=True)
+        (folder / "gradle.properties").write_text("client.java=21\n")
+    for name, content in (
+            ("client/ci/paper.json", {v: {"file": v, "sha256": v} for v in (versions if paper is None else paper)}),
+            ("client/test-pack/pack-formats.json",
+             {"formats": {v: 1 for v in (versions if formats is None else formats)}}),
+            ("client/test-pack/marker-spec.json", {"versions": versions if spec is None else spec})):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(content))
+    if matrix_file is not None:
+        (root / "versions.yaml").write_text("versions:\n" + "".join(f'  - id: "{v}"\n' for v in matrix_file))
+    return root
+
+
+def jobs(entries, check, mc=None, os=None):
+    return [e for e in entries if e["check"] == check and mc in (None, e["mc"]) and os in (None, e["os"])]
+
+
+class Matrix(unittest.TestCase):
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = self.directory.name
+
+    def test_lists_the_version_folders_in_version_order(self):
+        tree(self.root, ["26.1.2", "1.21.11", "1.21.8", "1.21.3"])
+        self.assertEqual(["1.21.3", "1.21.8", "1.21.11", "26.1.2"], client_matrix.versions(self.root))
+
+    def test_a_tree_without_the_mod_has_no_versions(self):
+        self.assertEqual([], client_matrix.versions(self.root))
+
+    def test_runs_act_and_the_pictures_on_linux_for_every_folder(self):
+        tree(self.root, NINE)
+        entries = client_matrix.smoke(self.root, full=True)
+        for check in ("act", "capture", "control", "attach"):
+            self.assertEqual(NINE, [e["mc"] for e in jobs(entries, check, os="ubuntu-24.04")])
+
+    def test_keeps_the_other_systems_to_the_two_versions_they_ran(self):
+        tree(self.root, NINE)
+        entries = client_matrix.smoke(self.root, full=True)
+        for check in ("capture", "control", "attach"):
+            self.assertEqual(["1.21.8", "26.1.2"], [e["mc"] for e in jobs(entries, check, os="windows-2025")])
+            self.assertEqual(["1.21.8", "26.1.2"], [e["mc"] for e in jobs(entries, check, os="macos-15")])
+        self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "act", os="windows-2025")])
+        self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "act", os="macos-15-intel")])
+
+    def test_keeps_the_single_version_checks_where_they_ran(self):
+        tree(self.root, NINE)
+        entries = client_matrix.smoke(self.root, full=True)
+        self.assertEqual([("ubuntu-24.04", "1.21.8")], [(e["os"], e["mc"]) for e in jobs(entries, "refusals")])
+        self.assertEqual([("ubuntu-24.04", "1.21.8")], [(e["os"], e["mc"]) for e in jobs(entries, "pairing")])
+        self.assertEqual([("ubuntu-24.04", "1.21.8"), ("windows-2025", "1.21.8")],
+                         [(e["os"], e["mc"]) for e in jobs(entries, "diagnose")])
+
+    def test_a_pull_request_runs_three_versions(self):
+        tree(self.root, NINE)
+        entries = client_matrix.smoke(self.root, full=False)
+        self.assertEqual({"1.21.1", "1.21.8", "26.1.2"}, {e["mc"] for e in entries})
+
+    def test_only_the_three_versions_keep_a_cache(self):
+        tree(self.root, NINE)
+        self.assertEqual({"1.21.1", "1.21.8", "26.1.2"},
+                         {e["mc"] for e in client_matrix.mods(self.root) if e["cache"]})
+        self.assertEqual(NINE, [e["mc"] for e in client_matrix.mods(self.root)])
+
+    def test_narrows_a_dispatched_run_to_what_was_asked(self):
+        tree(self.root, NINE)
+        entries = client_matrix.smoke(self.root, full=True, os=["ubuntu-24.04"], mc=["1.21.4"], checks=["act"],
+                                      shards=[1, 2])
+        self.assertEqual([("ubuntu-24.04", "1.21.4", "act", 1), ("ubuntu-24.04", "1.21.4", "act", 2)],
+                         [(e["os"], e["mc"], e["check"], e["shard"]) for e in entries])
+
+    def test_refuses_a_version_without_a_folder(self):
+        tree(self.root, NINE)
+        with self.assertRaisesRegex(client_matrix.Refused, "1.20.4"):
+            client_matrix.smoke(self.root, full=True, mc=["1.20.4"])
+
+    def test_refuses_a_request_that_runs_nothing(self):
+        tree(self.root, NINE)
+        with self.assertRaisesRegex(client_matrix.Refused, "no game job"):
+            client_matrix.smoke(self.root, full=True, os=["windows-2025"], checks=["pairing"])
+
+    def test_passes_a_folder_that_has_everything(self):
+        tree(self.root, ["1.21.8"])
+        self.assertEqual([], client_matrix.problems(self.root))
+
+    def test_fails_a_folder_without_a_server_to_run_it_on(self):
+        tree(self.root, ["1.21.8", "1.21.9"], paper=["1.21.8"])
+        self.assertEqual(["1.21.9 has no Paper server in client/ci/paper.json"], client_matrix.problems(self.root))
+
+    def test_fails_a_folder_without_a_pack_format(self):
+        tree(self.root, ["1.21.8", "1.21.9"], formats=["1.21.8"])
+        self.assertEqual(["1.21.9 has no format in client/test-pack/pack-formats.json"],
+                         client_matrix.problems(self.root))
+
+    def test_fails_a_folder_the_marker_contract_does_not_name(self):
+        tree(self.root, ["1.21.8", "1.21.9"], spec=["1.21.8"])
+        self.assertEqual(["1.21.9 is not among the versions of client/test-pack/marker-spec.json"],
+                         client_matrix.problems(self.root))
+
+    def test_says_where_the_folders_and_the_server_matrix_differ(self):
+        tree(self.root, ["1.21.8", "1.21.9"], matrix_file=["1.21.8", "26.1.2"])
+        self.assertEqual(["1.21.9 has a mod folder and is not in versions.yaml",
+                          "26.1.2 is in versions.yaml and has no mod folder"],
+                         client_matrix.differences(self.root))
+
+
+class Repository(unittest.TestCase):
+
+    def test_every_version_folder_of_this_repository_can_be_run(self):
+        self.assertEqual([], client_matrix.problems(Path(__file__).resolve().parents[2]))
+
+
+if __name__ == "__main__":
+    unittest.main()

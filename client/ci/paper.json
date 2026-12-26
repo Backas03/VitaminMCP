@@ -1,0 +1,11 @@
+{
+  "1.21.1": {"file": "paper-1.21.1-133.jar", "sha256": "39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9"},
+  "1.21.3": {"file": "paper-1.21.3-83.jar", "sha256": "87e973e1d338e869e7fdbc4b8fadc1579d7bb0246a0e0cf6e5700ace6c8bc17e"},
+  "1.21.4": {"file": "paper-1.21.4-232.jar", "sha256": "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc"},
+  "1.21.5": {"file": "paper-1.21.5-114.jar", "sha256": "2ae6ae22adf417699746e0f89fc2ef6cb6ee050a5f6608cee58f0535d60b509e"},
+  "1.21.6": {"file": "paper-1.21.6-48.jar", "sha256": "35e2dfa66b3491b9d2f0bb033679fa5aca1e1fdf097e7a06a80ce8afeda5c214"},
+  "1.21.7": {"file": "paper-1.21.7-32.jar", "sha256": "83838188699cb2837e55b890fb1a1d39ad0710285ed633fbf9fc14e9f47ce078"},
+  "1.21.8": {"file": "paper-1.21.8-60.jar", "sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e"},
+  "1.21.11": {"file": "paper-1.21.11-132.jar", "sha256": "5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba"},
+  "26.1.2": {"file": "paper-26.1.2-74.jar", "sha256": "1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7"}
+}
