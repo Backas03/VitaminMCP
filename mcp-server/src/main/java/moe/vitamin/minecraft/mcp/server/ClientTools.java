@@ -99,6 +99,9 @@ final class ClientTools {
             ClientError.BAD_REQUEST.wire(), ClientError.UNAUTHORIZED.wire(),
             ClientError.ORIGIN_NOT_ALLOWED.wire(), ClientError.HOST_NOT_ALLOWED.wire(),
             ClientError.NOT_FOUND.wire(), ClientError.BUSY.wire());
+    private static final Set<String> STOPPED_BY_THE_GAME = Set.of(
+            ClientError.CANCELLED.wire(), ClientError.NOT_RENDERING.wire(),
+            ClientError.SERVER_NOT_ALLOWED.wire(), ClientError.CONTROL_DISABLED.wire());
     private static final Set<String> ABOUT_A_STEP = Set.of(
             ClientError.TARGET_MISMATCH.wire(), ClientError.INPUT_IGNORED.wire());
     private static final String ADD_THE_SERVER = "Usually the user has to add the server to "
@@ -421,8 +424,9 @@ final class ClientTools {
         }
         for (Map.Entry<String, Session> each : asked.sessions().entrySet()) {
             if (each.getValue().hadBotPlaying(hello.player())) {
-                return "session '" + each.getKey() + "' has had a bot with the same player, so "
-                        + "the one the agent sees may be the bot. Give bots other names, and call "
+                return "session '" + each.getKey() + "' has had a bot with the same player, or "
+                        + "one that failed to spawn but may have reached the server, so the one "
+                        + "the agent sees may be the bot. Give bots other names, and call "
                         + "session_start for that session again.";
             }
         }
@@ -485,24 +489,24 @@ final class ClientTools {
         String said = withoutFullStop(
                 ClientReport.printable(failed.getMessage(), MAX_MESSAGE_CHARS)) + ".";
         ActFailure act = failed.act();
-        if (act == null) {
-            return said + (BEFORE_ANY_INPUT.contains(failed.code())
-                    ? " Nothing was pressed."
-                    : " How far the steps got cannot be told. Look with client_inspect before "
-                            + "doing any of them again.");
+        boolean nothingCounted = act == null || act.ticks() == 0 && act.results().isEmpty();
+        if (nothingCounted && BEFORE_ANY_INPUT.contains(failed.code())) {
+            return said + " Nothing was pressed.";
+        }
+        if (act == null || nothingCounted && !STOPPED_BY_THE_GAME.contains(failed.code())
+                && !ABOUT_A_STEP.contains(failed.code())) {
+            return said + " How far the steps got cannot be told. Look with client_inspect before "
+                    + "doing any of them again.";
         }
         int done = Math.min(act.results().size(), plan.inputs().size());
         int step = plan.actionAt(done);
         int all = plan.actions().size();
-        if (done == 0 && act.ticks() == 0 && !ABOUT_A_STEP.contains(failed.code())) {
-            return said + (BEFORE_ANY_INPUT.contains(failed.code())
-                    ? " Nothing was pressed."
-                    : " Whether " + (named
-                                    ? "step 1 of " + all + " ('" + plan.actions().get(0) + "')"
-                                    : "it")
-                            + " was pressed cannot be told"
-                            + (all == 1 ? "" : "; the steps after it were not")
-                            + ". client_inspect shows what the game shows now.");
+        if (nothingCounted && STOPPED_BY_THE_GAME.contains(failed.code())) {
+            return said + " Whether " + (named
+                            ? "step 1 of " + all + " ('" + plan.actions().get(0) + "')" : "it")
+                    + " was pressed cannot be told"
+                    + (all == 1 ? "" : "; the steps after it were not")
+                    + ". client_inspect shows what the game shows now.";
         }
         String partly = plan.of(step, act.results()).isEmpty() ? "" : " Of this step, "
                 + inputs(plan, step, done) + " was already done.";
