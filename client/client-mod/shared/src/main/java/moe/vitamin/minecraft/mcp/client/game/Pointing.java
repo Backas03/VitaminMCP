@@ -14,6 +14,10 @@ import net.minecraft.client.gui.screens.Screen;
 final class Pointing {
 
     private static final int RECIPE_BOOK_BESIDE = 379;
+    private static final int RECIPE_BOOK_WIDTH = 147;
+    private static final int RECIPE_BOOK_HEIGHT = 166;
+    private static final int RECIPE_BOOK_SHIFT = 86;
+    private static final int RECIPE_BOOK_TABS = 30;
 
     record Widget(AbstractWidget widget, List<GuiEventListener> path) {
 
@@ -90,7 +94,7 @@ final class Pointing {
                 throw Crosshair.mismatch(what + " is scrolled out of view. Scroll until it shows.");
             }
         }
-        String cover = recipeBookOver(screen);
+        String cover = recipeBookOver(screen, x, y);
         ContainerEventHandler container = screen;
         for (GuiEventListener part : found.path()) {
             GuiEventListener first = container.getChildAt(x, y).orElse(null);
@@ -107,14 +111,18 @@ final class Pointing {
     }
 
     static String over(Screen screen, double x, double y) {
-        String book = recipeBookOver(screen);
+        String book = recipeBookOver(screen, x, y);
         return book != null ? book : screen.getChildAt(x, y).map(Pointing::describe).orElse(null);
     }
 
-    private static String recipeBookOver(Screen screen) {
+    private static String recipeBookOver(Screen screen, double x, double y) {
+        int left = (screen.width - RECIPE_BOOK_WIDTH) / 2 - RECIPE_BOOK_SHIFT;
+        int top = (screen.height - RECIPE_BOOK_HEIGHT) / 2;
+        boolean inside = x >= left - RECIPE_BOOK_TABS && x < left + RECIPE_BOOK_WIDTH
+                && y >= top && y < top + RECIPE_BOOK_HEIGHT;
         for (GuiEventListener child : screen.children()) {
             if (child instanceof RecipeSearchAccessor book && book.vitaminmcp$visible()
-                    && (screen.width < RECIPE_BOOK_BESIDE || choosing(book))) {
+                    && (inside || screen.width < RECIPE_BOOK_BESIDE || choosing(book))) {
                 return "the recipe book";
             }
         }

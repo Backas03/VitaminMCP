@@ -14,9 +14,12 @@ import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActTarget;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.recipebook.OverlayRecipeComponent;
+import net.minecraft.client.gui.screens.recipebook.RecipeBookPage;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.SimpleContainer;
@@ -176,6 +179,31 @@ class GameHandsTest {
         hands.pointAtSlot(1);
         assertTrue(slot(1, LEFT, LEFT).getMessage().contains("covered by \"Close\""));
         assertEquals("Close", hands.pointed().widget());
+    }
+
+    @Test
+    void refusesASlotWhoseClickTheRecipeBookTakes() throws ReflectiveOperationException {
+        fake.play();
+        FakeMinecraft.Menu menu = new FakeMinecraft.Menu();
+        menu.add(new Slot(new SimpleContainer(1), 0, 26, 18));
+        RecipeBookPage page = GameObjects.withoutConstructor(RecipeBookPage.class);
+        OverlayRecipeComponent choices = GameObjects.withoutConstructor(OverlayRecipeComponent.class);
+        GameObjects.set(page, "overlay", choices);
+        GuiEventListener book = (GuiEventListener) GameObjects.withoutConstructor(Class.forName(
+                "net.minecraft.client.gui.screens.recipebook." + (FakeMinecraft.VERSION.equals("1.21.1")
+                        ? "RecipeBookComponent" : "FurnaceRecipeBookComponent")));
+        GameObjects.set(book, "recipeBookPage", page);
+        ContainerScreen screen = fake.show(ContainerScreen.class, menu, book);
+        GameObjects.set(screen, "hoveredSlot", menu.slots.get(0));
+        hands.pointAtSlot(0);
+        assertDoesNotThrow(() -> hands.requireSlot(0, LEFT, LEFT));
+        GameObjects.set(book, "visible", true);
+        assertTrue(slot(0, LEFT, LEFT).getMessage().contains("recipe book"));
+        GameObjects.set(screen, "leftPos", 340);
+        hands.pointAtSlot(0);
+        assertDoesNotThrow(() -> hands.requireSlot(0, LEFT, LEFT));
+        GameObjects.set(choices, "isVisible", true);
+        assertTrue(slot(0, LEFT, LEFT).getMessage().contains("recipe book"));
     }
 
     private Refusal slot(int number, String name, String key) {

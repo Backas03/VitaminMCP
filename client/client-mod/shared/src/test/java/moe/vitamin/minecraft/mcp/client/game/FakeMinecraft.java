@@ -128,7 +128,7 @@ final class FakeMinecraft implements AutoCloseable {
     <T extends Screen> T show(Class<T> type, String title, GuiEventListener... children)
             throws ReflectiveOperationException {
         T screen = GameObjects.withoutConstructor(type);
-        GameObjects.set(screen, "title", Component.literal(title));
+        GameObjects.set(Screen.class, screen, "title", Component.literal(title));
         GameObjects.set(screen, "children", new ArrayList<>(List.of(children)));
         screen.width = 640;
         screen.height = 360;
