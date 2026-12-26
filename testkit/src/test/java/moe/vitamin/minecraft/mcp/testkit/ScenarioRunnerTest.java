@@ -266,6 +266,7 @@ class ScenarioRunnerTest {
                   console.log(verb === 'spawn' ? 'ok\\tspawn\\t0\\t64\\t0' : 'ok\\t' + verb);
                 }
                 appendFileSync(%s, 'x');
+                process.exit(0);
                 """.formatted(MAPPER.writeValueAsString(starts.toString()),
                 MAPPER.writeValueAsString(ends.toString())));
         BotRunner launched;
