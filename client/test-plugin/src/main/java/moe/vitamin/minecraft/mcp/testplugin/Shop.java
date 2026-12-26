@@ -21,6 +21,9 @@ final class Shop implements InventoryHolder {
         shop.inventory = Bukkit.createInventory(shop, SIZE, Component.text(TITLE));
         shop.inventory.setItem(0, new ItemStack(Material.PAPER));
         shop.inventory.setItem(BUY, new ItemStack(Material.DIAMOND));
+        shop.inventory.setItem(29, new ItemStack(Material.EMERALD));
+        shop.inventory.setItem(31, new ItemStack(Material.GOLD_INGOT));
+        shop.inventory.setItem(33, new ItemStack(Material.IRON_INGOT));
         return shop.inventory;
     }
 

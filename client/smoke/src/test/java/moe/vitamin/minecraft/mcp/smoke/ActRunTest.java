@@ -58,7 +58,7 @@ class ActRunTest {
     void passesEveryCheckAgainstAGameThatBehaves() {
         Checks checks = linux();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(39, checks.results().size(), checks.results().toString());
+        assertEquals(40, checks.results().size(), checks.results().toString());
         assertEquals(List.of("act", "act-rebound"), game.started);
     }
 
@@ -67,7 +67,8 @@ class ActRunTest {
         Checks checks = act(new ActRun.Plan(false, true, "26.1.2"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(List.of("helloAndToolsOfferAct", "menuScenarioReachesTheServerAndChangesThePicture",
-                        "rightClickReachesTheServer", "typedTextReachesTheAnvil", "scrollReachesTheServer",
+                        "rightClickReachesTheServer",
+                        "clicksOfACancelledMenuReachTheirOwnSlots", "typedTextReachesTheAnvil", "scrollReachesTheServer",
                         "lookReachesTheServer", "actingWithoutFocusLeavesTheCursorAlone", "client"),
                 List.copyOf(checks.results().keySet()));
     }
@@ -76,7 +77,7 @@ class ActRunTest {
     void leavesTheHumanChecksOutWhereNoHumanCanBeImitatedAndSaysSo() {
         Checks checks = act(new ActRun.Plan(true, false, "1.21.8"));
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(33, checks.results().size(), checks.results().toString());
+        assertEquals(34, checks.results().size(), checks.results().toString());
         assertEquals(false, checks.notes().get("humanInput"));
     }
 
@@ -90,6 +91,8 @@ class ActRunTest {
         "THE_MENU_PICTURE_DOES_NOT_CHANGE, menuScenarioReachesTheServerAndChangesThePicture",
         "PACKET_MENU_STAYS_SILENT, packetMenuScenarioGetsThePluginsAnswer",
         "SHIFT_IS_LOST, shiftClickIsRecordedAsShiftLeft",
+        "AN_ITEM_STAYS_ON_THE_CURSOR, clicksOfACancelledMenuReachTheirOwnSlots",
+        "A_CANCELLED_MENU_LOSES_ITS_ITEM, clicksOfACancelledMenuReachTheirOwnSlots",
         "SIGN_DROPS_TEXT, signTextReachesTheServer",
         "DIALOG_BUTTON_DOES_NOTHING, dialogButtonReachesTheServer",
         "PROTECTED_BLOCK_IS_REPORTED_BROKEN, protectedBlockIsNotReportedBroken",

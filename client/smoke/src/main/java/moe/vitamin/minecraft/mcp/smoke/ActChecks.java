@@ -30,6 +30,7 @@ final class ActChecks {
     static final String PACKET_SHOP = "VitaminMCP Packet Shop";
     static final int BUY = 13;
     static final int MARKED = 9;
+    static final List<Integer> KEPT = List.of(29, 31, 33);
     static final int REPEATS = 3;
     private static final String CONFIRM_COMMAND = "Confirm Command Execution";
     static final String LINK = "http://127.0.0.1:9/vmcp";
@@ -194,6 +195,30 @@ final class ActChecks {
         stage.act(clickSlot(BUY, "shift_left"));
         stage.log().await(mark, "click " + stage.player() + " slot=" + BUY + " type=SHIFT_LEFT",
                 stage.scene().patience().answers());
+    }
+
+    void clicksOfACancelledMenu() {
+        stage.open("vmcpshop", SHOP);
+        int mark = stage.log().mark();
+        stage.act(clickSlot(KEPT.get(0), "left"), clickSlot(KEPT.get(1), "left"), clickSlot(KEPT.get(2), "left"));
+        String clicked = "click " + stage.player() + " ";
+        String cursor = "cursor " + stage.player() + " ";
+        stage.log().await(mark, cursor + "slot=" + KEPT.get(KEPT.size() - 1), stage.scene().patience().answers());
+        stage.server().awaitTicks(10);
+        requireClicks(mark, clicked, KEPT.stream().map(slot -> "slot=" + slot + " type=LEFT").toList(),
+                "the three clicks");
+        requireClicks(mark, cursor, KEPT.stream().map(slot -> "slot=" + slot + " item=AIR").toList(),
+                "the cursor at the three clicks");
+        List<Long> filled = stage.slots().stream().filter(slot -> slot.get("item") != null)
+                .map(ActChecks::number).toList();
+        require(KEPT.stream().allMatch(slot -> filled.contains(slot.longValue())),
+                "the menu no longer shows its items in slots " + KEPT + ", only in " + filled);
+    }
+
+    private void requireClicks(int mark, String start, List<String> expected, String what) {
+        List<String> said = stage.log().lines(mark).stream().filter(line -> line.contains(" " + start))
+                .map(line -> line.substring(line.indexOf(" " + start) + start.length() + 1).strip()).toList();
+        require(expected.equals(said), what + " reached the server as " + said + ", not as " + expected);
     }
 
     void anvil() {
