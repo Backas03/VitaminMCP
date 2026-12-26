@@ -59,12 +59,12 @@ class MixinsApplyTest {
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("connecting", "dropForeignMove", "fontLookedUp", "frameDrawn",
-                "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened", "packPopped",
-                "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed", "staysActive",
-                "takeOwnPong", "tick"));
+        Set<String> expected = new TreeSet<>(Set.of("connecting", "dropForeignMove", "fontLookedUp", "fontsReplaced",
+                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened",
+                "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
+                "staysActive", "takeOwnPong", "tick"));
         if (!System.getProperty("client.minecraft.version").equals("1.21.1")) {
-            expected.add("itemModelAsked");
+            expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
         }
         assertEquals(expected, found);
     }

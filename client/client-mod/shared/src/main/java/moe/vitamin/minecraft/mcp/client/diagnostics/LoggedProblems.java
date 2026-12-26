@@ -32,23 +32,28 @@ final class LoggedProblems {
         if (format == null || arguments == null || arguments.length == 0) {
             return;
         }
-        String first = String.valueOf(arguments[0]);
         switch (format) {
-            case MISSING_TEXTURES -> last(arguments).lines().forEach(line ->
-                    sink.found(Problem.MISSING_TEXTURE, textureId(line.strip()), "used by " + first));
-            case MISSING_REFERENCES -> last(arguments).lines().forEach(line ->
-                    sink.found(Problem.MISSING_TEXTURE, first + "#" + line.strip(),
-                            first + " names no texture for #" + line.strip()));
-            case MODEL_NOT_LOADED -> sink.found(Problem.MISSING_MODEL, first,
+            case MISSING_TEXTURES -> {
+                String model = first(arguments);
+                last(arguments).lines().forEach(line ->
+                        sink.found(Problem.MISSING_TEXTURE, textureId(line.strip()), "used by " + model));
+            }
+            case MISSING_REFERENCES -> {
+                String model = first(arguments);
+                last(arguments).lines().forEach(line -> sink.found(Problem.MISSING_TEXTURE,
+                        model + "#" + line.strip(), model + " names no texture for #" + line.strip()));
+            }
+            case MODEL_NOT_LOADED -> sink.found(Problem.MISSING_MODEL, first(arguments),
                     "used by " + arguments[Math.min(1, arguments.length - 1)] + ": " + last(arguments));
-            case MODEL_NOT_FOUND -> sink.found(Problem.MISSING_MODEL, first, null);
+            case MODEL_NOT_FOUND -> sink.found(Problem.MISSING_MODEL, first(arguments), null);
             case MODEL_FILE, BLOCK_STATE_FILE, BLOCK_STATE_FAILED, ITEM_FILE, ATLAS_FILE ->
-                    sink.found(Problem.INVALID_JSON, first, reason(arguments, thrown));
-            case BLOCK_STATE_VARIANT -> sink.found(Problem.INVALID_JSON, first, last(arguments));
+                    sink.found(Problem.INVALID_JSON, first(arguments), reason(arguments, thrown));
+            case BLOCK_STATE_VARIANT -> sink.found(Problem.INVALID_JSON, first(arguments), last(arguments));
             case BLOCK_STATE_IN_PACK, BLOCK_STATE ->
-                    sink.found(Problem.INVALID_JSON, file("blockstates", first), reason(arguments, thrown));
-            case ITEM_NOT_PARSED -> sink.found(Problem.INVALID_JSON, file("items", first), last(arguments));
-            case FONT_FILE -> sink.found(Problem.INVALID_JSON, file("font", first), reason(arguments, thrown));
+                    sink.found(Problem.INVALID_JSON, file("blockstates", arguments), reason(arguments, thrown));
+            case ITEM_NOT_PARSED -> sink.found(Problem.INVALID_JSON, file("items", arguments), last(arguments));
+            case FONT_FILE ->
+                    sink.found(Problem.INVALID_JSON, file("font", arguments), reason(arguments, thrown));
             default -> { }
         }
     }
@@ -63,6 +68,10 @@ final class LoggedProblems {
         return failure == null ? null : reason(failure);
     }
 
+    private static String first(Object[] arguments) {
+        return String.valueOf(arguments[0]);
+    }
+
     private static String last(Object[] arguments) {
         return String.valueOf(arguments[arguments.length - 1]);
     }
@@ -72,7 +81,8 @@ final class LoggedProblems {
         return line.substring(line.lastIndexOf(':', path - 1) + 1);
     }
 
-    private static String file(String folder, String id) {
+    private static String file(String folder, Object[] arguments) {
+        String id = first(arguments);
         int path = id.indexOf(':') + 1;
         return id.substring(0, path) + folder + "/" + id.substring(path) + ".json";
     }
