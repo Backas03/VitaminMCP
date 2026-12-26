@@ -22,7 +22,8 @@ final class TerrainChurn implements SmokeRun.Stage {
     static final List<Integer> SECTION_FLOORS = List.of(160, 176, 192, 208);
     static final int FILLED_LEVELS = 4;
     static final List<String> HEAVY = List.of("minecraft:glass_pane", "minecraft:iron_bars");
-    static final Duration READY_WITHIN = Duration.ofSeconds(10);
+    static final Duration READY_WITHIN = Duration.ofSeconds(90);
+    static final int FRAMES_TO_JUDGE = 30;
 
     private static final int CHUNK = 16;
     private static final int CHANGED_LEVEL = 8;
@@ -48,21 +49,50 @@ final class TerrainChurn implements SmokeRun.Stage {
     public void beforeCaptures() throws IOException {
         List<Object> cycles = new ArrayList<>();
         report.put("terrainChurn", cycles);
+        Throwable failure = null;
         try {
             transport.together(filled(false));
-            report.put("terrainChurnMillisUntilFilled", awaitReady("after the blocks were placed"));
+            awaitReady("after the blocks were placed", record("terrainChurnFilled"));
             for (int cycle = 1; cycle <= CYCLES; cycle++) {
                 Map<String, Object> entry = new LinkedHashMap<>();
                 cycles.add(entry);
                 churn(entry);
-                entry.put("millisUntilReady", awaitReady("after cycle " + cycle));
+                awaitReady("after cycle " + cycle, entry);
             }
+        } catch (Throwable thrown) {
+            failure = thrown;
+            throw thrown;
         } finally {
-            transport.together(filled(true));
-            transport.together(changed("minecraft:air"));
+            cleanUp(failure);
         }
-        awaitReady("after the blocks were cleared");
+        awaitReady("after the blocks were cleared", record("terrainChurnCleared"));
         settle.run();
+    }
+
+    private Map<String, Object> record(String key) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        report.put(key, entry);
+        return entry;
+    }
+
+    private void cleanUp(Throwable failure) {
+        RuntimeException first = null;
+        for (List<String> commands : List.of(filled(true), changed("minecraft:air"))) {
+            try {
+                transport.together(commands);
+            } catch (RuntimeException e) {
+                if (failure != null) {
+                    failure.addSuppressed(e);
+                } else if (first == null) {
+                    first = e;
+                } else {
+                    first.addSuppressed(e);
+                }
+            }
+        }
+        if (first != null) {
+            throw first;
+        }
     }
 
     private void churn(Map<String, Object> entry) {
@@ -84,26 +114,58 @@ final class TerrainChurn implements SmokeRun.Stage {
         entry.put("changesSeenNotReady", busy);
     }
 
-    private long awaitReady(String when) {
+    private void awaitReady(String when, Map<String, Object> entry) {
         transport.awaitTicks(CATCH_UP_TICKS);
         long started = System.nanoTime();
-        long[] seen = {-1, 0};
+        Frames frames = new Frames();
         try {
             Await.until("the terrain", readyWithin, () -> {
                 Map<String, Object> state = client.state();
-                long frame = number(state.get("frame"));
-                if (!Boolean.TRUE.equals(state.get("terrainReady"))) {
-                    seen[1] = 0;
-                } else if (frame > seen[0]) {
-                    seen[1]++;
-                }
-                seen[0] = frame;
-                return seen[1] >= READY_FRAMES ? true : null;
+                frames.see(number(state.get("frame")), Boolean.TRUE.equals(state.get("terrainReady")));
+                return frames.readyInARow >= READY_FRAMES ? true : null;
             });
         } catch (SmokeException e) {
-            throw new SmokeException("the terrain verdict never finishes " + when + ": " + e.getMessage());
+            throw new SmokeException(frames.verdict(when) + ": " + e.getMessage());
+        } finally {
+            entry.put("millisWaited", Duration.ofNanos(System.nanoTime() - started).toMillis());
+            entry.put("framesWaited", frames.drawn());
+            entry.put("framesNotReady", frames.notReady);
         }
-        return Duration.ofNanos(System.nanoTime() - started).toMillis();
+    }
+
+    private static final class Frames {
+
+        private long first = -1;
+        private long last = -1;
+        private int readyInARow;
+        private int notReady;
+
+        void see(long frame, boolean ready) {
+            if (first < 0) {
+                first = frame;
+            }
+            if (!ready) {
+                readyInARow = 0;
+                if (frame > last) {
+                    notReady++;
+                }
+            } else if (frame > last) {
+                readyInARow++;
+            }
+            last = frame;
+        }
+
+        long drawn() {
+            return last - first;
+        }
+
+        String verdict(String when) {
+            String seen = " (" + notReady + " seen not ready)";
+            return drawn() < FRAMES_TO_JUDGE
+                    ? "the client draws too slowly to judge the terrain " + when + ": only " + drawn()
+                            + " frames" + seen
+                    : "the terrain verdict never finishes " + when + ": " + drawn() + " frames drawn" + seen;
+        }
     }
 
     private static List<String> filled(boolean clear) {
