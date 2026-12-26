@@ -179,6 +179,19 @@ class DiagnosisTest {
                 new UUID(1, 1).toString(), "https://cdn.example/pack.zip", true, "waiting")), read().packs());
     }
 
+    @Test
+    void holdsTheLogBackUntilTheNameOfTheServerIsKnown() {
+        here = Visits.on(4, Visit.Access.LOOKING_UP);
+        GAME.info("Connected");
+        assertEquals(List.of(), read().log().items());
+        Visits.judge(here.visit(), Visit.Access.NOT_LISTED);
+        diagnosis.frameStarted();
+        Visits.judge(here.visit(), Visit.Access.LOOKING_UP);
+        GAME.info("Loaded");
+        Visits.judge(here.visit(), Visit.Access.ALLOWED);
+        assertEquals(List.of("Loaded"), read().log().items().stream().map(LogLine::message).toList());
+    }
+
     private ClientDiagnostics read() {
         GameState state = new GameState(true, null, false, false, false, true, null, null, 1, "gpu");
         Place place = new Place(ClientPhase.PLAY, 3, "localhost", allowed.visit(), null);

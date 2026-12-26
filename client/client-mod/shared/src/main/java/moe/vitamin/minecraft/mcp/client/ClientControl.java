@@ -179,6 +179,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         Place now = link.look();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
         drawnSlots = List::of;
+        diagnosis.frameStarted();
     }
 
     public void frameDrawn() {

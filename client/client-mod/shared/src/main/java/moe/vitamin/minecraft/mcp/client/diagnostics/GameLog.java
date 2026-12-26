@@ -14,11 +14,13 @@ import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 final class GameLog {
 
     static final int MOST_LINES = 2_000;
+    static final int MOST_HELD = 500;
 
     private record Heard(Stay on, LogLine line) {
     }
 
     private final Deque<Heard> lines = new ArrayDeque<>();
+    private final Deque<Heard> held = new ArrayDeque<>();
     private final String instanceId;
 
     private long next;
@@ -29,14 +31,42 @@ final class GameLog {
 
     synchronized void add(
             Stay on, long epochMillis, String level, String logger, String message, String thrown) {
+        settle();
+        Heard heard = new Heard(on, new LogLine(0, epochMillis, on.number(), level, logger, message, thrown));
+        if (on.undecided()) {
+            if (!held.isEmpty() && held.getFirst().on.visit() != on.visit()) {
+                held.clear();
+            }
+            if (held.size() == MOST_HELD) {
+                held.removeFirst();
+            }
+            held.addLast(heard);
+        } else if (on.allowed()) {
+            keep(heard);
+        }
+    }
+
+    synchronized void settle() {
+        if (held.isEmpty() || held.getFirst().on.undecided()) {
+            return;
+        }
+        if (held.getFirst().on.allowed()) {
+            held.forEach(this::keep);
+        }
+        held.clear();
+    }
+
+    private void keep(Heard heard) {
         if (lines.size() == MOST_LINES) {
             lines.removeFirst();
         }
-        lines.addLast(new Heard(
-                on, new LogLine(next++, epochMillis, on.number(), level, logger, message, thrown)));
+        LogLine line = heard.line;
+        lines.addLast(new Heard(heard.on, new LogLine(next++, line.epochMillis(), line.visit(), line.level(),
+                line.logger(), line.message(), line.thrown())));
     }
 
     synchronized Log read(DiagnosticsQuery query) {
+        settle();
         long first = query.cursor() == null ? 0 : query.cursor().next();
         if (first > next) {
             throw Refusal.badRequest("This cursor is ahead of the log. Use nextCursor from an earlier answer.");

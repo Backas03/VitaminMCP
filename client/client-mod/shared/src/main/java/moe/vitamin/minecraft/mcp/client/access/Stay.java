@@ -8,6 +8,10 @@ public record Stay(long number, Visit visit, boolean local) {
         return visit != null && visit.access() == Visit.Access.ALLOWED;
     }
 
+    public boolean undecided() {
+        return visit != null && visit.access() == Visit.Access.LOOKING_UP;
+    }
+
     public boolean visible() {
         return local || allowed();
     }

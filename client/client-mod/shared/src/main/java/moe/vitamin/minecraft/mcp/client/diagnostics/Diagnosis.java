@@ -38,6 +38,10 @@ public final class Diagnosis {
         return packs;
     }
 
+    public void frameStarted() {
+        log.settle();
+    }
+
     public void reloadStarted(boolean withServerPacks) {
         Stay now = here.get();
         reloadedOn = withServerPacks ? new Stay(now.number(), now.visit(), false) : Stay.LOCAL;
@@ -83,7 +87,7 @@ public final class Diagnosis {
         LoggedProblems.find(format, arguments, thrown, (kind, subject, detail) ->
                 problems.add(kind, text(subject), text(detail), reload));
         Stay now = here.get();
-        if (now.allowed()) {
+        if (now.allowed() || now.undecided()) {
             log.add(now, epochMillis, level.toLowerCase(Locale.ROOT), logger, text(message.get()),
                     thrown == null ? null : trace(thrown));
         }
