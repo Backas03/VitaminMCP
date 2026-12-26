@@ -500,8 +500,7 @@ final class PairingRun {
 
     private void open(Mcp mcp, Backend first, Backend second) {
         for (Backend backend : List.of(first, second)) {
-            Map<String, Object> started = Sessions.open(
-                    mcp, backend.session(), backend.agentPort(), out.resolve("no-bot-runner"));
+            Map<String, Object> started = Sessions.open(mcp, backend.session(), backend.agentPort());
             require(started.get("clients") != null, "session_start answered without 'clients'");
         }
     }

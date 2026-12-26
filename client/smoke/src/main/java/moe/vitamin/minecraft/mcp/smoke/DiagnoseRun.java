@@ -143,8 +143,7 @@ final class DiagnoseRun {
     }
 
     private Scene scene(Site site, RunningClient client, Mcp mcp, boolean readOnly) {
-        Map<String, Object> started =
-                Sessions.open(mcp, site.session(), site.agentPort(), out.resolve("no-bot-runner"));
+        Map<String, Object> started = Sessions.open(mcp, site.session(), site.agentPort());
         checks.run("session" + (readOnly ? "OfTheReadOnlyAgent" : "") + "OpensWithoutABotRunner", () -> {
             require(Boolean.FALSE.equals(Json.at(started, "bots", "available")),
                     "the session has bots, so it proves nothing about one without: " + started.get("bots"));

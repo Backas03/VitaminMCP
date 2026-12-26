@@ -337,7 +337,9 @@ different command:
 
 Or in Claude Code: `claude mcp add vitaminmcp -- java -jar /absolute/path/mcp-server.jar`.
 
-`VITAMINMCP_RUNNER_JAR`, or `session_start`'s `runnerJar`, names the Node script or native runner.
+The server runs the bot runner beside `mcp-server.jar`. To use one kept elsewhere, set
+`VITAMINMCP_RUNNER_JAR` to the Node script or native runner in the server's `env` block. A
+`session_start` call cannot choose a runner: one that names any other file is refused.
 
 **One Node runner, every supported version.** It follows the Minecraft version the agent reports,
 checked against a server-list ping, and selects the matching mineflayer data, so the same source

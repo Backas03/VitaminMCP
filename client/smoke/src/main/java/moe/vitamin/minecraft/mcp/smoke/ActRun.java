@@ -259,7 +259,7 @@ final class ActRun {
     }
 
     private ActStage stage(DiagnoseRun.Site site, Path serverLog, RunningClient client, Mcp mcp, String run) {
-        Sessions.open(mcp, site.session(), site.agentPort(), out.resolve("no-bot-runner"));
+        Sessions.open(mcp, site.session(), site.agentPort());
         Scene scene = new Scene(spec, site.server(), client, new Inspector(mcp, site.session()),
                 new Shots(out.resolve("home").resolve("shots")), patience);
         return new ActStage(scene, mcp, site.session(), serverLog == null ? null : new ServerLog(serverLog),

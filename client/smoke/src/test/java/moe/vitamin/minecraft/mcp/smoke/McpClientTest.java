@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -33,6 +35,15 @@ class McpClientTest {
             assertEquals(directory.toString(), reply.text());
             assertEquals("image/png", reply.images().getFirst().mimeType());
             assertArrayEquals(new byte[] {1, 2, 3}, reply.images().getFirst().data());
+        }
+    }
+
+    @Test
+    void startsTheServerWithARunnerThatExistsButIsNoProgram() throws IOException {
+        try (McpClient mcp = start()) {
+            Path runner = Path.of(mcp.call("runner", Map.of()).text());
+            assertTrue(Files.isRegularFile(runner), runner.toString());
+            assertEquals(0, Files.size(runner));
         }
     }
 

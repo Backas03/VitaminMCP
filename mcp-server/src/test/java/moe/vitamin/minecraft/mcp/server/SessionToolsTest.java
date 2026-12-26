@@ -50,6 +50,14 @@ class SessionToolsTest {
     }
 
     @Test
+    void sessionStartOffersNoWayToNameTheRunner() {
+        JsonNode start = findTool(new SessionTools().listTools(), "session_start");
+
+        assertTrue(start.path("inputSchema").path("properties").path("runnerJar").isMissingNode(),
+                start.toString());
+    }
+
+    @Test
     void aRunnerOfAnotherReleaseIsReportedWithBothVersions() {
         String warning = SessionTools.runnerMismatch("3.2.3", "3.0.2");
 

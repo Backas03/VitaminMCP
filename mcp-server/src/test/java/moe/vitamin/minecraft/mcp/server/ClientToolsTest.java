@@ -862,6 +862,17 @@ class ClientToolsTest {
             String refused = post(client, endpoint,
                     request("client_inspect", MAPPER.createObjectNode()), session).body();
             assertTrue(refused.contains("VITAMINMCP_CLIENT_TOOLS"), refused);
+        }
+
+        try (VitaminMcpHttpServer http = new VitaminMcpHttpServer(
+                0, Duration.ofHours(1), System::nanoTime, () -> VitaminMcpServer.shared(
+                        null, () -> home.resolve("no-runner")))) {
+            http.start();
+            URI endpoint = URI.create("http://127.0.0.1:" + http.port() + "/mcp");
+            HttpClient client = HttpClient.newHttpClient();
+            String session = post(client, endpoint,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null)
+                    .headers().firstValue(VitaminMcpHttpServer.SESSION_HEADER).orElseThrow();
             JsonNode started = text(MAPPER.readTree(post(client, endpoint,
                     request("session_start", startArguments("lobby", agent, 25565)), session)
                     .body()).path("result"));
@@ -881,7 +892,7 @@ class ClientToolsTest {
     }
 
     private VitaminMcpServer server(boolean clientTools) {
-        VitaminMcpServer server = new VitaminMcpServer(clientTools);
+        VitaminMcpServer server = new VitaminMcpServer(clientTools, () -> home.resolve("no-runner"));
         mcp.add(server);
         return server;
     }
@@ -918,14 +929,13 @@ class ClientToolsTest {
         assertTrue(said.contains(mentions), said);
     }
 
-    private ObjectNode startArguments(String session, int agentPort, int port) {
+    private static ObjectNode startArguments(String session, int agentPort, int port) {
         return MAPPER.createObjectNode()
                 .put("session", session)
                 .put("host", "127.0.0.1")
                 .put("port", port)
                 .put("mcpPort", agentPort)
-                .put("token", "agent-token")
-                .put("runnerJar", home.resolve("no-runner").toString());
+                .put("token", "agent-token");
     }
 
     private JsonNode startSession(VitaminMcpServer server, String name, int agentPort, int port)

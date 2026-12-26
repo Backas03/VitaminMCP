@@ -32,13 +32,24 @@ final class SessionTools {
     private final java.util.Map<String, Session> sessions = new java.util.LinkedHashMap<>();
 
     private final ClientTools clients;
+    private final java.util.function.Supplier<java.nio.file.Path> configuredRunner;
 
     SessionTools() {
         this(true);
     }
 
     SessionTools(boolean clientTools) {
+        this(clientTools, SessionTools::runnerBesideThisJar);
+    }
+
+    SessionTools(java.util.function.Supplier<java.nio.file.Path> configuredRunner) {
+        this(true, configuredRunner);
+    }
+
+    SessionTools(boolean clientTools,
+            java.util.function.Supplier<java.nio.file.Path> configuredRunner) {
         this.clients = clientTools ? new ClientTools() : null;
+        this.configuredRunner = configuredRunner;
     }
 
     ArrayNode listTools() {
@@ -82,9 +93,6 @@ final class SessionTools {
                             "The agent's auth-token from its config.yml. Omit for a server on "
                                     + "this machine (read from the handshake or VITAMINMCP_TOKEN); "
                                     + "required for a server anywhere else.");
-                    string(properties, "runnerJar",
-                            "Path to a bot runner. Optional: defaults to VITAMINMCP_RUNNER_JAR, "
-                                    + "or the runner beside this server's own jar.");
                     string(properties, "tls",
                             "'true' if the agent serves HTTPS. Required for any server not on "
                                     + "this machine.");
@@ -307,10 +315,7 @@ final class SessionTools {
         Connection connection = resolveConnection(args);
         String token = connection.token();
 
-        String runnerJar = args.path("runnerJar").asText("");
-        java.nio.file.Path runner = runnerJar.isBlank()
-                ? runnerBesideThisJar()
-                : java.nio.file.Path.of(runnerJar);
+        java.nio.file.Path runner = runner(args.path("runnerJar").asText(""));
 
         String host = connection.host();
         int port = connection.port();
@@ -391,6 +396,26 @@ final class SessionTools {
         return "This bot runner is " + runnerVersion + " but this MCP server is " + serverVersion
                 + ". Bot actions behave as the runner's release does. Use the runner that ships "
                 + "with this server: leave VITAMINMCP_RUNNER_JAR unset, or point it at that runner.";
+    }
+
+    private java.nio.file.Path runner(String requested) {
+        java.nio.file.Path configured = configuredRunner.get();
+        if (requested.isBlank() || sameFile(requested, configured)) {
+            return configured;
+        }
+        throw new IllegalArgumentException(
+                "session_start only starts the bot runner this server was launched with ("
+                        + configured + "), and 'runnerJar' named " + requested
+                        + ". Leave 'runnerJar' out. A different runner is chosen by setting "
+                        + "VITAMINMCP_RUNNER_JAR in the environment this server starts with.");
+    }
+
+    private static boolean sameFile(String requested, java.nio.file.Path configured) {
+        try {
+            return java.nio.file.Files.isSameFile(java.nio.file.Path.of(requested), configured);
+        } catch (java.io.IOException | java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 
     static Integer minecraftProtocol(JsonNode args) {
@@ -837,8 +862,9 @@ final class SessionTools {
                     .getCodeSource().getLocation().toURI()).getParent();
         } catch (RuntimeException | java.net.URISyntaxException e) {
             throw new IllegalArgumentException(
-                    "session_start needs 'runnerJar': this server could not work out where its "
-                            + "own jar is, so it cannot find the runner beside it.");
+                    "No bot runner is set up: this server could not work out where its own jar "
+                            + "is, so it cannot find the runner beside it. Set "
+                            + "VITAMINMCP_RUNNER_JAR in the environment this server starts with.");
         }
 
         List<java.nio.file.Path> found = new java.util.ArrayList<>();
@@ -846,20 +872,23 @@ final class SessionTools {
             entries.filter(path -> isRunnerFile(path.getFileName().toString())).forEach(found::add);
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException(
-                    "session_start needs 'runnerJar': could not look in " + here + " (" + e + ")");
+                    "No bot runner is set up: could not look in " + here + " (" + e + "). Set "
+                            + "VITAMINMCP_RUNNER_JAR in the environment this server starts with.");
         }
 
         if (found.isEmpty()) {
             throw new IllegalArgumentException(
-                    "session_start needs 'runnerJar' — the Node runner built for this server. "
-                            + "Bots run in a child process. No Node runner was found in "
-                            + here + ", so pass its path.");
+                    "No bot runner is set up. Bots run in a child process, and no runner was "
+                            + "found in " + here + ". Put the runner that ships with this "
+                            + "version there, or set VITAMINMCP_RUNNER_JAR in the environment "
+                            + "this server starts with.");
         }
         if (found.size() > 1) {
             throw new IllegalArgumentException(
-                    "session_start needs 'runnerJar': " + here + " holds more than one runner "
+                    "No bot runner is set up: " + here + " holds more than one runner "
                             + found.stream().map(p -> p.getFileName().toString()).toList()
-                            + ". Name the one that speaks this server's protocol.");
+                            + ". Set VITAMINMCP_RUNNER_JAR in the environment this server starts "
+                            + "with to the one that speaks this server's protocol.");
         }
         return found.get(0);
     }
@@ -903,7 +932,7 @@ final class SessionTools {
         java.nio.file.Path partial = runner.resolveSibling(runner.getFileName() + ".part");
         if (!java.nio.file.Files.exists(partial)) {
             throw new IllegalArgumentException(
-                    "session_start needs 'runnerJar': VITAMINMCP_RUNNER_JAR names " + runner
+                    "No bot runner is set up: VITAMINMCP_RUNNER_JAR names " + runner
                             + ", but nothing is there and no download is in progress.");
         }
 
@@ -922,8 +951,8 @@ final class SessionTools {
         }
         throw new IllegalStateException(
                 "The bot runner was still downloading after " + RUNNER_DOWNLOAD_WAIT.toMinutes()
-                        + " minutes (" + partial + "). Delete that file and start again, or pass "
-                        + "'runnerJar' pointing at a copy you already have.");
+                        + " minutes (" + partial + "). Delete that file and start again, or set "
+                        + "VITAMINMCP_RUNNER_JAR to a copy you already have.");
     }
 
     /** The session a call is about. */

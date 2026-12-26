@@ -11,6 +11,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
@@ -63,9 +64,17 @@ public final class VitaminMcpServer {
     }
 
     VitaminMcpServer(boolean clientTools) {
+        this(clientTools, new SessionTools(clientTools));
+    }
+
+    VitaminMcpServer(boolean clientTools, Supplier<Path> configuredRunner) {
+        this(clientTools, new SessionTools(clientTools, configuredRunner));
+    }
+
+    private VitaminMcpServer(boolean clientTools, SessionTools tools) {
         this.clientTools = clientTools;
         this.prompts = new SetupPrompts(VERSION, clientTools);
-        this.tools = new SessionTools(clientTools);
+        this.tools = tools;
         this.invoker = tools::invoke;
     }
 
@@ -78,6 +87,10 @@ public final class VitaminMcpServer {
 
     static VitaminMcpServer shared(String clientToolsSetting) {
         return new VitaminMcpServer(sharedClientTools(clientToolsSetting));
+    }
+
+    static VitaminMcpServer shared(String clientToolsSetting, Supplier<Path> configuredRunner) {
+        return new VitaminMcpServer(sharedClientTools(clientToolsSetting), configuredRunner);
     }
 
     private static boolean sharedClientTools(String setting) {

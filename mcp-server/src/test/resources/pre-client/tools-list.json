@@ -29,10 +29,6 @@
           "type": "string",
           "description": "The agent's auth-token from its config.yml. Omit for a server on this machine (read from the handshake or VITAMINMCP_TOKEN); required for a server anywhere else."
         },
-        "runnerJar": {
-          "type": "string",
-          "description": "Path to a bot runner. Optional: defaults to VITAMINMCP_RUNNER_JAR, or the runner beside this server's own jar."
-        },
         "tls": {
           "type": "string",
           "description": "'true' if the agent serves HTTPS. Required for any server not on this machine."

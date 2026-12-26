@@ -32,6 +32,10 @@ final class FakeMcpProcess {
         if ("broken".equals(parameters.get("name"))) {
             return Map.of("isError", true, "content", List.of(Map.of("type", "text", "text", "no_client")));
         }
+        if ("runner".equals(parameters.get("name"))) {
+            return Map.of("isError", false, "content", List.of(
+                    Map.of("type", "text", "text", System.getenv("VITAMINMCP_RUNNER_JAR"))));
+        }
         return Map.of("isError", false, "content", List.of(
                 Map.of("type", "text", "text", System.getenv("VITAMINMCP_HOME")),
                 Map.of("type", "image", "mimeType", "image/png", "data", "AQID")));

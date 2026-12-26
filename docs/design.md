@@ -638,6 +638,16 @@ argument into a leaked secret. And with several agents running, an unnamed `mcpP
 listing them rather than a pick: a proxied network is several servers, and guessing which one was
 meant is how a test passes against the wrong backend.
 
+### 14.4 The runner is chosen where the server is launched (2026-11-09)
+
+Which program the server starts is decided by the person who starts the server, not by a tool
+argument. The server uses the runner `VITAMINMCP_RUNNER_JAR` names, which the npm launcher sets, or
+else the one runner beside `mcp-server.jar`. Using another one is an edit to the client's
+configuration.
+
+`runnerJar` is not in `session_start`'s schema. One passed anyway is accepted when it is the same
+file as that runner, so prompts written before this still work, and a different one is refused.
+
 ---
 
 ## 15. Configuration and server startup (revised 2026-07-30)

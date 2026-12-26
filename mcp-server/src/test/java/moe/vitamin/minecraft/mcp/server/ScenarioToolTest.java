@@ -58,6 +58,7 @@ class ScenarioToolTest {
     Path home;
 
     private final List<AutoCloseable> open = new ArrayList<>();
+    private volatile Path configuredRunner;
     private String realHome;
 
     @BeforeEach
@@ -473,7 +474,7 @@ class ScenarioToolTest {
     @Test
     void theSharedHttpServerRunsNoClientStepAndCapturesNothing() throws Exception {
         StandInAgent agent = agent();
-        VitaminMcpServer shared = VitaminMcpServer.shared(null);
+        VitaminMcpServer shared = VitaminMcpServer.shared(null, () -> configuredRunner);
         open.add(shared::close);
         start(shared, agent, home.resolve("no-runner"));
         String[] scenarios = {"[{\"action\":\"dance\"}]",
@@ -492,7 +493,7 @@ class ScenarioToolTest {
         assertTrue(failure(before.get(2)).contains("VITAMINMCP_CLIENT_TOOLS=true"));
         assertEquals(List.of(), mod.requests);
 
-        VitaminMcpServer allowed = VitaminMcpServer.shared("true");
+        VitaminMcpServer allowed = VitaminMcpServer.shared("true", () -> configuredRunner);
         open.add(allowed::close);
         start(allowed, agent, home.resolve("no-runner"));
         assertTrue(text(run(allowed, scenarios[1])).path("passed").asBoolean());
@@ -762,7 +763,7 @@ class ScenarioToolTest {
     }
 
     private VitaminMcpServer server(boolean clientTools) {
-        VitaminMcpServer server = new VitaminMcpServer(clientTools);
+        VitaminMcpServer server = new VitaminMcpServer(clientTools, () -> configuredRunner);
         open.add(server::close);
         return server;
     }
@@ -791,19 +792,19 @@ class ScenarioToolTest {
         return runner;
     }
 
-    private static JsonNode start(VitaminMcpServer server, StandInAgent agent, Path runner) {
+    private JsonNode start(VitaminMcpServer server, StandInAgent agent, Path runner) {
         return start(server, "lobby", agent, runner);
     }
 
-    private static JsonNode start(
+    private JsonNode start(
             VitaminMcpServer server, String name, StandInAgent agent, Path runner) {
+        configuredRunner = runner;
         return call(server, "session_start", MAPPER.createObjectNode()
                 .put("session", name)
                 .put("host", "127.0.0.1")
                 .put("port", 25565)
                 .put("mcpPort", agent.port())
-                .put("token", "agent-token")
-                .put("runnerJar", runner.toString()));
+                .put("token", "agent-token"));
     }
 
     private static JsonNode run(VitaminMcpServer server, String scenario) {

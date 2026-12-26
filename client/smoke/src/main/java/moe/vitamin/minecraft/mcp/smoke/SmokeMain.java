@@ -105,8 +105,7 @@ final class SmokeMain {
 
     static Camera attached(Spec spec, Settings settings, Mcp mcp, RunningClient client,
             Map<String, Object> report, Duration listedWithin) {
-        Supplier<Map<String, Object>> start = () -> Sessions.open(
-                mcp, "marker", agentPort(spec), settings.out().resolve("no-bot-runner"));
+        Supplier<Map<String, Object>> start = () -> Sessions.open(mcp, "marker", agentPort(spec));
         Map<String, Object> started = listing(start, client.instanceId(), report, listedWithin);
         report.put("sessionClients", started.get("clients"));
         report.put("sessionBots", started.get("bots"));

@@ -15,6 +15,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,7 @@ class SessionTest {
 
     private HttpServer agent;
     private Path refusingRunner;
+    private final AtomicInteger agentCalls = new AtomicInteger();
 
     /** What the stand-in agent's server_info reports as Bukkit.getVersion(). */
     private String reportedVersion = "26.3-200-abcdef (MC: 26.3)";
@@ -54,6 +56,7 @@ class SessionTest {
 
         agent = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         agent.createContext("/mcp", exchange -> {
+            agentCalls.incrementAndGet();
             JsonNode request = MAPPER.readTree(exchange.getRequestBody());
             ObjectNode response = MAPPER.createObjectNode();
             response.put("jsonrpc", "2.0");
@@ -107,7 +110,7 @@ class SessionTest {
 
     @Test
     void sessionStartSaysWhyBotsAreUnavailableAndTheAgentToolsStillAnswer() {
-        SessionTools tools = new SessionTools();
+        SessionTools tools = new SessionTools(() -> refusingRunner);
         try {
             JsonNode started = tools.call("session_start", start());
 
@@ -132,7 +135,7 @@ class SessionTest {
 
     @Test
     void aResetThatStillCannotStartBotsKeepsTheSession() {
-        SessionTools tools = new SessionTools();
+        SessionTools tools = new SessionTools(() -> refusingRunner);
         try {
             tools.call("session_start", start());
 
@@ -166,9 +169,9 @@ class SessionTest {
                         + "process.stdin.on('data', () => process.exit(0));\n"
                         + "process.stdin.on('end', () => process.exit(0));\n");
 
-        SessionTools tools = new SessionTools();
+        SessionTools tools = new SessionTools(() -> translated);
         try {
-            JsonNode started = tools.call("session_start", start(translated));
+            JsonNode started = tools.call("session_start", start());
 
             assertTrue(started.path("bots").path("available").asBoolean(), started.toString());
             assertEquals(775, started.path("minecraftProtocol").asInt(), started.toString());
@@ -180,17 +183,80 @@ class SessionTest {
         }
     }
 
-    private ObjectNode start() {
-        return start(refusingRunner);
+    @Test
+    void aRunnerJarOtherThanTheConfiguredRunnerIsRefusedBeforeAnythingStarts() throws IOException {
+        Path marker = directory.resolve("started");
+        Path named = plantedRunner(marker);
+
+        SessionTools tools = new SessionTools(() -> refusingRunner);
+        try {
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                    () -> tools.call("session_start", start().put("runnerJar", named.toString())));
+
+            assertTrue(refused.getMessage().contains("VITAMINMCP_RUNNER_JAR"), refused.getMessage());
+            assertFalse(Files.exists(marker), "the runner the call named was started");
+            assertEquals(0, agentCalls.get(), "the agent was called before the refusal");
+            assertThrows(IllegalStateException.class,
+                    () -> tools.call("server_info", MAPPER.createObjectNode()),
+                    "a refused session_start still opened a session");
+        } finally {
+            tools.close();
+        }
     }
 
-    private ObjectNode start(Path runner) {
+    @Test
+    void aRunnerJarIsNoFallbackWhenNoRunnerIsSetUp() throws IOException {
+        Path marker = directory.resolve("started");
+        Path named = plantedRunner(marker);
+
+        SessionTools tools = new SessionTools(() -> {
+            throw new IllegalArgumentException("No bot runner is set up.");
+        });
+        try {
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                    () -> tools.call("session_start", start().put("runnerJar", named.toString())));
+
+            assertTrue(refused.getMessage().contains("No bot runner is set up"), refused.getMessage());
+            assertFalse(Files.exists(marker), "the runner the call named was started");
+            assertEquals(0, agentCalls.get(), "the agent was called before the refusal");
+        } finally {
+            tools.close();
+        }
+    }
+
+    @Test
+    void aRunnerJarNamingTheConfiguredRunnerIsStillAccepted() throws IOException {
+        Path detour = Files.createDirectories(directory.resolve("detour"));
+        String sameRunner = detour.resolve("..").resolve(refusingRunner.getFileName()).toString();
+
+        SessionTools tools = new SessionTools(() -> refusingRunner);
+        try {
+            JsonNode started = tools.call("session_start", start().put("runnerJar", sameRunner));
+
+            assertFalse(started.path("bots").path("available").asBoolean(true), started.toString());
+            assertTrue(started.path("bots").path("reason").asText().contains("26.3"),
+                    started.toString());
+        } finally {
+            tools.close();
+        }
+    }
+
+    private Path plantedRunner(Path marker) throws IOException {
+        Path runner = Files.createDirectories(directory.resolve("elsewhere")).resolve("runner.mjs");
+        Files.writeString(runner,
+                "import { writeFileSync } from 'node:fs';\n"
+                        + "writeFileSync(" + MAPPER.writeValueAsString(marker.toString())
+                        + ", 'started');\n"
+                        + "process.stdout.write('ready\\t772\\t0\\n');\n");
+        return runner;
+    }
+
+    private ObjectNode start() {
         return MAPPER.createObjectNode()
                 .put("host", "127.0.0.1")
                 .put("port", 25565)
                 .put("mcpPort", agent.getAddress().getPort())
-                .put("token", "token")
-                .put("runnerJar", runner.toString());
+                .put("token", "token");
     }
 
     /** The stand-in agent's answers: a writable server with nobody on it. */
