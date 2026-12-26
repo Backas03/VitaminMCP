@@ -17,7 +17,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,7 +65,7 @@ public final class ClientLink implements AutoCloseable {
     public record Client(ClientHandshake handshake, ClientHello hello) {
     }
 
-    public record Discovery(List<Client> clients, List<String> problems) {
+    public record Discovery(List<Client> clients, List<String> problems, String blocked) {
 
         public Discovery {
             clients = List.copyOf(clients);
@@ -71,6 +74,10 @@ public final class ClientLink implements AutoCloseable {
     }
 
     public Discovery discover(Duration wait) {
+        String blocked = blocked();
+        if (blocked != null) {
+            return new Discovery(List.of(), List.of(), blocked);
+        }
         List<ClientHandshake> handshakes = ClientHandshake.readAll();
         List<CompletableFuture<ClientHello>> probes = new ArrayList<>();
         for (ClientHandshake handshake : handshakes) {
@@ -105,7 +112,22 @@ public final class ClientLink implements AutoCloseable {
                         "Interrupted looking for clients", e);
             }
         }
-        return new Discovery(clients, problems);
+        return new Discovery(clients, problems, null);
+    }
+
+    @SuppressWarnings("try")
+    private static String blocked() {
+        Path directory = ClientHandshake.directory();
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory)) {
+            return null;
+        } catch (AccessDeniedException e) {
+            return "This MCP server is not permitted to read " + directory + ", so it cannot "
+                    + "tell whether a game is running. That folder belongs to the user running "
+                    + "the game: run this server as the same user. A Windows service running as "
+                    + "another account cannot read it.";
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     public ClientHello hello(ClientHandshake handshake) {
