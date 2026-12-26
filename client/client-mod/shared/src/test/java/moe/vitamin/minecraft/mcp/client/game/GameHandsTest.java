@@ -23,6 +23,7 @@ import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.FocusableTextWidget;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -30,6 +31,7 @@ import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.recipebook.OverlayRecipeComponent;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookPage;
 import net.minecraft.client.player.LocalPlayer;
@@ -250,6 +252,33 @@ class GameHandsTest {
             assertTrue(slot(0, other[0], other[1]).getMessage().contains("cursor holds an item"), other[0]);
         }
         assertDoesNotThrow(() -> hands.requireSlot(0, "key.mouse.right", "key.mouse.right"));
+
+        GameObjects.set(fake.pick, "key", InputConstants.getKey("key.keyboard.p"));
+        assertTrue(slot(0, "key.pickItem", "key.keyboard.p").getMessage().contains("cursor holds an item"));
+        menu.setCarried(ItemStack.EMPTY);
+        assertDoesNotThrow(() -> hands.requireSlot(0, "key.pickItem", "key.keyboard.p"));
+    }
+
+    @Test
+    void onlyTheCreativeInventoryDropsWhileTheCursorHoldsAnItem() throws ReflectiveOperationException {
+        LocalPlayer player = fake.play();
+        player.getAbilities().instabuild = true;
+        FakeMinecraft.Menu menu = new FakeMinecraft.Menu();
+        SimpleContainer items = new SimpleContainer(1);
+        items.setItem(0, new ItemStack(Items.DIAMOND));
+        menu.add(new Slot(items, 0, 26, 18));
+        menu.setCarried(new ItemStack(Items.DIAMOND));
+        CreativeModeInventoryScreen screen = fake.show(CreativeModeInventoryScreen.class, menu);
+        GameObjects.set(screen, "searchBox", widget(EditBox.class, "", 300));
+        GameObjects.set(screen, "hoveredSlot", menu.slots.get(0));
+        hands.pointAtSlot(0);
+        assertDoesNotThrow(() -> hands.requireSlot(0, "key.drop", "key.keyboard.q"));
+        for (String[] other : new String[][] {{"key.hotbar.1", "key.keyboard.1"},
+            {"key.swapOffhand", "key.keyboard.f"}, {"key.mouse.middle", "key.mouse.middle"}}) {
+            assertTrue(slot(0, other[0], other[1]).getMessage().contains("cursor holds an item"), other[0]);
+        }
+        GameObjects.set(fake.pick, "key", InputConstants.getKey("key.keyboard.q"));
+        assertTrue(slot(0, "key.drop", "key.keyboard.q").getMessage().contains("cursor holds an item"));
     }
 
     @Test
@@ -279,7 +308,8 @@ class GameHandsTest {
 
             press.run();
             menu.setCarried(ItemStack.EMPTY);
-            assertTrue(refusal(() -> hands.requireRelease(LEFT)).getMessage().contains("left the cursor"));
+            assertEquals("The item left the cursor before it was put down. This click was not sent and may be made "
+                    + "again.", refusal(() -> hands.requireRelease(LEFT)).getMessage());
             menu.setCarried(new ItemStack(Items.DIAMOND));
 
             press.run();
@@ -454,6 +484,10 @@ class GameHandsTest {
         assertEquals((80 + 10) * 2, fake.mouse.ypos());
         assertDoesNotThrow(() -> hands.requireWidget("Story"));
         assertTrue(refusal(() -> hands.pointAtWidget("Only text", null)).getMessage().contains("no button"));
+
+        fake.show(PauseScreen.class, "Dialog",
+                widget(FocusableTextWidget.class, "Tell us", 10), widget(MultiLineEditBox.class, "", 30));
+        assertTrue(refusal(() -> hands.pointAtWidget("Tell us", null)).getMessage().contains("no button"));
     }
 
     private static <T extends AbstractWidget> T widget(Class<T> type, String label, int y)

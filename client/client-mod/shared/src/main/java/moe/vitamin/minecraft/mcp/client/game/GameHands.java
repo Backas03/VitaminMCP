@@ -23,6 +23,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
@@ -255,7 +256,8 @@ public final class GameHands implements Hands {
                     + " before the item on the cursor was put down.");
         }
         if (container().getMenu().getCarried().isEmpty()) {
-            throw Crosshair.mismatch("The item left the cursor before it was put down.");
+            throw Crosshair.mismatch("The item left the cursor before it was put down. This click was not sent and may "
+                    + "be made again.");
         }
     }
 
@@ -456,7 +458,7 @@ public final class GameHands implements Hands {
         }
         Minecraft minecraft = Minecraft.getInstance();
         boolean carrying = !container.getMenu().getCarried().isEmpty();
-        boolean clones = false;
+        boolean clones = bound(minecraft.options.keyPickItem, key) && minecraft.player.hasInfiniteMaterials();
         boolean drops = bound(minecraft.options.keyDrop, key);
         boolean swaps = bound(minecraft.options.keySwapOffhand, key)
                 || List.of(minecraft.options.keyHotbarSlots).stream().anyMatch(hotbar -> bound(hotbar, key));
@@ -467,7 +469,6 @@ public final class GameHands implements Hands {
                         "Slot " + number + " is covered by " + over + ", which takes the click first.");
             }
             boolean plain = key.equals(LEFT_CLICK) || key.equals(RIGHT_CLICK);
-            clones = bound(minecraft.options.keyPickItem, key) && minecraft.player.hasInfiniteMaterials();
             if (plain ? !name.equals(key) : !swaps && !clones) {
                 throw ignored("The game does nothing with " + key + " on a slot"
                         + (name.equals(key) ? "." : " for " + name + ". Ask the person at the game to bind it "
@@ -485,7 +486,7 @@ public final class GameHands implements Hands {
         } else if (drops && !slot.hasItem()) {
             throw ignored("Slot " + number + " is empty, so there is nothing to drop.");
         }
-        if (carrying && (swaps || drops || clones)) {
+        if (carrying && (swaps || clones || drops && !(container instanceof CreativeModeInventoryScreen))) {
             throw ignored("The cursor holds an item, and until it is put down the game ignores " + name
                     + " on a slot.");
         }
