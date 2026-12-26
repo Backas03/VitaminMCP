@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
@@ -25,6 +26,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -272,6 +275,66 @@ class ClientLinkTest {
         assertEquals(List.of(), seen);
 
         assertEquals(18342, link.screenshot(old, new ScreenshotRequest(1_000, "none")).frame());
+        assertEquals(List.of("POST /v1/screenshot Bearer secret null {\"timeoutMillis\":1000}"),
+                seen);
+    }
+
+    @Test
+    void noRequestCarriesAFieldThatTheFeaturesOfTheFirstReleaseDoNotName() throws IOException {
+        ClientLink.Client first = client(handshake(ID, mod.getAddress().getPort(), 1));
+        acted = fixture("act-every-target.json");
+
+        link.screenshot(first, new ScreenshotRequest(1_000, "slots"));
+        link.waitFor(first, new WaitRequest("settled", null, 1_000));
+        link.act(first, request("act-every-step-request.json"), NEVER);
+        link.release(first.handshake(), new ActRelease(ID)).join();
+
+        List<String> sent = new ArrayList<>();
+        for (String request : seen) {
+            String[] parts = request.split(" ", 6);
+            Set<String> fields = new TreeSet<>();
+            fields(MAPPER.readTree(parts[5]), "", fields);
+            sent.add(parts[0] + " " + parts[1] + " " + String.join(" ", fields));
+        }
+        assertEquals(List.of(
+                "POST /v1/screenshot annotate timeoutMillis",
+                "POST /v1/wait condition timeoutMillis title",
+                "POST /v1/act height holdMillis holder steps"
+                        + " steps.down.key steps.down.type"
+                        + " steps.look.type steps.look.x steps.look.y steps.look.z"
+                        + " steps.look_block.block steps.look_block.face steps.look_block.type"
+                        + " steps.look_entity.entityType steps.look_entity.radius"
+                        + " steps.look_entity.type steps.look_entity.x steps.look_entity.y"
+                        + " steps.look_entity.z"
+                        + " steps.move.type steps.move.x steps.move.y"
+                        + " steps.press.expect steps.press.expect.block"
+                        + " steps.press.expect.entity steps.press.expect.face"
+                        + " steps.press.expect.screen steps.press.expect.screenOpen"
+                        + " steps.press.key steps.press.modifiers steps.press.ticks"
+                        + " steps.press.type steps.press.until"
+                        + " steps.scroll.amount steps.scroll.type"
+                        + " steps.slot.key steps.slot.modifiers steps.slot.slot steps.slot.type"
+                        + " steps.text.text steps.text.type"
+                        + " steps.up.key steps.up.type"
+                        + " steps.wait.ticks steps.wait.type"
+                        + " steps.widget.index steps.widget.label steps.widget.type"
+                        + " visit width",
+                "DELETE /v1/act holder"), sent,
+                "A mod refuses a request with a field it does not know, even when it is null. "
+                        + "Send a new field only when the mod's features name it.");
+    }
+
+    private static void fields(JsonNode node, String path, Set<String> found) {
+        node.fields().forEachRemaining(field -> {
+            String name = path + field.getKey();
+            found.add(name);
+            if (field.getValue().isArray()) {
+                field.getValue().forEach(step -> fields(
+                        step, name + "." + step.path("type").asText() + ".", found));
+            } else {
+                fields(field.getValue(), name + ".", found);
+            }
+        });
     }
 
     private static void refusedAsTooOld(String feature, Executable call) {

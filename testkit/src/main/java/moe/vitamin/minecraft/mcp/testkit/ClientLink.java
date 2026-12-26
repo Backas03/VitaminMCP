@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -189,7 +190,10 @@ public final class ClientLink implements AutoCloseable {
         if (!ScreenshotRequest.ANNOTATE_NONE.equals(request.annotate())) {
             requireFeature(client, ClientHello.FEATURE_ANNOTATE);
         }
-        return post(client, ClientWire.SCREENSHOT, request, within, ClientError.IMAGE_TOO_LARGE,
+        Object known = client.hello().features().contains(ClientHello.FEATURE_ANNOTATE)
+                ? request
+                : Map.of("timeoutMillis", request.timeoutMillis());
+        return post(client, ClientWire.SCREENSHOT, known, within, ClientError.IMAGE_TOO_LARGE,
                 "Make the game window smaller.", Screenshot.class);
     }
 
