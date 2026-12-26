@@ -25,15 +25,22 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 class ClientLinkTest {
@@ -54,6 +61,7 @@ class ClientLinkTest {
     private volatile int status = 200;
     private volatile byte[] hello;
     private volatile byte[] screenshot;
+    private volatile byte[] waited;
 
     @BeforeEach
     void start() throws IOException {
@@ -63,10 +71,16 @@ class ClientLinkTest {
 
         hello = fixture("hello-play.json");
         screenshot = fixture("screenshot-settled.json");
+        waited = fixture("wait-matched.json");
         mod = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         mod.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
         mod.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
+        mod.createContext(ClientWire.STATE,
+                exchange -> answer(exchange, fixture("state-container.json")));
+        mod.createContext(ClientWire.DIAGNOSTICS,
+                exchange -> answer(exchange, fixture("diagnostics-broken-packs.json")));
+        mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited));
         mod.start();
     }
 
@@ -92,6 +106,84 @@ class ClientLinkTest {
         roundTrip("screenshot-request.json", ScreenshotRequest.class);
         roundTrip("screenshot-settled.json", Screenshot.class);
         roundTrip("screenshot-unsettled.json", Screenshot.class);
+        roundTrip("screenshot-slots.json", Screenshot.class);
+        roundTrip("screenshot-slots-request.json", ScreenshotRequest.class);
+        roundTrip("state-container.json", ClientState.class);
+        roundTrip("state-disconnected.json", ClientState.class);
+        roundTrip("diagnostics-broken-packs.json", ClientDiagnostics.class);
+        roundTrip("diagnostics-disconnected.json", ClientDiagnostics.class);
+        roundTrip("wait-matched.json", WaitReply.class);
+        roundTrip("wait-pack-failed.json", WaitReply.class);
+        roundTrip("wait-pack-request.json", WaitRequest.class);
+        roundTrip("wait-request.json", WaitRequest.class);
+    }
+
+    @Test
+    void asksForStateDiagnosticsAndWaitsInTheAgreedShape() throws IOException {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+        ClientLogCursor cursor = new ClientLogCursor(ID, 42);
+
+        assertEquals("Shop", link.state(client).screen().title());
+        assertEquals(cursor.toString(),
+                link.diagnostics(client, DiagnosticsQuery.latest()).log().nextCursor());
+        link.diagnostics(client, new DiagnosticsQuery(cursor, null, 7));
+        link.diagnostics(client, new DiagnosticsQuery(null, 1766700000000L, 200));
+        assertTrue(link.waitFor(client, new WaitRequest("screen_open", "Shop", 10_000)).matched());
+        waited = fixture("wait-pack-failed.json");
+        assertEquals(List.of("pack_failed_download"), link.waitFor(client,
+                new WaitRequest("pack_loaded", null, 10_000)).waitingFor());
+
+        String asked = " Bearer secret null ";
+        assertEquals(List.of("GET /v1/state" + asked,
+                "GET /v1/diagnostics?limit=50" + asked,
+                "GET /v1/diagnostics?cursor=client-" + ID + ":42&limit=7" + asked,
+                "GET /v1/diagnostics?since=1766700000000&limit=200" + asked,
+                "POST /v1/wait" + asked + MAPPER.readTree(fixture("wait-request.json")),
+                "POST /v1/wait" + asked + MAPPER.readTree(fixture("wait-pack-request.json"))),
+                seen);
+    }
+
+    @Test
+    void whatTheModDoesNotSupportIsRefusedWithoutAskingIt() throws IOException {
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+        ClientLink.Client old = new ClientLink.Client(handshake,
+                MAPPER.readValue(fixture("hello-play.json"), ClientHello.class));
+
+        refusedAsTooOld("annotate", () -> link.screenshot(old,
+                new ScreenshotRequest(1_000, "slots")));
+        refusedAsTooOld("state", () -> link.state(old));
+        refusedAsTooOld("diagnostics", () -> link.diagnostics(old, DiagnosticsQuery.latest()));
+        refusedAsTooOld("wait", () -> link.waitFor(old,
+                new WaitRequest("settled", null, 1_000)));
+        assertEquals(List.of(), seen);
+
+        assertEquals(18342, link.screenshot(old, new ScreenshotRequest(1_000, "none")).frame());
+    }
+
+    private static void refusedAsTooOld(String feature, Executable call) {
+        ClientLink.ClientException refused =
+                assertThrows(ClientLink.ClientException.class, call);
+        assertEquals(ClientLink.WIRE_MISMATCH, refused.code());
+        assertTrue(refused.getMessage().contains("'" + feature + "'"), refused.getMessage());
+        assertTrue(refused.getMessage().contains("update the client mod"), refused.getMessage());
+    }
+
+    @Test
+    void givesUpOnAnAnswerWhenTheCallerSaysSo() throws IOException {
+        try (ServerSocket silent = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            ClientLink.Client client = client(handshake(ID, silent.getLocalPort(), 1));
+            Duration within = Duration.ofMillis(200);
+            long start = System.nanoTime();
+
+            for (Executable call : List.<Executable>of(
+                    () -> link.screenshot(client, new ScreenshotRequest(60_000, "none"), within),
+                    () -> link.diagnostics(client, DiagnosticsQuery.latest(), within),
+                    () -> link.hello(client.handshake(), within))) {
+                assertEquals(ClientError.TIMEOUT.wire(),
+                        assertThrows(ClientLink.ClientException.class, call).code());
+            }
+            assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 5);
+        }
     }
 
     @Test
@@ -102,7 +194,7 @@ class ClientLinkTest {
 
         assertEquals(List.of(ID),
                 found.clients().stream().map(c -> c.hello().instanceId()).toList());
-        Screenshot shot = link.screenshot(handshake, new ScreenshotRequest(10_000, "none"));
+        Screenshot shot = link.screenshot(client(handshake), new ScreenshotRequest(10_000, "none"));
         assertEquals(18342, shot.frame());
         assertEquals(List.of("GET /v1/hello Bearer secret null ",
                 "POST /v1/screenshot Bearer secret null "
@@ -171,7 +263,7 @@ class ClientLinkTest {
 
         assertTrue(link.discover(WAIT).clients().isEmpty());
         ClientLink.ClientException refused = assertThrows(
-                ClientLink.ClientException.class, () -> link.hello(handshake));
+                ClientLink.ClientException.class, () -> link.hello(handshake, WAIT));
         assertEquals(ClientError.UNAUTHORIZED.wire(), refused.code());
         assertTrue(Files.exists(ClientHandshake.fileFor(ID)));
     }
@@ -186,7 +278,7 @@ class ClientLinkTest {
         hello = MAPPER.writeValueAsBytes(older);
         ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
         ClientLink.ClientException refused = assertThrows(
-                ClientLink.ClientException.class, () -> link.hello(handshake));
+                ClientLink.ClientException.class, () -> link.hello(handshake, WAIT));
         assertEquals(ClientLink.WIRE_MISMATCH, refused.code());
         assertTrue(refused.getMessage().contains("Update the client mod"), refused.getMessage());
     }
@@ -198,7 +290,7 @@ class ClientLinkTest {
         ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
 
         ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
-                () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none")));
+                () -> link.screenshot(client(handshake), new ScreenshotRequest(1_000, "none")));
 
         assertEquals(ClientError.SERVER_NOT_ALLOWED.wire(), refused.code());
         assertEquals(MAPPER.readTree(screenshot).path("message").asText(), refused.getMessage());
@@ -206,7 +298,7 @@ class ClientLinkTest {
         status = 409;
         screenshot = fixture("error-timeout.json");
         assertEquals(ClientError.TIMEOUT.wire(), assertThrows(ClientLink.ClientException.class,
-                () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none"))).code());
+                () -> link.screenshot(client(handshake), new ScreenshotRequest(1_000, "none"))).code());
     }
 
     @Test
@@ -217,7 +309,7 @@ class ClientLinkTest {
         screenshot = MAPPER.writeValueAsBytes(body);
         ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
 
-        assertEquals(png.length(), link.screenshot(handshake,
+        assertEquals(png.length(), link.screenshot(client(handshake),
                 new ScreenshotRequest(1_000, "none")).png().length());
     }
 
@@ -229,7 +321,7 @@ class ClientLinkTest {
         ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
 
         ClientLink.ClientException refused = assertThrows(
-                ClientLink.ClientException.class, () -> link.hello(handshake));
+                ClientLink.ClientException.class, () -> link.hello(handshake, WAIT));
 
         assertEquals(ClientError.TOO_LARGE.wire(), refused.code());
         assertTrue(link.discover(WAIT).clients().isEmpty());
@@ -283,7 +375,7 @@ class ClientLinkTest {
         ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
 
         ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
-                () -> link.screenshot(handshake, new ScreenshotRequest(1_000, "none")));
+                () -> link.screenshot(client(handshake), new ScreenshotRequest(1_000, "none")));
 
         assertEquals(ClientError.IMAGE_TOO_LARGE.wire(), refused.code());
     }
@@ -298,6 +390,13 @@ class ClientLinkTest {
         return Files.readAllBytes(FIXTURES.resolve(name));
     }
 
+    private static ClientLink.Client client(ClientHandshake handshake) throws IOException {
+        ObjectNode hello = (ObjectNode) MAPPER.readTree(fixture("hello-play.json"));
+        hello.putArray("features").add("screenshot").add("annotate").add("state")
+                .add("diagnostics").add("wait");
+        return new ClientLink.Client(handshake, MAPPER.treeToValue(hello, ClientHello.class));
+    }
+
     private static ClientHandshake handshake(String id, int port, int wire) throws IOException {
         ClientHandshake handshake = new ClientHandshake(id, port, "secret", wire, "0.1.0",
                 "1.21.8");
@@ -308,7 +407,7 @@ class ClientLinkTest {
     private void answer(HttpExchange exchange, byte[] body) throws IOException {
         try (exchange) {
             synchronized (seen) {
-                seen.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath()
+                seen.add(exchange.getRequestMethod() + " " + exchange.getRequestURI()
                         + " " + exchange.getRequestHeaders().getFirst("Authorization")
                         + " " + exchange.getRequestHeaders().getFirst("Origin")
                         + " " + new String(exchange.getRequestBody().readAllBytes(),
