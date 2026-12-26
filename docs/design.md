@@ -874,8 +874,9 @@ does the rest: key binds, what is under the cursor, what is in the crosshair, th
 - **The view is the exception.** `look_at` sets the angle instead of dragging the mouse, and the answer
   lists it under `shortcuts`. The click waits until the server has been sent the new direction, for
   the reason given in §11.
-- **The person's own input is dropped while the tool holds the controls.** A Shift held by a person
-  would turn a plain click into a shift-click. Esc is the exception.
+- **The person's own input is dropped while steps run.** A Shift held by a person would turn a plain
+  click into a shift-click. Esc is the exception. Between two steps of a scenario the tool keeps the
+  controls, so that no other caller comes in, but the person's input goes through.
 - **The answer says what was aimed at, not what came of it.** The outcome is read from the screen and
   from the server.
 
@@ -891,8 +892,9 @@ screen and their account, so the mod's defaults are narrower still.
   port is what keeps such a server out, and the install guide says so where it lists the defaults.
 - **Control is off.** The input acts with every right of the account that is logged in, and the one
   choosing it is a model that reads chat, signs and item names written by others. That is a decision
-  for the person at the game, so it is a line in a file on their side. No tool can change it, and the
-  refusals ask the model to ask the person.
+  for the person at the game, so it is a line in a file on their side. No VitaminMCP tool can change it,
+  and the refusals tell the model to ask the person. Nothing stops an assistant that may edit files on
+  that machine from editing this one: what it may write is decided where the assistant runs, not here.
 - **Control also needs an agent that is not read-only**, and the player confirmed by UUID. Otherwise
   the client would be a way around read-only: a real player can do what `command_exec` was not allowed
   to.

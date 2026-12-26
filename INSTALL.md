@@ -405,10 +405,14 @@ allowed-servers=localhost:25565,test.example.com:25565
 Reading needs nothing more than the steps above. Pressing keys and clicking needs both of these:
 
 1. `control=true` in the mod's `config/vitaminmcp-client.properties`.
-2. `read-only: false` in the agent's `plugins/VitaminMCP/config.yml`, and a server restart. The
-   agent also has to confirm that the player in the game is on its server.
+2. `read-only: false` in the agent's `plugins/VitaminMCP/config.yml`, and a server restart. **This
+   opens more than the game**: `command_exec`, which runs any command as the console, and the bots.
 
-Both are for you to change. The agent is told to ask you and not to edit the mod's file.
+The agent also has to confirm that the player in the game is on its server.
+
+Both are for you to change. No VitaminMCP tool can do it, and the refusals tell the model to ask you.
+**That is a request and not a lock**: an assistant that may edit files on this computer can edit the
+mod's file as well.
 
 **Read this before you set `control=true`:**
 
@@ -434,9 +438,10 @@ Both are for you to change. The agent is told to ask you and not to edit the mod
   ending its session, its scenario runs to the end.
 - **Set `control=false` again when you are done.**
 
-While control is held, the title of the window shows `[VitaminMCP in control, Esc to stop]`. Your
-own keyboard and mouse are ignored for that time, except Esc. The game uses a clipboard of its own,
-and it does not open links or files.
+While control is held, the title of the window shows `[VitaminMCP in control, Esc to stop]`. While
+steps are running, your own keyboard and mouse are ignored, except Esc. The game then uses a clipboard
+of its own, and it does not open links or files. Between two steps of a scenario the title stays, but
+your input reaches the game again. Keep your hands off until the title changes, or press Esc.
 
 ### When attaching is refused
 
@@ -455,7 +460,7 @@ The answer starts with one of these words, followed by the reason:
 | `control_disabled` | Set `control=true`, after reading the list above |
 | `read_only` | Set `read-only: false` in the agent's config and restart the server |
 | `not_paired` | The agent does not confirm that your player is on its server, or a bot had the same name. The answer says which. After a bot with your name, call `session_start` again for that session |
-| `cancelled` | Someone pressed Esc. Control is refused for 60 seconds |
+| `cancelled` | The answer says why. After Esc, control is refused for 60 seconds. If the game changed servers or left the world, there is no such wait: check where the player is and ask again |
 
 If the client tools are missing altogether, the MCP server is older than 4.0.0 or it is
 [a shared server](#client-tools-on-a-shared-server).

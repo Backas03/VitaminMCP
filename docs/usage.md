@@ -840,7 +840,7 @@ that is set at once, where a player drags the mouse.
 |---|---|
 | `target_mismatch` | the step did not reach what it named: another block was in the way, a slot was covered, a screen opened or closed, or the server put a broken block back |
 | `input_ignored` | the game would ignore it now: an item on the cursor, resources still loading, a link that would open outside the game |
-| `cancelled` | the person pressed Esc. Ask them before going on |
+| `cancelled` | the message says why. The person pressed Esc: ask them before going on, and nothing is pressed for 60 seconds. Or the game changed servers or left the world: check where the player is, without a wait |
 | `timeout` | it did not finish in time. Look with `client_inspect` before doing it again |
 | `bad_request` | the steps cannot be carried out as written |
 

@@ -315,7 +315,9 @@ do not edit the file yourself**: the mod's `config/vitaminmcp-client.properties`
 - The answer says what each step was aimed at, not what came of it. Check with `client_inspect`,
   `state_query` or `events_query`
 - When a step fails, the ones before it stay done. Look before repeating anything
-- **`cancelled` means the user pressed Esc.** Stop, and ask before going on
+- **`cancelled` says why in its message.** If the user pressed Esc, stop, and ask before going on;
+  control is refused for 60 seconds. If the game changed servers or left the world, look where the
+  player is now before you send anything more. That case has no wait
 - Give bots other names than the user's player. A session that had a bot with that name refuses
   control
 - In a scenario, `"client": "paired"` in place of `bot` does a step in the client. Put
