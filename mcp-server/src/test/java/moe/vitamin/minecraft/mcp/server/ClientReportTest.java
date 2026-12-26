@@ -149,8 +149,8 @@ class ClientReportTest {
         int kept = found.path("problems").size();
         assertTrue(kept > 0 && kept < 200, "kept " + kept);
         assertEquals(205 - kept, found.path("problemsDropped").asInt());
-        assertEquals(List.of("problems to the first " + kept + ", leaving out " + (200 - kept)),
-                shortened(found));
+        assertEquals(List.of("problems, leaving out " + (200 - kept)
+                + " of 200 missing_texture"), shortened(found));
         assertEquals(1, found.path("log").path("items").size());
         assertEquals("client-" + ID + ":2", found.path("log").path("nextCursor").asText());
         assertFalse(found.path("log").path("truncated").asBoolean());
@@ -214,9 +214,9 @@ class ClientReportTest {
                 int kept = found.path("problems").size();
                 int bytes = found.path("problems").toString().length()
                         + found.path("packs").toString().length();
-                assertTrue(bytes <= 10 * 1024 && bytes > 9 * 1024, "bytes " + bytes);
-                assertEquals("problems to the first " + kept + ", leaving out " + (200 - kept),
-                        shortened(found).get(0));
+                assertTrue(bytes > 10 * 1024 - 300, "bytes " + bytes);
+                assertEquals(List.of("problems, leaving out " + (200 - kept)
+                        + " of 200 missing_texture"), shortened(found));
             } else {
                 assertFalse(found.has("problems"));
                 assertFalse(found.has("packs"));
@@ -235,6 +235,71 @@ class ClientReportTest {
 
         assertEquals(List.of(50, 50, 20), answers);
         assertEquals(all.stream().map(ClientDiagnostics.LogLine::sequence).toList(), read);
+    }
+
+    @Test
+    void problemsUseTheRoomAShortLogLeaves() {
+        List<ClientDiagnostics.Problem> problems = problems(200, "missing_texture", 40);
+
+        ObjectNode all = ClientReport.diagnostics(
+                about(), broken(problems, List.of(line(1, "one", null))), false);
+        assertFits(all);
+        assertTrue(all.path("problems").toString().length() > 15 * 1024);
+        assertEquals(200, all.path("problems").size());
+        assertFalse(all.has("shortened"));
+
+        ObjectNode most = ClientReport.diagnostics(about(), broken(
+                problems(200, "missing_texture", 150), List.of(line(1, "one", null))), false);
+        assertFits(most);
+        assertTrue(size(most) > ResponseBudget.DEFAULT.maxBytes() - 400, "bytes " + size(most));
+        assertEquals(1, most.path("log").path("items").size());
+    }
+
+    @Test
+    void aFullLogAndManyProblemsBothKeepTheirShare() {
+        List<ClientDiagnostics.LogLine> lines = IntStream.range(0, 50)
+                .mapToObj(i -> line(i, i + "x".repeat(700), null)).toList();
+        ObjectNode found = ClientReport.diagnostics(
+                about(), broken(problems(200, "missing_texture", 150), lines), false);
+
+        assertFits(found);
+        int bytes = found.path("problems").toString().length();
+        assertTrue(bytes > 10 * 1024 - 300 && bytes < 12 * 1024, "bytes " + bytes);
+        int kept = found.path("log").path("items").size();
+        assertTrue(kept > 12 && kept < 50, "lines " + kept);
+        assertEquals("client-" + ID + ":" + kept,
+                found.path("log").path("nextCursor").asText());
+        assertEquals(List.of("problems, leaving out " + (200 - found.path("problems").size())
+                + " of 200 missing_texture", "log to the first " + kept
+                + " of 50 lines; pass nextCursor to read on"), shortened(found));
+    }
+
+    @Test
+    void everyKindOfProblemKeepsItsShareInTheOrderTheyWereFound() {
+        List<ClientDiagnostics.Problem> problems =
+                new ArrayList<>(problems(150, "missing_texture", 150));
+        problems.addAll(problems(49, "missing_model", 150));
+        problems.addAll(problems(1, "missing_font", 150));
+
+        ObjectNode found = ClientReport.diagnostics(
+                about(), broken(problems, List.of(line(1, "one", null))), false);
+
+        assertFits(found);
+        List<String> kinds = new ArrayList<>();
+        List<String> subjects = new ArrayList<>();
+        found.path("problems").forEach(problem -> {
+            kinds.add(problem.path("kind").asText());
+            subjects.add(problem.path("subject").asText());
+        });
+        int textures = Collections.frequency(kinds, "missing_texture");
+        int models = Collections.frequency(kinds, "missing_model");
+        assertEquals(1, Collections.frequency(kinds, "missing_font"));
+        assertTrue(models == 49 || Math.abs(textures - models) <= 1, textures + " " + models);
+        assertEquals(problems.stream().map(ClientDiagnostics.Problem::subject)
+                .filter(subjects::contains).toList(), subjects);
+        assertEquals(List.of("problems, leaving out " + (150 - textures)
+                + " of 150 missing_texture" + (models == 49 ? "" : ", " + (49 - models)
+                + " of 49 missing_model")), shortened(found));
     }
 
     @Test
@@ -309,6 +374,18 @@ class ClientReportTest {
         return new ClientDiagnostics("play", 3, true, null,
                 new ClientDiagnostics.Reload(false, null), List.of(), List.of(), 0, null,
                 new ClientDiagnostics.Log(lines, "client-" + ID + ":" + next, false, 0));
+    }
+
+    private static ClientDiagnostics broken(
+            List<ClientDiagnostics.Problem> problems, List<ClientDiagnostics.LogLine> lines) {
+        return new ClientDiagnostics("play", 3, true, null,
+                new ClientDiagnostics.Reload(false, null), List.of(), problems, 0, null,
+                new ClientDiagnostics.Log(lines, "client-" + ID + ":" + lines.size(), false, 0));
+    }
+
+    private static List<ClientDiagnostics.Problem> problems(int count, String kind, int text) {
+        return IntStream.range(0, count).mapToObj(i -> new ClientDiagnostics.Problem(
+                kind, kind + i + "a".repeat(text), null, 1)).toList();
     }
 
     private static ClientDiagnostics.LogLine line(long sequence, String message, String thrown) {
