@@ -25,6 +25,10 @@ $AppRoot = Join-Path $InstallRoot 'app'
 $Logs = Join-Path $InstallRoot 'logs'
 $WinSwUrl = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe'
 $WinSwSha256 = 'b5066b7bbdfba1293e5d15cda3caaea88fbeab35bd5b38c41c913d492aadfc4f'
+$System32 = [Environment]::SystemDirectory
+$PowerShell = Join-Path $System32 'WindowsPowerShell\v1.0\powershell.exe'
+$Icacls = Join-Path $System32 'icacls.exe'
+$Sc = Join-Path $System32 'sc.exe'
 $SystemSid = 'S-1-5-18'
 $AdministratorsSid = 'S-1-5-32-544'
 $WorldSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
@@ -60,7 +64,7 @@ function Invoke-Elevated {
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
         Write-Host 'Waiting for administrator approval, then for the service change to finish...'
         try {
-            $process = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru `
+            $process = Start-Process -FilePath $PowerShell -Verb RunAs -Wait -PassThru `
                 -WindowStyle Hidden `
                 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded)
         } catch {
@@ -121,7 +125,7 @@ function Grant-ServiceRead([string]$Path, [string]$Rights) {
     if (Test-WorldReadable $Path) {
         return
     }
-    Invoke-Native 'icacls.exe' @($Path, '/grant', "NT SERVICE\${ServiceId}:$Rights", '/T', '/C', '/Q')
+    Invoke-Native $Icacls @($Path, '/grant', "NT SERVICE\${ServiceId}:$Rights", '/T', '/C', '/Q')
 }
 
 function Get-LogTail {
@@ -240,10 +244,15 @@ function Install-Service {
         'install', '--omit=dev', '--ignore-scripts', '--install-links', '--no-save',
         '--prefix', $staging, $PackageRoot
     )
-    if ($NpmCliPath.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
-        Invoke-Native $NpmCliPath $npmArguments
-    } else {
-        Invoke-Native $NodePath (@($NpmCliPath) + $npmArguments)
+    Push-Location -LiteralPath $staging
+    try {
+        if ($NpmCliPath.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
+            Invoke-Native $NpmCliPath $npmArguments
+        } else {
+            Invoke-Native $NodePath (@($NpmCliPath) + $npmArguments)
+        }
+    } finally {
+        Pop-Location
     }
 
     $launcher = Join-Path $staging 'node_modules\vitaminmcp\bin\vitaminmcp.mjs'
@@ -302,13 +311,13 @@ $serverEnvironment  <startmode>Automatic</startmode>
     if (-not (Get-Service -Name $ServiceId -ErrorAction SilentlyContinue)) {
         Invoke-Native $Wrapper @('install')
     }
-    Invoke-Native 'sc.exe' @('config', $ServiceId, 'obj=', "NT SERVICE\$ServiceId", 'start=', 'delayed-auto')
-    Invoke-Native 'sc.exe' @('sidtype', $ServiceId, 'unrestricted')
+    Invoke-Native $Sc @('config', $ServiceId, 'obj=', "NT SERVICE\$ServiceId", 'start=', 'delayed-auto')
+    Invoke-Native $Sc @('sidtype', $ServiceId, 'unrestricted')
 
     $principal = "NT SERVICE\$ServiceId"
-    Invoke-Native 'icacls.exe' @($InstallRoot, '/grant', "${principal}:(OI)(CI)RX", '/T', '/C', '/Q')
-    Invoke-Native 'icacls.exe' @($Logs, '/grant', "${principal}:(OI)(CI)M", '/T', '/C', '/Q')
-    Invoke-Native 'icacls.exe' @($DataHome, '/grant', "${principal}:(OI)(CI)M", '/T', '/C', '/Q')
+    Invoke-Native $Icacls @($InstallRoot, '/grant', "${principal}:(OI)(CI)RX", '/T', '/C', '/Q')
+    Invoke-Native $Icacls @($Logs, '/grant', "${principal}:(OI)(CI)M", '/T', '/C', '/Q')
+    Invoke-Native $Icacls @($DataHome, '/grant', "${principal}:(OI)(CI)M", '/T', '/C', '/Q')
     Grant-ServiceRead $NodePath 'RX'
     Grant-ServiceRead $JavaHome '(OI)(CI)RX'
 
@@ -338,7 +347,7 @@ function Uninstall-Service {
             Stop-Service -Name $ServiceId -Force
             $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         }
-        Invoke-Native 'sc.exe' @('delete', $ServiceId)
+        Invoke-Native $Sc @('delete', $ServiceId)
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
         while ((Get-Service -Name $ServiceId -ErrorAction SilentlyContinue) -and `
                 [DateTime]::UtcNow -lt $deadline) {

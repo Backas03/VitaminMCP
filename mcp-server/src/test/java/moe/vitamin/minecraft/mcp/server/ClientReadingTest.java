@@ -41,7 +41,7 @@ class ClientReadingTest {
         assumeTrue(System.getenv("VITAMINMCP_HOME") == null);
         realHome = System.getProperty("user.home");
         System.setProperty("user.home", home.toString());
-        server = new VitaminMcpServer(true);
+        server = new VitaminMcpServer(true, () -> home.resolve("no-runner"));
         agent = new StandInAgent();
         mod = new StandInMod(StandInMod.FIRST);
     }
@@ -282,8 +282,7 @@ class ClientReadingTest {
                 .put("host", "127.0.0.1")
                 .put("port", 25565)
                 .put("mcpPort", agent.port())
-                .put("token", "agent-token")
-                .put("runnerJar", home.resolve("no-runner").toString())));
+                .put("token", "agent-token")));
         agent.calls.clear();
     }
 

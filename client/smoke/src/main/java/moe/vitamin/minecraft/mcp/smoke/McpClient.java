@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -50,12 +51,15 @@ final class McpClient implements Mcp {
     static McpClient start(List<String> command, Path home, Path log, Duration reply) {
         ProcessBuilder builder = new ProcessBuilder(command)
                 .redirectError(ProcessBuilder.Redirect.appendTo(new File(log.toString())));
+        Path noRunner = log.resolveSibling("no-bot-runner");
         builder.environment().put("VITAMINMCP_HOME", home.toString());
-        for (String inherited : List.of("VITAMINMCP_TOKEN", "VITAMINMCP_RUNNER_JAR", "VITAMINMCP_CLIENT_TOOLS")) {
+        builder.environment().put("VITAMINMCP_RUNNER_JAR", noRunner.toString());
+        for (String inherited : List.of("VITAMINMCP_TOKEN", "VITAMINMCP_CLIENT_TOOLS")) {
             builder.environment().remove(inherited);
         }
         McpClient client;
         try {
+            Files.write(noRunner, new byte[0]);
             client = new McpClient(builder.start(), reply);
         } catch (IOException e) {
             throw new SmokeException("cannot start the MCP server: " + e);

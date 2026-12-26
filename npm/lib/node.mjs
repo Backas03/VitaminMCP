@@ -2,15 +2,28 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { isUsableSetting, onPath } from './programs.mjs';
+
 export const REQUIRED_NODE = '18.17';
 
-/** Finds an explicitly configured Node first, then the executable on PATH. */
-export function findNode() {
-  const configured = process.env.VITAMINMCP_NODE;
-  if (configured && (existsSync(configured) || path.basename(configured) === configured)) {
-    return configured;
+/** Finds an explicitly configured Node first, then the one running this launcher. */
+export function findNode({ env = process.env, execPath = process.execPath, say = () => {} } = {}) {
+  const configured = env.VITAMINMCP_NODE;
+  if (!configured) return execPath;
+  const found = configuredNode(configured, env);
+  if (!found) {
+    say(`VITAMINMCP_NODE is ${configured}, which is neither the full path of a Node nor the name `
+      + `of one on PATH. Using ${execPath}.`);
   }
-  return process.platform === 'win32' ? 'node.exe' : 'node';
+  return found ?? execPath;
+}
+
+function configuredNode(configured, env) {
+  if (path.basename(configured) === configured) {
+    const windowsName = process.platform === 'win32' && !path.extname(configured);
+    return onPath(windowsName ? `${configured}.exe` : configured, env);
+  }
+  return isUsableSetting(configured) && existsSync(configured) ? path.resolve(configured) : null;
 }
 
 /** Checks Node before choosing the source runner path. */

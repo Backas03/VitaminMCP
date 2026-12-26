@@ -24,6 +24,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -268,6 +269,8 @@ class ControlStopTest {
                     "-Duser.home=" + home, "-cp", System.getProperty("java.class.path"),
                     ExitsOnDemand.class.getName(), String.valueOf(ending.getLocalPort()));
             builder.environment().remove("VITAMINMCP_HOME");
+            builder.environment().put("VITAMINMCP_RUNNER_JAR",
+                    Files.createFile(home.resolve("no-bot-runner")).toString());
             Process process = builder.redirectError(ProcessBuilder.Redirect.INHERIT).start();
             try (Socket child = ending.accept();
                     BufferedReader answers = new BufferedReader(new InputStreamReader(
@@ -471,7 +474,7 @@ class ControlStopTest {
     }
 
     private VitaminMcpServer server() {
-        VitaminMcpServer server = new VitaminMcpServer();
+        VitaminMcpServer server = new VitaminMcpServer(true, () -> home.resolve("no-runner"));
         open.add(server::close);
         return server;
     }
@@ -479,8 +482,7 @@ class ControlStopTest {
     private String start(int id) {
         return call(id, "session_start", MAPPER.createObjectNode()
                 .put("session", "lobby").put("host", "127.0.0.1").put("port", 25565)
-                .put("mcpPort", agent.port()).put("token", "agent-token")
-                .put("runnerJar", home.resolve("no-runner").toString()));
+                .put("mcpPort", agent.port()).put("token", "agent-token"));
     }
 
     private static String act(int id, String step) {
@@ -601,10 +603,11 @@ class ControlStopTest {
         }
     }
 
-    private static final class Http implements AutoCloseable {
+    private final class Http implements AutoCloseable {
 
         private final VitaminMcpHttpServer server = new VitaminMcpHttpServer(
-                0, Duration.ofHours(1), System::nanoTime, () -> new VitaminMcpServer(true));
+                0, Duration.ofHours(1), System::nanoTime,
+                () -> new VitaminMcpServer(true, () -> home.resolve("no-runner")));
         private final HttpClient client = HttpClient.newHttpClient();
         private final URI endpoint;
 

@@ -19,6 +19,10 @@ class SessionToolsTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String STREAM_ID = "opaque-stream-a";
+    private static final String LEFT_TO_THE_PERSON = "The runner that ships with this server matches "
+            + "it. Only the person who runs this MCP server can choose the runner, with "
+            + "VITAMINMCP_RUNNER_JAR in the environment it starts with: ask them, and do not change "
+            + "it for them.";
 
     @Test
     void botInspectPublishesTheMessageCursorContract() {
@@ -50,11 +54,19 @@ class SessionToolsTest {
     }
 
     @Test
+    void sessionStartOffersNoWayToNameTheRunner() {
+        JsonNode start = findTool(new SessionTools().listTools(), "session_start");
+
+        assertTrue(start.path("inputSchema").path("properties").path("runnerJar").isMissingNode(),
+                start.toString());
+    }
+
+    @Test
     void aRunnerOfAnotherReleaseIsReportedWithBothVersions() {
         String warning = SessionTools.runnerMismatch("3.2.3", "3.0.2");
 
         assertTrue(warning.contains("3.0.2") && warning.contains("3.2.3"), warning);
-        assertTrue(warning.contains("VITAMINMCP_RUNNER_JAR"), warning);
+        assertTrue(warning.endsWith(LEFT_TO_THE_PERSON), warning);
     }
 
     @Test
@@ -63,6 +75,7 @@ class SessionToolsTest {
 
         assertTrue(warning.contains("does not report its version"), warning);
         assertTrue(warning.contains("auth='microsoft' is refused"), warning);
+        assertTrue(warning.endsWith(LEFT_TO_THE_PERSON), warning);
     }
 
     @Test

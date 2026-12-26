@@ -313,8 +313,9 @@ Anything passed wins over the file, so a detail that differs is the only one wor
 With more than one agent on this machine and no `mcpPort`, this is an error that lists them.
 A proxied network is several servers and there is no right guess between them.
 
-Omit `runnerJar` and it looks for the runner next to `mcp-server.jar`, or wherever
-`VITAMINMCP_RUNNER_JAR` says. There is one, whatever versions are supported: it carries a backend
+Bots use the runner `VITAMINMCP_RUNNER_JAR` names, or else the one next to `mcp-server.jar`. That
+is set where the server is launched, never in the call: a `runnerJar` argument naming any other
+file is refused. There is one, whatever versions are supported: it carries a backend
 per protocol and picks the right one from the Minecraft version the agent reports, checked against
 a server-list ping. A proxy that answers the ping with the request's protocol rather than the
 backend's therefore needs nothing extra, and `session_start` says under `bots` when the two
@@ -771,7 +772,8 @@ When the cause is not visible there, dig in this order:
 | `This bot runner is X but this MCP server is Y` | The same mismatch, with a runner new enough to say which release it is |
 | `click_slot` fails with `has no menu open` | Clicked before it opened. `wait_for inventory_open` first |
 | `did not join within 30000ms (last state: configuration, ...)` | The server is still waiting for something the connection owes it. The packet named alongside is the last one it sent |
-| `is a jar, but this version's bot runner is not one` | A `runnerJar` path left over from before the native runner. Pass the runner that ships with this version |
+| `is a jar, but this version's bot runner is not one` | A `VITAMINMCP_RUNNER_JAR` path left over from before the native runner. Point it at the runner that ships with this version |
+| `session_start only starts the bot runner this server was launched with` | The call passed `runnerJar`. Leave it out, and set `VITAMINMCP_RUNNER_JAR` in the server's environment to use a different runner |
 | The bot connected but nothing works | It has not landed. `bot_spawn` waits for that, but when driving manually the ground under it may still be air |
 | It breaks from the second run onward | State from the previous run survived. Use `session_reset`, and if the scenario depends on the world, have it create that state |
 

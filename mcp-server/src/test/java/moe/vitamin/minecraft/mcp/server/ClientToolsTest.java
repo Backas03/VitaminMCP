@@ -35,6 +35,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -676,12 +677,13 @@ class ClientToolsTest {
     @Test
     @SuppressWarnings("try")
     void aClientTooSlowForSessionStartIsNamedWithWhatToDo() throws IOException {
-        try (ServerSocket silent = silent(SECOND)) {
+        String slow = slowId();
+        try (ServerSocket silent = silent(slow)) {
             JsonNode started = startSession(server(true), "lobby", agent(), 25565);
 
             assertTrue(started.path("clients").isEmpty());
             String note = started.path("clientsNote").asText();
-            assertTrue(note.contains(SECOND), note);
+            assertTrue(note.contains(slow), note);
             assertTrue(note.contains("call client_inspect, or session_start again"), note);
         }
     }
@@ -690,13 +692,14 @@ class ClientToolsTest {
     @SuppressWarnings("try")
     void aSlowClientIsNamedBesideTheOnesThatAnswered() throws IOException {
         mod(FIRST, hello(FIRST), 4, 4);
-        try (ServerSocket silent = silent(SECOND)) {
+        String slow = slowId();
+        try (ServerSocket silent = silent(slow)) {
             JsonNode started = startSession(server(true), "lobby", agent(), 25565);
 
             assertEquals(FIRST, started.path("clients").path(0).path("client").asText());
             assertEquals(1, started.path("clients").size());
             String note = started.path("clientsNote").asText();
-            assertTrue(note.contains(SECOND), note);
+            assertTrue(note.contains(slow), note);
             assertFalse(note.contains(FIRST), note);
         }
     }
@@ -722,12 +725,13 @@ class ClientToolsTest {
         ClientHandshake real = ClientHandshake.readAll().get(0);
         new ClientHandshake(FIRST, real.port(), "secret", ClientWire.VERSION + 1, "9.0.0",
                 "1.21.8").write();
-        try (ServerSocket silent = silent(SECOND)) {
+        String slow = slowId();
+        try (ServerSocket silent = silent(slow)) {
             String note = startSession(server(true), "lobby", agent(), 25565)
                     .path("clientsNote").asText();
 
             assertEquals("Not listed: " + FIRST + ": The client mod speaks wire 2 and this "
-                    + "server speaks 1. Update VitaminMCP (this MCP server); " + SECOND
+                    + "server speaks 1. Update VitaminMCP (this MCP server); " + slow
                     + " did not answer within 1000 ms. A client that did not answer may belong "
                     + "to a game that is still starting up: call client_inspect, or "
                     + "session_start again.", note);
@@ -740,6 +744,10 @@ class ClientToolsTest {
 
         assertTrue(started.path("clients").isEmpty());
         assertFalse(started.has("clientsNote"), started.toString());
+    }
+
+    private static String slowId() {
+        return "7" + UUID.randomUUID().toString().substring(1);
     }
 
     private static ServerSocket silent(String id) throws IOException {
@@ -862,6 +870,17 @@ class ClientToolsTest {
             String refused = post(client, endpoint,
                     request("client_inspect", MAPPER.createObjectNode()), session).body();
             assertTrue(refused.contains("VITAMINMCP_CLIENT_TOOLS"), refused);
+        }
+
+        try (VitaminMcpHttpServer http = new VitaminMcpHttpServer(
+                0, Duration.ofHours(1), System::nanoTime, () -> VitaminMcpServer.shared(
+                        null, () -> home.resolve("no-runner")))) {
+            http.start();
+            URI endpoint = URI.create("http://127.0.0.1:" + http.port() + "/mcp");
+            HttpClient client = HttpClient.newHttpClient();
+            String session = post(client, endpoint,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", null)
+                    .headers().firstValue(VitaminMcpHttpServer.SESSION_HEADER).orElseThrow();
             JsonNode started = text(MAPPER.readTree(post(client, endpoint,
                     request("session_start", startArguments("lobby", agent, 25565)), session)
                     .body()).path("result"));
@@ -881,7 +900,7 @@ class ClientToolsTest {
     }
 
     private VitaminMcpServer server(boolean clientTools) {
-        VitaminMcpServer server = new VitaminMcpServer(clientTools);
+        VitaminMcpServer server = new VitaminMcpServer(clientTools, () -> home.resolve("no-runner"));
         mcp.add(server);
         return server;
     }
@@ -918,14 +937,13 @@ class ClientToolsTest {
         assertTrue(said.contains(mentions), said);
     }
 
-    private ObjectNode startArguments(String session, int agentPort, int port) {
+    private static ObjectNode startArguments(String session, int agentPort, int port) {
         return MAPPER.createObjectNode()
                 .put("session", session)
                 .put("host", "127.0.0.1")
                 .put("port", port)
                 .put("mcpPort", agentPort)
-                .put("token", "agent-token")
-                .put("runnerJar", home.resolve("no-runner").toString());
+                .put("token", "agent-token");
     }
 
     private JsonNode startSession(VitaminMcpServer server, String name, int agentPort, int port)

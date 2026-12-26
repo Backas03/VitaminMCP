@@ -82,7 +82,7 @@ class SessionLiveTest {
     /** A second session leaves the first one's bots where they were. */
     @Test
     void aSecondSessionLeavesTheFirstOnesBotsConnected() throws Exception {
-        SessionTools tools = new SessionTools();
+        SessionTools tools = new SessionTools(() -> RUNNER_JAR);
         try {
             tools.call("session_start", start("lobby"));
             tools.call("bot_spawn", arguments("session", "lobby", "name", "SessionA"));
@@ -108,7 +108,7 @@ class SessionLiveTest {
      */
     @Test
     void anUnnamedCallIsRefusedWhileTwoSessionsAreOpen() throws Exception {
-        SessionTools tools = new SessionTools();
+        SessionTools tools = new SessionTools(() -> RUNNER_JAR);
         try {
             tools.call("session_start", start("lobby"));
             tools.call("session_start", start("game"));
@@ -129,8 +129,7 @@ class SessionLiveTest {
                 "host", HOST,
                 "port", String.valueOf(PORT),
                 "mcpPort", String.valueOf(MCP_PORT),
-                "token", TOKEN,
-                "runnerJar", RUNNER_JAR.toString());
+                "token", TOKEN);
     }
 
     /** Ports arrive as text and are read with asInt, which parses either. */

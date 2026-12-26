@@ -19,6 +19,7 @@ import java.net.SocketTimeoutException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -284,6 +285,9 @@ class ClientLinkTest {
         ClientLink.Client first = client(handshake(ID, mod.getAddress().getPort(), 1));
         acted = fixture("act-every-target.json");
 
+        link.state(first);
+        link.diagnostics(first, new DiagnosticsQuery(new ClientLogCursor(ID, 42), null, 7));
+        link.diagnostics(first, new DiagnosticsQuery(null, 1766700000000L, 7));
         link.screenshot(first, new ScreenshotRequest(1_000, "slots"));
         link.waitFor(first, new WaitRequest("settled", null, 1_000));
         link.act(first, request("act-every-step-request.json"), NEVER);
@@ -292,11 +296,20 @@ class ClientLinkTest {
         List<String> sent = new ArrayList<>();
         for (String request : seen) {
             String[] parts = request.split(" ", 6);
+            URI asked = URI.create(parts[1]);
             Set<String> fields = new TreeSet<>();
+            if (asked.getQuery() != null) {
+                for (String parameter : asked.getQuery().split("&")) {
+                    fields.add("?" + parameter.substring(0, parameter.indexOf('=')));
+                }
+            }
             fields(MAPPER.readTree(parts[5]), "", fields);
-            sent.add(parts[0] + " " + parts[1] + " " + String.join(" ", fields));
+            sent.add((parts[0] + " " + asked.getPath() + " " + String.join(" ", fields)).strip());
         }
         assertEquals(List.of(
+                "GET /v1/state",
+                "GET /v1/diagnostics ?cursor ?limit",
+                "GET /v1/diagnostics ?limit ?since",
                 "POST /v1/screenshot annotate timeoutMillis",
                 "POST /v1/wait condition timeoutMillis title",
                 "POST /v1/act height holdMillis holder steps"
@@ -348,7 +361,8 @@ class ClientLinkTest {
     @Test
     void givesUpOnAnAnswerWhenTheCallerSaysSo() throws IOException {
         try (ServerSocket silent = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
-            ClientLink.Client client = client(handshake(ID, silent.getLocalPort(), 1));
+            ClientLink.Client client = client(
+                    handshake(UUID.randomUUID().toString(), silent.getLocalPort(), 1));
             Duration within = Duration.ofMillis(200);
             long start = System.nanoTime();
 
@@ -412,13 +426,14 @@ class ClientLinkTest {
     @Test
     void keepsTheHandshakeOfAClientThatIsOnlySlow() throws IOException {
         try (ServerSocket silent = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
-            handshake(ID, silent.getLocalPort(), 1);
+            String slow = UUID.randomUUID().toString();
+            handshake(slow, silent.getLocalPort(), 1);
 
             ClientLink.Discovery found = link.discover(Duration.ofMillis(200));
 
             assertTrue(found.clients().isEmpty());
             assertEquals(1, found.problems().size());
-            assertTrue(Files.exists(ClientHandshake.fileFor(ID)));
+            assertTrue(Files.exists(ClientHandshake.fileFor(slow)));
         }
     }
 

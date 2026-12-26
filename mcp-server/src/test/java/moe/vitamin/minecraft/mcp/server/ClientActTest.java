@@ -35,6 +35,7 @@ class ClientActTest {
     Path home;
 
     private final List<AutoCloseable> open = new ArrayList<>();
+    private volatile Path configuredRunner;
     private String realHome;
 
     @BeforeEach
@@ -744,7 +745,7 @@ class ClientActTest {
     }
 
     private VitaminMcpServer server(boolean clientTools) {
-        VitaminMcpServer server = new VitaminMcpServer(clientTools);
+        VitaminMcpServer server = new VitaminMcpServer(clientTools, () -> configuredRunner);
         open.add(server::close);
         return server;
     }
@@ -795,13 +796,13 @@ class ClientActTest {
 
     private void start(VitaminMcpServer server, String name, StandInAgent agent, int port,
             Path runner) throws IOException {
+        configuredRunner = runner;
         text(call(server, "session_start", MAPPER.createObjectNode()
                 .put("session", name)
                 .put("host", "127.0.0.1")
                 .put("port", port)
                 .put("mcpPort", agent.port())
-                .put("token", "agent-token")
-                .put("runnerJar", runner.toString())));
+                .put("token", "agent-token")));
     }
 
     private static JsonNode act(VitaminMcpServer server, String steps) {

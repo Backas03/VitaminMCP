@@ -14,6 +14,7 @@ import {
   assetCacheDirectory,
   ensureAsset,
 } from './jars.mjs';
+import { findTar } from './programs.mjs';
 
 const version = process.env.VITAMINMCP_VERSION;
 if (!version) throw new Error('VITAMINMCP_VERSION is required to load the optional viewer asset.');
@@ -59,8 +60,16 @@ async function exists(file) {
 }
 
 function extract(file, directory) {
+  const tar = findTar();
+  if (!tar) {
+    throw new Error(
+      'No tar was found to unpack the world viewer. Windows has its own since Windows 10 version '
+        + '1803; on other systems install tar. Or set VITAMINMCP_VIEWER_PATH to a local '
+        + 'prismarine-viewer sidecar.',
+    );
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn('tar', ['-xzf', file, '-C', directory], {
+    const child = spawn(tar, ['-xzf', file, '-C', directory], {
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     let error = '';

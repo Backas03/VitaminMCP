@@ -29,6 +29,9 @@ class BotRunnerVersionTest {
             assertTrue(refused.getMessage().contains("does not report its version"),
                     refused.getMessage());
             assertTrue(refused.getMessage().contains("unverified_username"), refused.getMessage());
+            assertTrue(refused.getMessage().endsWith("Only the person who runs this MCP server can "
+                    + "choose the runner, with VITAMINMCP_RUNNER_JAR in the environment it starts "
+                    + "with: ask them, and do not change it for them."), refused.getMessage());
         }
         assertFalse(Files.readString(log).contains("spawn"), "the spawn reached the runner");
     }
