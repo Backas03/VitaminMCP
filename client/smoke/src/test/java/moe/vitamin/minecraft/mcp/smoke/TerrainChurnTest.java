@@ -34,6 +34,7 @@ class TerrainChurnTest {
     };
     private FakeClient client;
     private long clock;
+    private long everyLookTakes;
     private Runnable onWait = () -> {
     };
 
@@ -50,7 +51,7 @@ class TerrainChurnTest {
     private void churn(Duration readyWithin) throws IOException {
         try (ClientControl control = client.control()) {
             new TerrainChurn(transport, control, report, readyWithin, () -> transport.log.add("settle"),
-                    () -> clock).beforeCaptures();
+                    () -> clock += everyLookTakes).beforeCaptures();
         }
     }
 
@@ -235,19 +236,39 @@ class TerrainChurnTest {
     }
 
     @Test
-    void failsWithoutWaitingOutTheTimeOnceTooManyFramesAreDrawnUnready() {
+    void passesWhenManyFramesAreDrawnUnreadyInLittleTime() throws IOException {
+        everyLookTakes = Duration.ofMillis(100).toNanos();
+        onChange(TerrainChurn.TICKS_PER_CYCLE, () -> {
+            client.framesPerState = 100;
+            client.unreadyStates.set(10);
+        });
+        churn(Duration.ofSeconds(30));
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        assertTrue((long) first.get("framesWaited") > TerrainChurn.FRAMES_AT_MOST, first.toString());
+    }
+
+    @Test
+    void failsOnceManyFramesAreUnreadyForLongEnough() {
+        everyLookTakes = Duration.ofSeconds(10).toNanos();
         onChange(1, () -> {
-            client.framesPerState = 50;
+            client.framesPerState = 100;
             client.terrainReady = false;
         });
         SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(60)));
         assertTrue(failure.getMessage().startsWith("the terrain verdict never finishes after cycle 1: "),
                 failure.getMessage());
-        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
-        long frames = (long) first.get("framesWaited");
-        assertTrue(frames > TerrainChurn.FRAMES_AT_MOST && frames <= TerrainChurn.FRAMES_AT_MOST + 50,
-                first.toString());
-        assertTrue((long) first.get("millisWaited") < 30_000, first.toString());
+        assertTrue(!failure.getMessage().contains("timed out"), failure.getMessage());
+    }
+
+    @Test
+    void waitsOnWhileTheUnreadyFramesAreFewHoweverLongItTakes() throws IOException {
+        everyLookTakes = Duration.ofSeconds(10).toNanos();
+        onChange(TerrainChurn.TICKS_PER_CYCLE, () -> {
+            client.framesPerState = 1;
+            client.unreadyStates.set(20);
+        });
+        churn(Duration.ofSeconds(30));
+        assertTrue(report.containsKey("terrainChurnCleared"), report.toString());
     }
 
     @Test

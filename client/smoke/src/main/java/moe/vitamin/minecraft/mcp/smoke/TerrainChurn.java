@@ -27,6 +27,7 @@ final class TerrainChurn implements SmokeRun.Stage {
     static final Duration CYCLES_WITHIN = Duration.ofSeconds(120);
     static final int FRAMES_TO_JUDGE = 60;
     static final int FRAMES_AT_MOST = 120;
+    static final Duration STUCK_AFTER = Duration.ofSeconds(30);
 
     private static final int CHUNK = 16;
     private static final int CHANGED_LEVEL = 8;
@@ -133,13 +134,15 @@ final class TerrainChurn implements SmokeRun.Stage {
     private void awaitReady(String when, Map<String, Object> entry) {
         transport.awaitTicks(CATCH_UP_TICKS);
         long started = System.nanoTime();
+        long waitingSince = nanoTime.getAsLong();
         Frames frames = new Frames();
         try {
             Await.until("the terrain", readyWithin, () -> {
                 Map<String, Object> state = client.state();
                 boolean ready = Boolean.TRUE.equals(state.get("terrainReady"));
                 frames.see(number(state.get("frame")), ready);
-                if (!ready && frames.drawn() > FRAMES_AT_MOST) {
+                if (!ready && frames.drawn() > FRAMES_AT_MOST
+                        && nanoTime.getAsLong() - waitingSince >= STUCK_AFTER.toNanos()) {
                     throw new SmokeException(frames.verdict(when));
                 }
                 return frames.readyInARow >= READY_FRAMES ? true : null;
