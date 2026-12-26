@@ -16,6 +16,9 @@ FIXED_JOBS = [
     "Jars the game jobs drive",
     "Judge and driver tests",
     "Contract tests on Windows",
+    "Module and launcher tests on ubuntu-24.04",
+    "Module and launcher tests on windows-2025",
+    "Module and launcher tests on macos-15",
     "Build the client mod jars",
     "Client gate",
 ]

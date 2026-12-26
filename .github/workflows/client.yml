@@ -77,7 +77,7 @@ jobs:
           client=true
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git diff --name-only "${BASE}...HEAD" > changed.txt
-            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
+            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|npm|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
               client=false
             fi
           fi
@@ -269,6 +269,127 @@ jobs:
             client/smoke/build/samples
             client/test-plugin/build/reports/tests
             client/test-pack/build/vitaminmcp-marker.zip
+          if-no-files-found: warn
+
+  modules:
+    name: Module and launcher tests on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            tasks: ':bot-core:test :orchestrator:test :agent-core:test :agent-mcp:test'
+          - os: windows-2025
+            tasks: ':bot-core:test'
+          - os: macos-15
+            tasks: ''
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Test the npm launcher
+        working-directory: npm
+        run: |
+          set -euo pipefail
+          results="$RUNNER_TEMP/npm-tests.tap"
+          node --test --test-reporter=tap test/*.test.mjs | tee "$results"
+          if ! grep -qE '^# tests [1-9]' "$results"; then
+            echo "no launcher test ran" >&2
+            exit 1
+          fi
+          if grep -E '^# (skipped|todo) [1-9]' "$results"; then
+            echo "a launcher test was skipped" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v5
+        if: matrix.tasks != ''
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Restore the downloaded libraries
+        id: downloads
+        if: matrix.tasks != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-modules-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
+          restore-keys: client-modules-${{ runner.os }}-
+
+      - name: Download everything the module tests need
+        if: matrix.tasks != ''
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          set -euo pipefail
+          dry=()
+          for task in $TASKS; do dry+=("$task" --test-dry-run); done
+          bash client/ci/retry-downloads.sh ./gradlew "${dry[@]}" --no-daemon
+
+      - name: Keep the downloads for the next run
+        if: matrix.tasks != '' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
+      - name: Test the modules
+        if: matrix.tasks != ''
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          set -euo pipefail
+          run=()
+          for task in $TASKS; do run+=("$task" --rerun); done
+          ./gradlew "${run[@]}" --no-daemon --no-build-cache
+          needs_a_server=orchestrator/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.orchestrator.ManagedServerLiveTest.xml
+          failed=0
+          for task in $TASKS; do
+            module=${task#:}
+            module=${module%:test}
+            case "$module" in
+              bot-core) directory=bot/bot-core ;;
+              agent-*) directory="agent/$module" ;;
+              *) directory="$module" ;;
+            esac
+            results=("$directory"/build/test-results/test/*.xml)
+            if [ ! -f "${results[0]}" ]; then
+              echo "no test results: ${directory}" >&2
+              failed=1
+              continue
+            fi
+            for result in "${results[@]}"; do
+              if [ "$result" != "$needs_a_server" ] && grep -q '<skipped' "$result"; then
+                echo "a test was skipped: ${result}" >&2
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
+
+      - uses: actions/upload-artifact@v5
+        if: always() && matrix.tasks != ''
+        with:
+          name: module-tests-${{ matrix.os }}
+          path: |
+            bot/bot-core/build/reports/tests
+            orchestrator/build/reports/tests
+            agent/*/build/reports/tests
           if-no-files-found: warn
 
   contract-windows:
@@ -606,7 +727,7 @@ jobs:
 
   client:
     name: Client gate
-    needs: [changes, jars, unit, contract-windows, mod, client-mods, smoke]
+    needs: [changes, jars, unit, modules, contract-windows, mod, client-mods, smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
