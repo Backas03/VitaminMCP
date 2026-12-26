@@ -318,6 +318,21 @@ class ScenarioRunnerTest {
         assertEquals(List.of(), calls);
     }
 
+    @Test
+    void aBlankTitleFailsTheStepInTheWordsOfTheRequestWithoutAskingTheClient() {
+        for (String title : List.of("", " ")) {
+            RecordingClient client = new RecordingClient();
+
+            ScenarioResult result = runner(client, false).run(
+                    "[{\"action\":\"client_screen_open\",\"title\":\"" + title + "\"}]");
+
+            assertFalse(result.passed());
+            assertEquals("title must not be blank. Leave it out to wait for any screen.",
+                    result.failure().detail());
+            assertEquals(List.of(), client.asked);
+        }
+    }
+
     private ScenarioRunner runner(ClientSteps clients, boolean readOnly) {
         return new ScenarioRunner(
                 NO_BOTS, agent, clients, readOnly ? ScenarioRunner.READ_ONLY : null);
