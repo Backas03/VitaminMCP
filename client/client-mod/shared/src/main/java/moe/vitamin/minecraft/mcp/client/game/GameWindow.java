@@ -2,6 +2,8 @@ package moe.vitamin.minecraft.mcp.client.game;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.DirectJoinServerScreen;
+import net.minecraft.client.gui.screens.EditServerScreen;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.gui.screens.Screen;
 import org.lwjgl.glfw.GLFW;
@@ -30,6 +32,10 @@ public final class GameWindow {
 
     public static boolean loadingTerrain(Screen screen) {
         return screen instanceof ReceivingLevelScreen;
+    }
+
+    static boolean asksForAnAddress(Screen screen) {
+        return screen instanceof DirectJoinServerScreen || screen instanceof EditServerScreen;
     }
 
     public static String describe(Screen screen) {

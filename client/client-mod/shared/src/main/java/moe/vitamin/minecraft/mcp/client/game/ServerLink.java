@@ -69,7 +69,10 @@ public final class ServerLink {
         }
     }
 
-    private static Place.ScreenKind kind(Screen screen) {
+    static Place.ScreenKind kind(Screen screen) {
+        if (GameWindow.asksForAnAddress(screen)) {
+            return Place.ScreenKind.MENU;
+        }
         return switch (screen) {
             case TitleScreen ignored -> Place.ScreenKind.MENU;
             case JoinMultiplayerScreen ignored -> Place.ScreenKind.MENU;
