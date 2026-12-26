@@ -29,7 +29,7 @@ public final class ServerAccess {
     }
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
-    private static final int NAMES_MILLIS = 1_000;
+    private static final int NAMES_MILLIS = 500;
 
     private final Object reading = new Object();
     private final Path file;
