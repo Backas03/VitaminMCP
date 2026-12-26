@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+import { isUsableSetting, onPath } from './programs.mjs';
+
 /** The floor the jars are compiled against. Below it they will not load at all. */
 export const REQUIRED_JAVA = 21;
 
@@ -35,13 +37,14 @@ export function javaHome(java, run = spawnSync) {
  */
 export function findJava() {
   const home = process.env.JAVA_HOME;
-  if (home) {
-    const candidate = path.join(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+  const name = process.platform === 'win32' ? 'java.exe' : 'java';
+  if (home && isUsableSetting(home)) {
+    const candidate = path.resolve(home, 'bin', name);
     if (existsSync(candidate)) {
       return candidate;
     }
   }
-  return process.platform === 'win32' ? 'java.exe' : 'java';
+  return onPath(name);
 }
 
 /**
@@ -52,15 +55,15 @@ export function findJava() {
  * message, and an MCP client shows it — if it shows anything — as a server that died at startup.
  */
 export function checkJava(java) {
-  const probe = spawnSync(java, ['-version'], { encoding: 'utf8' });
+  const probe = java ? spawnSync(java, ['-version'], { encoding: 'utf8' }) : null;
 
-  if (probe.error) {
+  if (!probe || probe.error) {
     return {
       ok: false,
       message:
         `No Java found. VitaminMCP runs on the JVM, so it needs Java ${REQUIRED_JAVA} or later ` +
         `on this machine.\n` +
-        `  Tried: ${java}\n` +
+        `  Tried: ${java ?? 'JAVA_HOME, then PATH'}\n` +
         `  Install a JDK (https://adoptium.net/), or point JAVA_HOME at one you already have.`,
     };
   }

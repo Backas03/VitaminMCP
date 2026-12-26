@@ -104,7 +104,7 @@ async function main() {
   }
 
   const configuredRunner = process.env.VITAMINMCP_RUNNER_JAR;
-  const node = findNode();
+  const node = findNode({ say });
   const nodeCheck = checkNode(node);
   let viewerAsset;
   try {
@@ -136,14 +136,15 @@ async function main() {
   }
 
   await runnerReady;
-  const env = serverEnvironment(runner, release, viewerAsset);
+  const env = serverEnvironment(runner, release, viewerAsset, node);
   return await run(java, server, env, argv);
 }
 
-function serverEnvironment(runner, release, viewerAsset) {
+function serverEnvironment(runner, release, viewerAsset, node) {
   const env = {
     ...process.env,
     VITAMINMCP_RUNNER_JAR: runner,
+    VITAMINMCP_NODE: node,
     VITAMINMCP_VERSION: release,
     VITAMINMCP_VIEWER_ASSET: viewerAsset,
   };

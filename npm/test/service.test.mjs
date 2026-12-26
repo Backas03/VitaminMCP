@@ -30,7 +30,10 @@ test('passes stable runtime paths to the Windows installer', async () => {
   });
 
   assert.equal(await result, 0);
-  assert.equal(invocation.command, 'powershell.exe');
+  assert.match(
+    invocation.command,
+    /^[a-z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i,
+  );
   assert.equal(invocation.options.stdio, 'inherit');
   assert.ok(invocation.args.includes('C:\\pkg'));
   assert.ok(invocation.args.includes('C:\\Users\\tester\\.vitaminmcp'));

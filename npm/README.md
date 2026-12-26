@@ -85,7 +85,7 @@ hours is closed and its bots disconnect.
 | `VITAMINMCP_TOKEN` | an agent token, for a server that leaves no local handshake |
 | `VITAMINMCP_SERVER_JAR` | run this `mcp-server.jar` instead of a downloaded one |
 | `VITAMINMCP_RUNNER_JAR` | use this runner path instead of automatic selection |
-| `VITAMINMCP_NODE` | Node executable for the source runner fallback |
+| `VITAMINMCP_NODE` | Node executable for the source runner fallback: a full path, or a name on `PATH`. Default: the Node running this launcher |
 | `VITAMINMCP_NODE_RUNNER` | bundled `runner.mjs` path when Node is available |
 | `VITAMINMCP_VIEWER_PATH` | local viewer module to use instead of the pinned optional asset |
 

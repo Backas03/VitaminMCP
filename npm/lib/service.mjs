@@ -1,10 +1,11 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { javaHome as findJavaHome } from './java.mjs';
+import { onPath, system32 } from './programs.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ACTIONS = new Set(['install', 'uninstall', 'status']);
@@ -61,7 +62,8 @@ export function runServiceAction(
     args.push('-ServerJar', localJar);
   }
 
-  const child = spawnProcess('powershell.exe', args, { stdio: 'inherit' });
+  const powershell = system32('WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const child = spawnProcess(powershell, args, { stdio: 'inherit' });
   return new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('exit', (code, signal) => resolve(signal ? 1 : (code ?? 1)));
@@ -72,11 +74,11 @@ function npmCliPath(node) {
   if (process.env.npm_execpath && existsSync(process.env.npm_execpath)) {
     return process.env.npm_execpath;
   }
-  const besideNode = path.join(path.dirname(node), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  if (existsSync(besideNode)) return besideNode;
+  const npm = onPath('npm.cmd');
+  return npmCliBeside(node) ?? (npm && (npmCliBeside(npm) ?? npm));
+}
 
-  const found = spawnSync('where.exe', ['npm.cmd'], { encoding: 'utf8' });
-  if (found.status !== 0) return null;
-  const npm = found.stdout.split(/\r?\n/, 1)[0]?.trim();
-  return npm || null;
+function npmCliBeside(program) {
+  const cli = path.join(path.dirname(program), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  return existsSync(cli) ? cli : null;
 }
