@@ -94,15 +94,19 @@ public final class AgentClient {
     }
 
     /** Turns a TLS failure into the thing the reader has to do about it. */
-    private String certificateProblem(javax.net.ssl.SSLException failure) {
-        String detail = failure.getMessage() == null ? "" : failure.getMessage();
+    private AgentException tlsProblem(javax.net.ssl.SSLException failure) {
         for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.security.cert.CertificateException && cause.getMessage() != null) {
-                detail = cause.getMessage();
-                break;
+            if (cause instanceof java.security.cert.CertificateException) {
+                return new AgentException(certificateProblem(cause.getMessage() != null
+                        ? cause.getMessage() : String.valueOf(failure.getMessage())), failure);
             }
         }
+        return new ConnectionLostException("The TLS connection to the agent at " + endpoint
+                + " broke off (" + failure.getMessage() + "). Is the server still running, and is"
+                + " tls enabled in the plugin's config.yml?", failure);
+    }
 
+    private String certificateProblem(String detail) {
         if (pinned) {
             return "The agent at " + endpoint + " did not present the pinned certificate. "
                     + detail;
@@ -203,7 +207,7 @@ public final class AgentClient {
             response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString());
         } catch (javax.net.ssl.SSLException e) {
 
-            throw new AgentException(certificateProblem(e), e);
+            throw tlsProblem(e);
         } catch (IOException e) {
             String message = "Could not reach the agent at " + endpoint
                     + ". Is the plugin installed and the token correct?";

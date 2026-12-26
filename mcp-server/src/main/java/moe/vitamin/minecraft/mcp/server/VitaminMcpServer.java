@@ -39,7 +39,7 @@ public final class VitaminMcpServer {
     }
 
     private final SessionTools tools;
-    private final SetupPrompts prompts = new SetupPrompts(VERSION);
+    private final SetupPrompts prompts;
     private final Invoker invoker;
     private final Map<Call, Accepted> waiting = new ConcurrentHashMap<>();
     private final ReentrantLock turn = new ReentrantLock(true);
@@ -64,12 +64,14 @@ public final class VitaminMcpServer {
 
     VitaminMcpServer(boolean clientTools) {
         this.clientTools = clientTools;
+        this.prompts = new SetupPrompts(VERSION, clientTools);
         this.tools = new SessionTools(clientTools);
         this.invoker = tools::invoke;
     }
 
     VitaminMcpServer(BiFunction<String, JsonNode, ToolResult> invoker) {
         this.clientTools = true;
+        this.prompts = new SetupPrompts(VERSION, true);
         this.tools = new SessionTools();
         this.invoker = (name, arguments, call) -> invoker.apply(name, arguments);
     }
@@ -282,10 +284,13 @@ public final class VitaminMcpServer {
                         + "it."
                         + (clientTools
                                 ? " To see what a player's real client renders, or why it "
-                                        + "renders wrong, use client_inspect; scenarios can wait "
-                                        + "for that client and capture it too. client_act "
-                                        + "presses keys and clicks in it, once the person at "
-                                        + "the game has allowed that."
+                                        + "renders wrong, have the user install the VitaminMCP "
+                                        + "client mod and join the server ('setup' covers it), "
+                                        + "call session_start, then client_inspect; scenarios "
+                                        + "can wait for that client and capture it too. "
+                                        + "client_act presses keys and clicks in it, once the "
+                                        + "person at the game has switched that on: ask them, "
+                                        + "never do it yourself."
                                 : ""));
         return result;
     }

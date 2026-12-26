@@ -229,6 +229,54 @@ class ClientToolsTest {
     }
 
     @Test
+    void saysWhichSideToUpdateWhenTheReleasesOfModAndServerDiffer() throws IOException {
+        ObjectNode shown = hello(FIRST);
+        mod(FIRST, shown, 4, 4);
+
+        shown.put("modVersion", "4.9.1");
+        String oldMod = listed("4.10.0").path("modWarning").asText();
+        assertTrue(oldMod.contains("4.9.1") && oldMod.contains("4.10.0"), oldMod);
+        assertTrue(oldMod.contains("update the mod to 4.10.0 and restart the game"), oldMod);
+
+        shown.put("modVersion", "5.0.0");
+        String newMod = listed("4.10.0").path("modWarning").asText();
+        assertTrue(newMod.contains("update this MCP server to 5.0.0 and restart it"), newMod);
+
+        shown.put("modVersion", "local");
+        String unclear = listed("4.10.0").path("modWarning").asText();
+        assertTrue(unclear.contains("install the same release of both"), unclear);
+
+        shown.putNull("modVersion");
+        String unknown = listed("4.10.0").path("modWarning").asText();
+        assertTrue(unknown.contains("of an unknown release"), unknown);
+
+        shown.put("modVersion", "4.10.0");
+        assertFalse(listed("4.10.0").has("modWarning"));
+        shown.put("modVersion", "4.9.1");
+        assertFalse(listed("dev").has("modWarning"));
+    }
+
+    @Test
+    void theReleaseOfAModOnADisallowedServerIsNotSaid() throws IOException {
+        mod(FIRST, notAllowed(FIRST), 4, 4);
+
+        assertEquals(MAPPER.createObjectNode().put("client", FIRST).put("allowed", false),
+                listed("4.10.0"));
+    }
+
+    private static JsonNode listed(String serverVersion) {
+        ClientTools tools = new ClientTools();
+        try {
+            ObjectNode result = MAPPER.createObjectNode();
+            tools.listInto(result, serverVersion);
+            assertEquals(1, result.path("clients").size(), result.toString());
+            return result.path("clients").path(0);
+        } finally {
+            tools.close();
+        }
+    }
+
+    @Test
     void aClientOnAServerItDoesNotAllowIsListedWithOnlyThatFact() throws IOException {
         VitaminMcpServer server = server(true);
         ObjectNode hidden = (ObjectNode) MAPPER.readTree(

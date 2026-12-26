@@ -22,9 +22,11 @@ final class SetupPrompts {
             "https://github.com/Backas03/VitaminMCP/releases";
 
     private final String version;
+    private final boolean clientTools;
 
-    SetupPrompts(String version) {
+    SetupPrompts(String version, boolean clientTools) {
         this.version = version;
+        this.clientTools = clientTools;
     }
 
     /** Every prompt, as {@code prompts/list} answers it. */
@@ -136,6 +138,21 @@ final class SetupPrompts {
                     Leave the server's own settings alone: an inspection-only install changes \
                     nothing about the server, and read-only is the agent's default, so it cannot \
                     alter it either.
+                    """);
+        }
+
+        if (clientTools) {
+            text.append("""
+
+                    If I also want you to see what a player sees, such as resource packs, GUIs \
+                    and HUDs, set up my own game too. It needs Fabric Loader, not Fabric API. Ask \
+                    me for its Minecraft version and mods folder, then put \
+                    vitaminmcp-client-mod-<Minecraft version>.jar of the same release there, \
+                    asking before the download as in step 2. Once I have started the game and \
+                    joined the server, call session_start again, check that 'clients' lists my \
+                    game, and take a screenshot with client_inspect. Pressing keys in it with \
+                    client_act is off by default, and only I switch it on: ask me, and do not \
+                    change the mod's config yourself.
                     """);
         }
 
