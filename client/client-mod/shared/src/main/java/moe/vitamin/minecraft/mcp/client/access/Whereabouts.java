@@ -60,6 +60,14 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
         return link != null && link.visit != null && link.visit.access() == Visit.Access.ALLOWED && link.wire.open();
     }
 
+    public Stay stay() {
+        long number = visits.get();
+        Link<W> link = current;
+        return link == null || link.wire.memory()
+                ? new Stay(number, null, true)
+                : new Stay(number, link.visit, false);
+    }
+
     public Place look(Place.ScreenKind screen, boolean inWorld, boolean integratedServer) {
         Link<W> link = current;
         if (link != null && link.visit == null && link.wire.remote() instanceof InetSocketAddress remote) {

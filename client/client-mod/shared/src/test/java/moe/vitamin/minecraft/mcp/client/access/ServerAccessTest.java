@@ -87,6 +87,26 @@ class ServerAccessTest {
     }
 
     @Test
+    void appliesAnEditedListToTheServersThePlayerHasLeft() throws IOException {
+        write("allowed-servers=192.0.2.7");
+        ServerAccess access = access(Runnable::run);
+        Visit left = access.enter(ELSEWHERE, ELSEWHERE);
+        Visit relayed = access.enter(HERE, ELSEWHERE);
+        Visit now = access.enter(HERE, HERE);
+        assertEquals(Access.ALLOWED, left.access());
+
+        write("allowed-servers=localhost");
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, left.access());
+        assertEquals(Access.ALLOWED, now.access());
+
+        write("allowed-servers=localhost,192.0.2.7");
+        access.refresh();
+        assertEquals(Access.ALLOWED, left.access());
+        assertEquals(Access.RELAYED, relayed.access());
+    }
+
+    @Test
     void readsTheFileOnlyWhenItsTimeOrSizeChanged() throws IOException {
         write("allowed-servers=localhost:25565\n");
         FileTime time = Files.getLastModifiedTime(file);
