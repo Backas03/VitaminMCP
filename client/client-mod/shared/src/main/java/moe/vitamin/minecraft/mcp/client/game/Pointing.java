@@ -10,6 +10,7 @@ import net.minecraft.client.gui.components.AbstractStringWidget;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.FittingMultiLineTextWidget;
 import net.minecraft.client.gui.components.MultiLineEditBox;
+import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
@@ -90,7 +91,7 @@ final class Pointing {
 
     private static AbstractWidget labelledBy(AbstractWidget widget, GuiEventListener previous) {
         return widget instanceof MultiLineEditBox && widget.getMessage().getString().isBlank()
-                && previous instanceof AbstractWidget text && text.visible && onlyText(text) ? text : widget;
+                && previous instanceof StringWidget text && text.visible ? text : widget;
     }
 
     private static boolean isLabel(AbstractWidget widget, String label) {
