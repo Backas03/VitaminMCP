@@ -7,6 +7,9 @@ Two halves, and neither is useful alone: an **MCP server on your machine**, whic
 launches, and the **agent plugin on the Minecraft server**, which is where everything worth asking
 about happens.
 
+A third part is optional: a Fabric mod for [your own Minecraft client](#5-attach-to-your-own-minecraft-client-if-you-want-screenshots),
+for screenshots of what a player really sees.
+
 ## 1. Connect your MCP client
 
 The MCP server is plain stdio: **any client that can launch `npx -y vitaminmcp` works** — Claude
@@ -125,6 +128,33 @@ starts a new session and calls `session_start` again.
 
 This mode is opt-in. The stdio configuration above remains the portable default for clients that
 already manage child-process lifetimes correctly.
+
+#### Client tools on a shared server
+
+The tools for [your own Minecraft client](#5-attach-to-your-own-minecraft-client-if-you-want-screenshots)
+are left out of a shared server: everyone who can call it could look at your screen. That
+covers `client_inspect`, `client_act`, the `clients` list of `session_start` and the scenario
+steps that need the game. Set this in the environment of the server process, and restart it, to
+have them there too:
+
+```bash
+VITAMINMCP_CLIENT_TOOLS=true npx -y vitaminmcp --http 25584
+```
+
+In PowerShell:
+
+```powershell
+$env:VITAMINMCP_CLIENT_TOOLS = "true"
+npx -y vitaminmcp --http 25584
+```
+
+Only `true` counts. With `control=true` in the mod, every program and every account on this
+computer can then control your game as well.
+
+**The Windows service cannot have the client tools.** `service install` has no option for this variable,
+and the service runs under an account of its own, which cannot read the folder where the mod leaves
+its port and token. Use stdio, or start the server yourself as above. If the service is installed, it
+has port 25584, so give yours another one.
 
 ## 2. Install the plugin on the server
 
@@ -268,7 +298,8 @@ No arguments. The agent writes its host, both ports and its token to
 `~/.vitaminmcp/agents/<port>.properties` while it runs, and `session_start` reads them — so for a
 server on this machine there is nothing to pass and nothing to look up. A successful connection
 returns the server version, TPS and plugin list, the agent's real tool definitions, and the current
-session roster. Sessions whose runner process has exited are removed from that roster.
+session roster. A session whose runner process has exited stays in that roster, marked
+`agent only: bots unavailable`, until you call `session_reset` for it.
 
 Pass what differs, and only that. A server somewhere else needs `host` and `token`, because a token
 minted on this machine says nothing about a server on another one and is not sent there:
@@ -301,6 +332,211 @@ Every other tool takes `session`. Omit it and it resolves only while one session
 several it is an error naming them, rather than a guess about which server you meant. The full
 walkthrough is in [docs/usage.md](docs/usage.md).
 
+## 5. Attach to your own Minecraft client, if you want screenshots
+
+Skip this section if bots and the agent are enough.
+
+A bot receives what the server sends, but it draws nothing. To see a resource pack GUI, a custom
+font or a HUD the way a player does, the MCP server attaches to a Minecraft Java client that you
+start yourself. That takes a Fabric mod in the game. The game has to run on the same computer, and
+under the same user, as the MCP server.
+
+### Install the mod
+
+**If you play through MultiMC or Prism Launcher**, do step 1, then what the table below the steps says,
+then step 4.
+
+1. **Check that there is a jar for your Minecraft version** in
+   [the list](docs/reference.md#real-client-versions). Each jar runs on exactly one version.
+2. **Install Fabric Loader 0.20.1 or later** for that version with the
+   [Fabric installer](https://fabricmc.net/use/installer/). Fabric API is not needed.
+3. **Download `vitaminmcp-client-mod-<minecraft version>.jar`** from
+   [Releases](https://github.com/Backas03/VitaminMCP/releases/latest) into the `mods/` folder of
+   the game folder. Unless your launcher profile names another, the game folder is
+   `%APPDATA%\.minecraft` on Windows, `~/.minecraft` on Linux and
+   `~/Library/Application Support/minecraft` on macOS.
+4. **Start the game** with the Fabric profile, or start your MultiMC or Prism Launcher instance.
+
+**With MultiMC or Prism Launcher**, this takes the place of steps 2 and 3:
+
+| | MultiMC | Prism Launcher |
+|---|---|---|
+| Open the instance's settings | **Edit Instance** | **Edit...** |
+| Install Fabric Loader 0.20.1 or later, without Fabric API | page **Version**, **Install Fabric** | page **Version**, **Install Loader**, then Fabric |
+| Download `vitaminmcp-client-mod-<minecraft version>.jar` from [Releases](https://github.com/Backas03/VitaminMCP/releases/latest) into the `mods/` folder | page **Loader mods**, **View Folder** opens it | page **Mods**, **View Folder** opens it |
+| Java: 21 for Minecraft 1.21.x, 25 for 26.1.2 | install it yourself. Then tick **Java installation** on the page **Settings**, tab **Java**, and choose it there | downloaded for you if **Auto-download Mojang Java** is ticked in the launcher's own **Settings**, page **Java**. That box starts empty if you had already set a Java path: tick **Auto-detect Java version** first and then the box, or install Java yourself |
+| Game folder, inside the instance's folder | `.minecraft` | `minecraft` |
+
+**Every instance has its own game folder.** Where this section says `mods/`, `config/`, `logs/` or
+"the game folder", it means the one of the instance you play, not the one named in step 3. The button
+**Open .minecraft** on the page **Version** opens it in both launchers.
+
+The mod is running when `logs/latest.log` in the game folder has this line:
+
+```text
+Control server listening on 127.0.0.1:51234
+```
+
+The port is a different one every time. There is nothing to copy: the mod leaves the port and a
+new token in `~/.vitaminmcp/clients/`, readable only by your user, and the MCP server reads them
+there. If you set `VITAMINMCP_HOME` for one of the two, set it for both.
+
+### Take the first screenshot
+
+Join your server in the game, then ask. A server on this computer is allowed already. **So is every
+server behind an SSH tunnel, because it counts as this computer too.** If you use tunnels,
+[choose the ports](#choose-which-servers-it-may-see) before you join.
+
+> **Prompt:** Connect to the Minecraft server on this machine, then show me a screenshot of my
+> Minecraft client.
+
+The agent calls `session_start`, which lists the running games under `clients`, and then
+`client_inspect`, which returns the picture. The title of the game window shows `[VitaminMCP]`
+while it is being used and for 60 seconds after.
+
+**The pause menu no longer opens by itself when you switch to another window**, for as long as the game
+is on an allowed server. Otherwise the menu would be in the picture. Esc still opens it, and your game
+settings are not changed.
+
+What else can be read, and how to use it in a scenario, is in
+[docs/usage.md](docs/usage.md#b-3-looking-through-a-real-client).
+
+### What it may do by default
+
+| | Default |
+|---|---|
+| Screen, HUD, game log, resource pack status | readable, on allowed servers only |
+| Allowed servers | `localhost`, `127.0.0.1` and `[::1]`, on every port. **That includes every server you join through an SSH tunnel or a proxy on this computer, a production server too** |
+| Title screen, server list, singleplayer | never readable |
+| Keys, clicks, typing, turning the player | off |
+| Connections to the mod | from this computer only, with the token |
+
+**If you use a tunnel, name the ports before you join through it.** Set
+`allowed-servers=localhost:25565`, with the port of your test server, as described next. Every other
+port is then out of reach.
+
+Any program that runs as your user can read that token, as it can read your other files.
+
+### Choose which servers it may see
+
+The mod writes `config/vitaminmcp-client.properties` in the game folder on its first start. List the
+servers in `allowed-servers`:
+
+```properties
+allowed-servers=localhost:25565,test.example.com:25565
+```
+
+- Entries are `host` or `host:port`, separated by commas. Without a port, every port of that host
+  is allowed.
+- The mod compares the address the game is really connected to, not the name typed in the server
+  list. On a proxied network that is the address of the proxy.
+- **A server reached through a tunnel looks like `localhost`.** To keep it out, the three default
+  entries have to go: replace them with the ports you do want, as in the example above.
+- A changed file counts from the next request on. The game does not have to be restarted.
+- **No server at all is allowed** if the file cannot be read, if `allowed-servers` is missing or has a
+  malformed entry, or if `control` is anything but `true` or `false`. `logs/latest.log` says why.
+
+### Let it control the game
+
+Reading needs nothing more than the steps above. Pressing keys and clicking needs both of these:
+
+1. `control=true` in the mod's `config/vitaminmcp-client.properties`.
+2. `read-only: false` in the agent's `plugins/VitaminMCP/config.yml`, and a server restart. **This
+   opens more than the game**: `command_exec`, which runs any command as the console, and the bots.
+
+The agent also has to confirm that the player in the game is on its server.
+
+Both are for you to change. No VitaminMCP tool can do it, and the refusals tell the model to ask you.
+**That is a request and not a lock**: an assistant that may edit files on this computer can edit the
+mod's file as well.
+
+**Read this before you set `control=true`:**
+
+- **The model acts as you.** It has every right your account has on that server, operator rights
+  included. Use a test account.
+- **Control works on every server in `allowed-servers`.** A production server behind an SSH tunnel
+  looks like `localhost`. Write the port, as in `localhost:25565`.
+- **Text can mislead the model.** The server and other players write what appears in chat, menus,
+  signs and item names, and the model reads it.
+- **Passwords can come back on screen.** A `/login` password you typed stays in the chat input
+  history, and can appear in a screenshot again.
+- **Never start the game with `-Dvitaminmcp.client.harness=true`.** That option is for the tests of
+  this project. With it, a program on this computer can press keys in the game whatever `control` and
+  `allowed-servers` say. Look for it if you copied JVM arguments from somewhere.
+- **Esc stops it, if the game window has the focus.** Press it during control or within 5 seconds
+  after. Control is then refused for 60 seconds. Esc at any other time does what it always does.
+- **`control=false` stops it too,** within about 1.5 seconds, also in the middle of a run.
+- **If the MCP server is killed, a run that has started can go on for up to 90 seconds.**
+- **Two games on the same account can be mixed up.** If `session_start` was given the wrong game
+  address, the other game may be the one that is controlled. Keep one game open.
+- **A bot with the name of your player cannot always be told from you.** A session that had one
+  refuses control. A bot started by another program, or by another caller of a shared
+  `--http` server, is not noticed. Give bots other names.
+- **On a shared `--http` server, everyone on this computer can control the game** once the client
+  tools are [switched on there](#client-tools-on-a-shared-server). If a caller disappears without
+  ending its session, its scenario runs to the end.
+- **Set `control=false` again when you are done.**
+
+While control is held, the title of the window shows `[VitaminMCP in control, Esc to stop]`. While
+steps are running, your own keyboard and mouse are ignored, except Esc. The game then uses a clipboard
+of its own, and it does not open links or files. Between two steps of a scenario the title stays, but
+your input reaches the game again. Keep your hands off until the title changes, or press Esc.
+
+### When attaching is refused
+
+The answer starts with one of these words, followed by the reason:
+
+| Answer | What to do |
+|---|---|
+| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with Fabric and the mod installed, and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL, container or Flatpak boundary. The Flatpak version of Prism Launcher has no access to `~/.vitaminmcp` by default: use another version of the launcher |
+| `no_client: No client answered properly` | `Not usable` names the game and the reason. A game that is still loading answers a little later. If it keeps failing, restart the game |
+| `no_client: No client is on ...` | Join the server that `session_start` connected to. The title screen and singleplayer give this answer too |
+| `no_client: The game could not connect to a server` | Check that the server is running, and join again |
+| `ambiguous_client` | Several games or sessions fit. Name one: `clients` in the answer lists them |
+| `server_not_allowed` | Add the server to `allowed-servers`. To find the address to add, see [below](#find-the-address-to-allow) |
+| `wire_mismatch` | The mod and the MCP server are too far apart, or the mod is too old for what was asked. The answer says which one to update |
+| `not_rendering` | The window is minimized. Restore it; it may stay behind other windows |
+| `control_disabled` | Set `control=true`, after reading the list above |
+| `read_only` | Set `read-only: false` in the agent's config and restart the server |
+| `not_paired` | The agent does not confirm that your player is on its server, or a bot had the same name. The answer says which. After a bot with your name, call `session_start` again for that session |
+| `cancelled` | The answer says why. After Esc, control is refused for 60 seconds. If the game changed servers or left the world, there is no such wait: check where the player is and ask again |
+
+If the client tools are missing altogether, the MCP server is older than 4.0.0 or it is
+[a shared server](#client-tools-on-a-shared-server).
+
+#### Find the address to allow
+
+No answer contains the address, because the mod keeps it to itself. It writes the address to the game's
+own log, but only when it is asked for that game by name. So name the game once:
+
+> **Prompt:** Call `client_inspect` with the `client` that is marked `allowed: false`.
+
+The answer is `server_not_allowed` again, and `logs/latest.log` in the game folder now has the line to
+follow:
+
+```text
+Refused a request. To let VitaminMCP see this server, add 203.0.113.10:25565 to allowed-servers in ...
+```
+
+This is for a server that is not on the list. If the answer gives another reason, there is no address to
+add, so follow the answer: a proxy mod relays the connection, a host name in `allowed-servers` could not
+be looked up, or the file could not be read.
+
+### Update and remove
+
+Take the mod and the MCP server from the same release. `npx -y vitaminmcp` always runs the newest
+release, but the mod stays as you installed it: after a release, download the jar again, replace the
+old one in `mods/` and restart the game. When the game moves to another Minecraft version, take the
+jar for that version.
+
+When the two are of different releases, `session_start` says so: the game's entry in `clients` has a
+`modWarning` with both releases and what to update. An older mod keeps working for everything it
+knows. A tool or an option it does not know is refused with `wire_mismatch`, never left out without a
+word. A game on a server that is not allowed gets no warning.
+
+To remove it, delete the jar from `mods/`. `config/vitaminmcp-client.properties` in the game folder
+and the screenshots in `~/.vitaminmcp/shots/` can be deleted as well.
+
 ## Installing from the jars instead
 
 `npx` is a convenience, not a requirement. **Two artifacts**, plus the optional platform runner
@@ -314,6 +550,7 @@ somewhere different:**
 | `VitaminMCP.jar` | the server's `plugins/` | the agent — an ordinary Bukkit/Paper plugin |
 | `mcp-server.jar` | anywhere (remember the path) | your MCP client launches it |
 | `runner.mjs` or a platform `bot-runner-*` asset | beside `mcp-server.jar` | `mcp-server` launches it as a child process |
+| `vitaminmcp-client-mod-<minecraft version>.jar` | the `mods/` folder of your game | optional: the mod from [step 5](#5-attach-to-your-own-minecraft-client-if-you-want-screenshots) |
 
 To build them yourself instead:
 

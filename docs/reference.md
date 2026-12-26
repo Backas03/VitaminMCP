@@ -13,7 +13,8 @@ release steps in [publishing.md](publishing.md).
 
 ## How it fits together
 
-Three jars, in three different places. Only the first is a Minecraft plugin.
+Three parts, in three different places, and a fourth that is optional. Only the first is a Minecraft
+plugin.
 
 ```text
   your MCP client (Claude Code, Cursor, Codex, Gemini CLI, ...)
@@ -26,6 +27,9 @@ Three jars, in three different places. Only the first is a Minecraft plugin.
         v
   Node runner -------- Minecraft protocol ->  the same server, on :25565
                                              sees what a player's client was actually sent
+
+  mcp-server.jar ---- loopback HTTP + token -> client mod  <- optional, inside your own Minecraft
+                                             sees what a player sees, and can press keys
 ```
 
 | | Runs | Role |
@@ -33,9 +37,11 @@ Three jars, in three different places. Only the first is a Minecraft plugin.
 | `VitaminMCP.jar` | **in the server, as a plugin** | Listens to every event, taps the log, and serves an authenticated MCP endpoint. The only piece with a view of server internals |
 | `mcp-server.jar` | on your machine | Speaks stdio or shared loopback HTTP to clients, HTTP to the plugin, and owns the bots |
 | `runner.mjs` or a platform `bot-runner-*` asset | on your machine, as a child of `mcp-server` | Connects real clients over the real protocol — login, packets, GUIs and all |
+| `vitaminmcp-client-mod-<minecraft version>.jar` | in the Minecraft client you play with, as a Fabric mod | Takes screenshots, reads the screen and the game's log, and presses keys if you allow it |
 
 The plugin sees server-side events, logs, permissions and state; the Node runner sees what a real
-client receives. Read-only mode is the default, and bots are optional.
+client receives. Neither draws anything: for what is on screen, `mcp-server` attaches to a
+[real client](#real-client). Read-only mode is the default, and bots and the client mod are optional.
 
 ---
 
@@ -76,7 +82,25 @@ proxied from the plugin, so which ones exist is decided by the server you connec
 | `bot_spawn` | Connect an offline or Microsoft-authenticated bot and wait until it is standing in the world. Offline UUIDs derive from the name |
 | `bot_inspect` | What the bot's client was actually sent: menu contents, messages (chat, action bar, title, subtitle) with the millisecond each arrived and a cursor to read only what came after an action, boss bars, sidebar scoreboard, health, food, experience and active effects |
 | `bot_view` | Open a localhost-only live world or inventory view for a bot. The inventory view needs nothing extra; the world view downloads an optional asset the first time it is asked for, published for Windows x64 |
-| `bot_run_scenario` | Run a whole scenario. Stops at the first failure with evidence attached |
+| `bot_run_scenario` | Run a whole scenario. Stops at the first failure with evidence attached. While the agent is read-only, only a scenario [made of reading steps](usage.md#on-a-read-only-agent) runs |
+
+### Real client
+
+These need the mod in a Minecraft client on this machine:
+[installing it](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots),
+[using it](usage.md#b-3-looking-through-a-real-client). `session_start` lists the running ones under
+`clients`. On a shared `--http` server they are left out unless `VITAMINMCP_CLIENT_TOOLS=true`.
+
+| | |
+|---|---|
+| `client_inspect` `what="screenshot"` | The picture the player sees, once it has stopped changing. `annotate` numbers the slots of a menu, `region` cuts out a part |
+| `client_inspect` `what="state"` | The open screen with its items, tooltips and slot positions, and the boss bars, action bar, title and sidebar on screen now |
+| `client_inspect` `what="diagnostics"` | The status of each resource pack, missing textures, models, fonts and glyphs, broken pack files, why the client was disconnected, and the game's log |
+| `client_act` | Press keys, click, type and turn the player. **Off by default**: needs `control=true` in the mod's config and an agent that is not read-only |
+
+**On Minecraft 1.21.1 and 1.21.3, `diagnostics` cannot list a `#texture` name that a model uses and
+nothing defines.** The game does not write it to its log there. If a model looks wrong and `problems`
+does not name it, try the pack on 1.21.4 or later. Missing texture files are listed on every version.
 
 ### Server
 
@@ -91,7 +115,7 @@ proxied from the plugin, so which ones exist is decided by the server you connec
 |---|---|
 | `state_query` `kind="player"` | Position, gamemode, op, IP, and any permission nodes you name |
 | `state_query` `kind="block"` | The block at a coordinate |
-| `state_query` `kind="inventory"` | The menu a player has open — the only place a plugin GUI's contents exist |
+| `state_query` `kind="inventory"` | The menu a player has open, as the server holds it. A menu drawn with packets is not there: read it with `bot_inspect` or `client_inspect` |
 | `state_query` `kind="plugin"` | A plugin's commands, permissions and live config |
 
 ### Events and logs
@@ -145,6 +169,15 @@ Available inside `bot_run_scenario`.
 | `command` | send a command as the bot; use assertions to verify its result |
 | `console` | run a command as the console |
 | `wait_for` | any condition above |
+| `screenshot` | take a picture of the real client; `detail` starts with its path |
+| `client_settled` | wait until the real client's screen stops changing |
+| `client_pack_loaded` | wait until the real client has loaded every resource pack the server sent |
+| `client_screen_open` | wait until the real client has a screen open, optionally matching a title |
+| `press_key` / `type_text` / `click_widget` / `click_at` / `scroll` | keyboard and mouse input, in the real client only |
+
+With `"client": "paired"` in place of `bot`, these run in the real client: `command`, `chat`,
+`click_slot`, `close_menu`, `use_block`, `place_block`, `break_block`, `use_entity`,
+`attack_entity`, `look_at`, `hold_item`, `drop_item`, `jump`, and the five input steps above.
 
 `chat` uses normal player chat, including messages consumed by a chat-input plugin. A cancelled
 `AsyncChatEvent` still confirms delivery; use `assert_message` or state assertions to check the
@@ -165,6 +198,9 @@ Verification is the point, so this is where the surface is widest.
 | `assert_event` | an event fired, optionally for one player, since the scenario began |
 | `assert_message` | the server told this bot something containing a string |
 
+`assert_inventory` and `assert_player` take `player` in place of `bot`, to check a player who is not a
+bot.
+
 Use `bot_inspect` for messages, screen state and effects; use `state_query` for server state. Pass
 proxied parameters flat at the top level. Full parameters are in [usage.md](usage.md).
 
@@ -179,6 +215,7 @@ These are the requirements for using a prebuilt release:
 | Minecraft server | **Paper 1.21 or later** (Purpur and other Paper forks work) |
 | Java | 21 for the local MCP server. The Paper server has its own requirement: 21 for 1.21.x, 25 for 26.1 |
 | Node | 18.17 or later, for `npx` |
+| Your own Minecraft client | optional. Fabric Loader 0.20.1 or later, on one of [these versions](#real-client-versions), on the computer that runs the MCP server |
 
 ### Version support
 
@@ -241,6 +278,34 @@ the agent before bots can join it — inspection, logs and events all still work
 `session_start` then opens the session for the agent alone and `bots` in its response says why;
 the bot tools refuse with that reason, and `session_reset` tries the runner again.
 
+### Real client versions
+
+The client mod is one jar for each Minecraft version, and a jar loads on that version only. There is
+**no jar for 1.21, 1.21.2, 1.21.9, 1.21.10, 26.1 and 26.1.1**.
+
+<!-- client-versions: begin. Filled in for release 4.0.0. -->
+
+| Minecraft version | Linux | Windows | macOS |
+|---|:---:|:---:|:---:|
+| 1.21.1 | | | |
+| 1.21.3 | | | |
+| 1.21.4 | | | |
+| 1.21.5 | | | |
+| 1.21.6 | | | |
+| 1.21.7 | | | |
+| 1.21.8 | | | |
+| 1.21.11 | | | |
+| 26.1.2 | | | |
+
+🟢 the checks passed in a real game with the mod of release 4.0.0. An empty cell means the jar is
+published but was not checked there. Which checks ran is in
+[the issue for 4.0.0](https://github.com/Backas03/VitaminMCP/issues/ISSUE-NUMBER). On macOS only the
+basic ones do.
+
+<!-- client-versions: end -->
+
+Dialogs exist from Minecraft 1.21.6 on, so clicking through one needs that version or later.
+
 ---
 
 ## Building from source
@@ -251,6 +316,15 @@ Most users do not need this section. Contributors need JDK 21 and Node/npm:
 ./gradlew build
 cd bot/bot-runner-node && npm ci && npm test
 ```
+
+The client mod has a Gradle build of its own, because it needs Minecraft and Fabric, which nothing
+else here does. It needs JDK 21 and JDK 25, with `JAVA_HOME` on JDK 25:
+
+```bash
+cd client/client-mod && ./gradlew build
+```
+
+Each jar is in `client/client-mod/versions/<minecraft version>/build/libs/`.
 
 Native runners are built with `npm run build:sea -- win32-x64`, `linux-x64`, `linux-arm64`,
 `darwin-x64` or `darwin-arm64`. macOS assets receive an ad-hoc signature in the release workflow.
@@ -300,3 +374,6 @@ repository or the npm package.
 The agent compiles against Paper's API, which is LGPL-3.0; the jar does not contain it, and the
 server already provides it. Nothing here touches `paper-server` (GPL-3.0) — the agent uses the
 Bukkit/Paper API only, never NMS.
+
+The client mod bundles no third-party code. It is compiled against Minecraft and Fabric Loader and
+contains neither.

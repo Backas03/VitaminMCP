@@ -58,6 +58,10 @@ machine can use the agent handshakes and Microsoft accounts under `~/.vitaminmcp
 it on a computer only you use, and keep to stdio on a shared one. A session left idle for six
 hours is closed and its bots disconnect.
 
+The tools for your own Minecraft client are off there. Setting `VITAMINMCP_CLIENT_TOOLS=true` for the
+process switches them on, for every program and account on the machine. The Windows service does not
+take that variable.
+
 ## What you get
 
 - Spawn and control test players — real protocol clients, not mock `Player` objects
@@ -65,6 +69,8 @@ hours is closed and its bots disconnect.
 - Open, read, click and assert on inventories and plugin GUIs
 - Wait for events and conditions instead of sleeping
 - Read live server state: events, logs, exceptions, permissions
+- Screenshots, screen contents and pack problems from your own Minecraft client, with the optional
+  [client mod](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots)
 - Paper / Purpur 1.21 through 26.1, from one install
 
 ## Requires
@@ -81,7 +87,8 @@ hours is closed and its bots disconnect.
 | | |
 |---|---|
 | `JAVA_HOME` | the JDK to run the jars with |
-| `VITAMINMCP_HOME` | where jars and agent handshakes are kept. Default `~/.vitaminmcp` |
+| `VITAMINMCP_HOME` | where jars, handshakes and screenshots are kept. Default `~/.vitaminmcp`. The Minecraft server and the game have to be started with the same value |
+| `VITAMINMCP_CLIENT_TOOLS` | `true` switches on the tools for your own Minecraft client under `--http`. Over stdio they are always there |
 | `VITAMINMCP_TOKEN` | an agent token, for a server that leaves no local handshake |
 | `VITAMINMCP_SERVER_JAR` | run this `mcp-server.jar` instead of a downloaded one |
 | `VITAMINMCP_RUNNER_JAR` | use this runner path instead of automatic selection |

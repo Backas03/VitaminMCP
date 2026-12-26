@@ -2,14 +2,19 @@
 
 Three things are published per release, in this order, and **none of them can be unpublished**:
 
-1. the **GitHub release** — the agent jar, MCP server jar, five native Node runner assets and the
-   optional Windows x64 viewer asset
+1. the **GitHub release** — the agent jar, MCP server jar, five native Node runner assets, the
+   optional Windows x64 viewer asset and one client mod jar for each Minecraft version it supports
 2. the **npm package** `vitaminmcp` — the launcher, pinning the sha256 of those jars and assets
 3. the **MCP registry** entry — `server.json`, pointing at that npm version
 
 The order is forced. A package cannot pin bytes that are not downloadable yet, and the registry
 rejects a `server.json` naming an npm package that does not exist or does not claim this server
 name. Why it is built this way at all is [design.md §16](design.md).
+
+The client mod jars are named `vitaminmcp-client-mod-<minecraft version>.jar`, one for each folder in
+`client/client-mod/versions/`: 1.21.1, 1.21.3 to 1.21.8, 1.21.11 and 26.1.2 in 4.0.0. They are on the
+GitHub release only. The npm package does not pin or download them, and Modrinth does not carry
+them.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) does all three when a version
 tag is pushed. What follows is the one-time setup it needs, and the first release, which is worth
@@ -137,9 +142,14 @@ git push origin 2.0.0
 ```
 
 The workflow builds `dist`, creates the release with the agent/server jars, five native runner
-assets and the optional Windows x64 viewer asset, then stamps the checksums from the
-jars it just built, publishes to npm, and publishes `server.json`. Watch it — the first two steps
+assets, the optional Windows x64 viewer asset and the client mod jars, then stamps the checksums from
+the jars it just built, publishes to npm, and publishes `server.json`. Watch it — the first two steps
 are irreversible before the third runs.
+
+Before the tag, fill in the table between the `client-versions` comments in
+[reference.md](reference.md#real-client-versions) and the link to the issue of this release under it.
+Mark only what a run on the commit being released has passed, and keep the links to the runs in that
+issue.
 
 Between npm and the registry it waits until npm serves the new version: the registry checks the
 package by fetching that version from npm, and a version npm has just accepted is served only a
@@ -172,6 +182,9 @@ gh release create 2.0.0 --title 2.0.0 --generate-notes \
   build/dist/runners/bot-runner-darwin-arm64 \
   build/dist/assets/bot-runner-viewer-win-x64.tgz
 ```
+
+The client mod jars are not in this command. The workflow, which the tag starts, adds the assets the
+release does not have.
 
 ```bash
 cd npm && node scripts/stamp-checksums.mjs --tag 2.0.0 && npm publish --access public
@@ -255,5 +268,6 @@ Node runner source, with no jars or platform binaries.
 | the server's entry in a client's MCP catalogue | from the registry |
 | `/mcp__vitaminmcp__setup` | from the server itself, once connected |
 | `VitaminMCP.jar` for the Minecraft server | from the GitHub release, by hand or by that prompt |
+| the client mod for their own Minecraft client | from the GitHub release, by hand |
 
 The plugin stays a manual install. It goes on a machine none of the above can reach.
