@@ -35,6 +35,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -676,12 +677,13 @@ class ClientToolsTest {
     @Test
     @SuppressWarnings("try")
     void aClientTooSlowForSessionStartIsNamedWithWhatToDo() throws IOException {
-        try (ServerSocket silent = silent(SECOND)) {
+        String slow = slowId();
+        try (ServerSocket silent = silent(slow)) {
             JsonNode started = startSession(server(true), "lobby", agent(), 25565);
 
             assertTrue(started.path("clients").isEmpty());
             String note = started.path("clientsNote").asText();
-            assertTrue(note.contains(SECOND), note);
+            assertTrue(note.contains(slow), note);
             assertTrue(note.contains("call client_inspect, or session_start again"), note);
         }
     }
@@ -690,13 +692,14 @@ class ClientToolsTest {
     @SuppressWarnings("try")
     void aSlowClientIsNamedBesideTheOnesThatAnswered() throws IOException {
         mod(FIRST, hello(FIRST), 4, 4);
-        try (ServerSocket silent = silent(SECOND)) {
+        String slow = slowId();
+        try (ServerSocket silent = silent(slow)) {
             JsonNode started = startSession(server(true), "lobby", agent(), 25565);
 
             assertEquals(FIRST, started.path("clients").path(0).path("client").asText());
             assertEquals(1, started.path("clients").size());
             String note = started.path("clientsNote").asText();
-            assertTrue(note.contains(SECOND), note);
+            assertTrue(note.contains(slow), note);
             assertFalse(note.contains(FIRST), note);
         }
     }
@@ -722,12 +725,13 @@ class ClientToolsTest {
         ClientHandshake real = ClientHandshake.readAll().get(0);
         new ClientHandshake(FIRST, real.port(), "secret", ClientWire.VERSION + 1, "9.0.0",
                 "1.21.8").write();
-        try (ServerSocket silent = silent(SECOND)) {
+        String slow = slowId();
+        try (ServerSocket silent = silent(slow)) {
             String note = startSession(server(true), "lobby", agent(), 25565)
                     .path("clientsNote").asText();
 
             assertEquals("Not listed: " + FIRST + ": The client mod speaks wire 2 and this "
-                    + "server speaks 1. Update VitaminMCP (this MCP server); " + SECOND
+                    + "server speaks 1. Update VitaminMCP (this MCP server); " + slow
                     + " did not answer within 1000 ms. A client that did not answer may belong "
                     + "to a game that is still starting up: call client_inspect, or "
                     + "session_start again.", note);
@@ -740,6 +744,10 @@ class ClientToolsTest {
 
         assertTrue(started.path("clients").isEmpty());
         assertFalse(started.has("clientsNote"), started.toString());
+    }
+
+    private static String slowId() {
+        return "7" + UUID.randomUUID().toString().substring(1);
     }
 
     private static ServerSocket silent(String id) throws IOException {
