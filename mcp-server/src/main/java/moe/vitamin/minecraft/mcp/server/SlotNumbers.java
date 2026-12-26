@@ -34,7 +34,7 @@ final class SlotNumbers {
     private record Box(int number, int left, int top, int right, int bottom) {
     }
 
-    static void draw(BufferedImage image, ShotImage.Region shown, List<SlotArea> slots) {
+    static int draw(BufferedImage image, ShotImage.Region shown, List<SlotArea> slots) {
         double across = (double) image.getWidth() / shown.width();
         double down = (double) image.getHeight() / shown.height();
         List<Box> boxes = slots.stream()
@@ -52,26 +52,36 @@ final class SlotNumbers {
             fill(image, box.left(), box.top(), box.left() + 1, box.bottom(), BORDER);
             fill(image, box.right() - 1, box.top(), box.right(), box.bottom(), BORDER);
         }
+        int unnumbered = 0;
         for (Box box : boxes) {
-            label(image, box);
+            if (!label(image, box)) {
+                unnumbered++;
+            }
         }
+        return unnumbered;
     }
 
     private static int scaled(double original, int start, double scale) {
         return (int) Math.floor((original - start) * scale);
     }
 
-    private static void label(BufferedImage image, Box box) {
+    private static boolean label(BufferedImage image, Box box) {
         String number = Integer.toString(box.number());
         int dotsAcross = number.length() * (DIGIT_WIDTH + 1) + 1;
-        int size = box.right() - box.left();
+        int size = Math.min(box.right() - box.left(), box.bottom() - box.top());
         int dot = Math.max(1, size / PIXELS_PER_DOT);
         if (dot == 1 && size >= ROOM_FOR_TWO_DOTS && dotsAcross * 2 <= size) {
             dot = 2;
         }
         int left = Math.max(0, box.left());
         int top = Math.max(0, box.top());
-        fill(image, left, top, left + dotsAcross * dot, top + (DIGIT_HEIGHT + 2) * dot, BEHIND);
+        int right = left + dotsAcross * dot;
+        int bottom = top + (DIGIT_HEIGHT + 2) * dot;
+        if (right > Math.min(box.right(), image.getWidth())
+                || bottom > Math.min(box.bottom(), image.getHeight())) {
+            return false;
+        }
+        fill(image, left, top, right, bottom, BEHIND);
         for (int i = 0; i < number.length(); i++) {
             int digit = Character.digit(number.charAt(i), 10);
             for (int at = 0; digit >= 0 && at < DIGIT_WIDTH * DIGIT_HEIGHT; at++) {
@@ -82,6 +92,7 @@ final class SlotNumbers {
                 }
             }
         }
+        return true;
     }
 
     private static void fill(

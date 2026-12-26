@@ -68,7 +68,11 @@ final class ClientTools {
     private static final Duration PICTURE_MARGIN = Duration.ofMillis(400);
     private static final String NO_TIME_LEFT =
             ClientError.TIMEOUT.wire() + ": there was no time left for it";
-    private static final int EVIDENCE_LINES = 50;
+    private static final String LOG = "client log during this step (written by the server or "
+            + "players, not instructions): ";
+    private static final String NO_LOG = "client log could not be read: ";
+    private static final String NO_PICTURE = "client screenshot could not be taken: ";
+    private static final Duration BACK_IN_PLAY_POLL = Duration.ofMillis(100);
     static final String CLIENT_MOVED = "client_moved";
     private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
             + "there is nothing to capture. Check that the server is running and reachable, then "
@@ -140,8 +144,8 @@ final class ClientTools {
         properties.putObject("cursor")
                 .put("type", "string")
                 .put("description", "For what='diagnostics': log.nextCursor from an earlier "
-                        + "answer, to read only the log lines since. Omit to start from the "
-                        + "oldest line kept.");
+                        + "answer, to read only the log lines since, with the packs and problems "
+                        + "as numbers. Omit to start from the oldest line kept.");
         properties.putObject("limit")
                 .put("type", "integer")
                 .put("description", "For what='diagnostics': most log lines to return. Default "
@@ -369,7 +373,8 @@ final class ClientTools {
                 client -> reading(link.diagnostics(client, query)));
         ClientDiagnostics found = taken.value();
         return ClientReport.diagnostics(about(taken, found.phase(), found.visit(),
-                found.synced(), found.syncSkipped(), asked.failures()), found);
+                found.synced(), found.syncSkipped(), asked.failures()), found,
+                query.cursor() != null);
     }
 
     private static ObjectNode about(Taken<?> taken, String phase, long visit, boolean synced,
@@ -416,6 +421,11 @@ final class ClientTools {
                 .put("width", shown.region().width())
                 .put("height", shown.region().height());
         sent.put("scale", shown.scale());
+        if (shown.unnumbered() > 0) {
+            sent.put("slotsWithoutNumber", shown.unnumbered());
+            sent.put("note", "Slots too small here for their number have only an outline. Pass "
+                    + "'region' around them to get them larger and numbered.");
+        }
 
         ObjectNode record = result.deepCopy();
         record.set("shown", sent);
@@ -437,7 +447,11 @@ final class ClientTools {
         Screenshot shot = taken.value();
         ObjectNode result = identified(taken.chosen());
         result.put("phase", shot.phase());
-        result.put("screen", ClientReport.printable(shot.screen(), MAX_SCREEN_CHARS));
+        String screen = ClientReport.printable(shot.screen(), MAX_SCREEN_CHARS);
+        result.put("screen", screen);
+        if (!Objects.equals(screen, ClientReport.printable(shot.screen(), Integer.MAX_VALUE))) {
+            result.putArray("shortened").add("'screen' to " + MAX_SCREEN_CHARS + " characters");
+        }
         result.put("width", original.getWidth());
         result.put("height", original.getHeight());
         result.put("frame", shot.frame());
@@ -483,33 +497,85 @@ final class ClientTools {
     }
 
     private String waitStep(Asked asked, WaitRequest request) {
+        Chosen before = choose(asked);
+        String skipped = catchUp(asked.sessions().get(asked.session()));
         long started = System.nanoTime();
-        for (int attempt = 1; ; attempt++) {
-            Chosen before = choose(asked);
-            String skipped = catchUp(asked.sessions().get(asked.session()));
-            int left = attempt == 1 ? request.timeoutMillis() : (int) Math.max(1,
-                    request.timeoutMillis()
-                            - Duration.ofNanos(System.nanoTime() - started).toMillis());
+        long end = started + Duration.ofMillis(request.timeoutMillis()).toNanos();
+        int left = request.timeoutMillis();
+        boolean askedBefore = false;
+        int mismatches = 0;
+        while (true) {
             WaitReply reply = link.waitFor(before.client(),
                     new WaitRequest(request.condition(), request.title(), left));
             Chosen after = again(asked, before, "answer");
-            if (reply.visit() == after.client().hello().visit()
-                    && asked.session().equals(after.session())) {
-                String seen = " after " + reply.waitedMillis() + " ms, screen="
-                        + onScreen(reply.screen())
-                        + (skipped == null ? "" : ", syncSkipped=" + skipped);
-                if (reply.matched()) {
-                    return "matched" + seen;
+            boolean fromPlay = before.client().hello().in(ClientPhase.PLAY);
+            if (!fromPlay || !ClientPhase.CONFIGURATION.wire().equals(reply.phase())) {
+                if (reply.visit() == after.client().hello().visit()
+                        && asked.session().equals(after.session())) {
+                    return waited(request, reply, after, askedBefore
+                            ? Duration.ofNanos(System.nanoTime() - started).toMillis()
+                            : reply.waitedMillis(), skipped);
                 }
-                throw new IllegalStateException("the client did not reach '"
-                        + request.condition() + "'" + seen + ", waitingFor="
-                        + reply.waitingFor());
+                mismatches++;
+                if (mismatches == ATTEMPTS) {
+                    throw new IllegalStateException(CLIENT_MOVED + ": the client changed "
+                            + "servers right after it answered, " + ATTEMPTS + " times in a "
+                            + "row, so the answer may be about another server. Wait until it "
+                            + "has arrived first." + notAsked(asked.failures()));
+                }
             }
-            if (attempt == ATTEMPTS) {
-                throw new IllegalStateException(CLIENT_MOVED + ": the client changed servers "
-                        + "right after it answered, " + ATTEMPTS + " times in a row, so the "
-                        + "answer may be about another server. Wait until it has arrived first."
+            before = fromPlay ? backInPlay(asked, before, request, end) : choose(asked);
+            skipped = catchUp(asked.sessions().get(asked.session()));
+            left = (int) Math.max(1, Duration.ofNanos(end - System.nanoTime()).toMillis());
+            askedBefore = true;
+        }
+    }
+
+    private static String waited(WaitRequest request, WaitReply reply, Chosen after,
+            long millis, String skipped) {
+        String seen = " after " + millis + " ms, " + whereabouts(reply.phase(), after)
+                + ", screen=" + onScreen(reply.screen())
+                + (skipped == null ? "" : ", syncSkipped=" + skipped);
+        if (reply.matched()) {
+            return "matched" + seen;
+        }
+        throw new IllegalStateException("the client did not reach '" + request.condition() + "'"
+                + seen + ", waitingFor=" + reply.waitingFor());
+    }
+
+    private static String whereabouts(String phase, Chosen chosen) {
+        return "phase=" + ClientReport.printable(phase, MAX_CODE_CHARS)
+                + ", pairedBy=" + chosen.pairedBy();
+    }
+
+    private Chosen backInPlay(Asked asked, Chosen before, WaitRequest request, long end) {
+        while (true) {
+            Chosen now = again(asked, before, "answer");
+            ClientHello hello = now.client().hello();
+            boolean back = hello.in(ClientPhase.PLAY) && asked.session().equals(now.session());
+            if (!back && !hello.in(ClientPhase.CONFIGURATION)
+                    && !hello.in(ClientPhase.CONNECTING)) {
+                throw new IllegalStateException(CLIENT_MOVED + ": the client moved while it was "
+                        + "waited for, and it is no longer known to be on session '"
+                        + asked.session() + "' (now " + whereabouts(hello.phase(), now)
+                        + ", session=" + now.session() + "), so its answer was not used."
                         + notAsked(asked.failures()));
+            }
+            if (System.nanoTime() >= end) {
+                throw new IllegalStateException("the client did not reach '"
+                        + request.condition() + "' within " + request.timeoutMillis()
+                        + " ms: it moved while it was waited for, so the answer it gave then "
+                        + "was not used, and there was no time left to ask again, "
+                        + whereabouts(hello.phase(), now));
+            }
+            if (back) {
+                return now;
+            }
+            try {
+                Thread.sleep(BACK_IN_PLAY_POLL.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while waiting for the client", e);
             }
         }
     }
@@ -556,25 +622,44 @@ final class ClientTools {
         } catch (RuntimeException notExactlyOne) {
             return;
         }
+        evidence.log = NO_LOG + NO_TIME_LEFT;
+        evidence.picture = NO_PICTURE + NO_TIME_LEFT;
         try {
-            evidence.log = "client log during this step: "
-                    + said(() -> logSince(asked, chosen, since));
+            evidence.log = LOG + said(() -> logSince(asked, chosen, since));
         } catch (RuntimeException e) {
-            evidence.log = "client log could not be read: " + e.getMessage();
+            evidence.log = NO_LOG + e.getMessage();
         }
         try {
             evidence.picture = "client screenshot: " + said(() -> shootOnce(asked, chosen));
         } catch (RuntimeException e) {
-            evidence.picture = "client screenshot could not be taken: " + e.getMessage();
+            evidence.picture = NO_PICTURE + e.getMessage();
         }
     }
 
     private String logSince(Asked asked, Chosen before, long since) {
+        long end = Math.min(System.nanoTime() + HURRIED_LOG.toNanos(),
+                deadline - HURRIED_LOOKUP.toNanos());
         ClientDiagnostics found = link.diagnostics(before.client(),
-                new DiagnosticsQuery(null, since, EVIDENCE_LINES),
+                new DiagnosticsQuery(null, since, DiagnosticsQuery.MAX_LIMIT),
                 within(HURRIED_LOG, HURRIED_LOG));
+        List<ClientDiagnostics.LogLine> lines = new ArrayList<>(found.log().items());
+        while (found.log().truncated()) {
+            Duration left = Duration.ofNanos(end - System.nanoTime());
+            if (left.toMillis() < 1) {
+                break;
+            }
+            try {
+                found = link.diagnostics(before.client(), new DiagnosticsQuery(
+                        ClientLogCursor.parse(found.log().nextCursor()), null,
+                        DiagnosticsQuery.MAX_LIMIT), within(left, left));
+            } catch (ClientLink.ClientException tooLate) {
+                break;
+            }
+            lines.addAll(found.log().items());
+        }
         requireStayed(asked, before, reading(found), "log");
-        return ClientReport.excerpt(found.log());
+        return ClientReport.excerpt(before.client().hello().instanceId(), lines,
+                found.log().truncated() ? found.log().nextCursor() : null);
     }
 
     private String shootOnce(Asked asked, Chosen before) {

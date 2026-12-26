@@ -33,7 +33,7 @@ class ClientReportTest {
 
         ObjectNode diagnostics = StandInMod.fixture("diagnostics-broken-packs");
         ObjectNode found = ClientReport.diagnostics(
-                about(), MAPPER.treeToValue(diagnostics, ClientDiagnostics.class));
+                about(), MAPPER.treeToValue(diagnostics, ClientDiagnostics.class), false);
         assertEquals(ID, found.remove("client").asText());
         assertEquals(diagnostics, MAPPER.readTree(found.toString()));
     }
@@ -97,7 +97,7 @@ class ClientReportTest {
         while (more) {
             long from = cursor.next();
             ObjectNode found = ClientReport.diagnostics(about(), log(all.stream()
-                    .filter(line -> line.sequence() >= from).toList(), 1_600));
+                    .filter(line -> line.sequence() >= from).toList(), 1_600), from > 0);
             assertFits(found);
             JsonNode items = found.path("log").path("items");
             assertTrue(items.size() > 0);
@@ -120,17 +120,19 @@ class ClientReportTest {
                 new ClientDiagnostics.Problem("missing_model", "a".repeat(100), null, 1));
         ObjectNode found = ClientReport.diagnostics(about(), new ClientDiagnostics("play", 3, true,
                 null, new ClientDiagnostics.Reload(false, null), List.of(), problems, 0, null,
-                new ClientDiagnostics.Log(List.of(line(5, wide, wide), line(6, "after", null)),
-                        "client-" + ID + ":7", false, 0)));
+                new ClientDiagnostics.Log(List.of(line(5, wide, wide), line(6, wide, wide),
+                        line(7, wide, wide), line(8, "after", null)),
+                        "client-" + ID + ":9", false, 0)), false);
 
         assertFits(found);
         assertEquals(40, found.path("problems").size());
-        assertEquals(1, found.path("log").path("items").size());
+        assertEquals(2, found.path("log").path("items").size());
         assertEquals(5, found.path("log").path("items").path(0).path("sequence").asInt());
-        assertEquals("client-" + ID + ":6", found.path("log").path("nextCursor").asText());
+        assertEquals("client-" + ID + ":7", found.path("log").path("nextCursor").asText());
         assertTrue(found.path("log").path("truncated").asBoolean());
-        assertEquals(List.of("log to the first 1 of 2 lines; pass nextCursor to read on",
-                "log texts to 300 characters"), shortened(found));
+        assertEquals(List.of("log to the first 2 of 4 lines; pass nextCursor to read on",
+                "'message' to 1000 characters", "'thrown' to 1000 characters"),
+                shortened(found));
     }
 
     @Test
@@ -141,12 +143,14 @@ class ClientReportTest {
         ObjectNode found = ClientReport.diagnostics(about(), new ClientDiagnostics("play", 3, true,
                 null, new ClientDiagnostics.Reload(false, null), List.of(), problems, 5, null,
                 new ClientDiagnostics.Log(List.of(line(1, "one", null)),
-                        "client-" + ID + ":2", false, 0)));
+                        "client-" + ID + ":2", false, 0)), false);
 
         assertFits(found);
         int kept = found.path("problems").size();
         assertTrue(kept > 0 && kept < 200, "kept " + kept);
         assertEquals(205 - kept, found.path("problemsDropped").asInt());
+        assertEquals(List.of("problems to the first " + kept + ", leaving out " + (200 - kept)),
+                shortened(found));
         assertEquals(1, found.path("log").path("items").size());
         assertEquals("client-" + ID + ":2", found.path("log").path("nextCursor").asText());
         assertFalse(found.path("log").path("truncated").asBoolean());
@@ -159,11 +163,15 @@ class ClientReportTest {
                 Collections.nCopies(500, new ClientDiagnostics.Pack(
                         ID, "http://127.0.0.1/" + "a".repeat(900), true, "waiting")),
                 List.of(), 0, "\uac00".repeat(9_000), new ClientDiagnostics.Log(
-                        List.of(), "client-" + ID + ":2", false, 0)));
+                        List.of(), "client-" + ID + ":2", false, 0)), false);
 
         assertFits(found);
-        assertTrue(found.path("packs").size() > 0);
-        assertEquals(1, shortened(found).size());
+        int kept = found.path("packs").size();
+        assertTrue(kept > 0);
+        assertEquals(List.of("'url' to 500 characters",
+                "packs to the first " + kept + ", leaving out " + (500 - kept),
+                "'failure' to 500 characters", "'disconnect' to 500 characters"),
+                shortened(found));
     }
 
     @Test
@@ -173,28 +181,110 @@ class ClientReportTest {
                 .path("name").asText());
 
         ObjectNode found = ClientReport.diagnostics(about(), log(
-                List.of(line(1, "one\n\ttwo\u001b\u202e", "at a\nat b\u0007")), 2));
+                List.of(line(1, "one\n\ttwo\u001b\u202e", "at a\nat b\u0007")), 2), false);
         JsonNode line = found.path("log").path("items").path(0);
         assertEquals("one\n\ttwo", line.path("message").asText());
         assertEquals("at a\nat b", line.path("thrown").asText());
     }
 
     @Test
-    void anExcerptForAFailedStepIsBoundedAndSaysThereIsMore() throws Exception {
-        assertEquals("[]", ClientReport.excerpt(
-                new ClientDiagnostics.Log(List.of(), "client-" + ID + ":0", false, 0)));
+    void aPackWithManyProblemsStillLeavesRoomForTheLog() {
+        List<ClientDiagnostics.Problem> problems = IntStream.range(0, 200)
+                .mapToObj(i -> new ClientDiagnostics.Problem("missing_texture",
+                        "marker:item/" + "a".repeat(100) + i, "in marker:model/" + i, 1))
+                .toList();
+        List<ClientDiagnostics.LogLine> all = IntStream.range(0, 120)
+                .mapToObj(i -> line(i, i + " " + "x".repeat(120), null)).toList();
 
-        List<ClientDiagnostics.LogLine> lines = IntStream.range(0, 50)
+        List<Integer> answers = new ArrayList<>();
+        List<Long> read = new ArrayList<>();
+        ClientLogCursor cursor = new ClientLogCursor(ID, 0);
+        boolean more = true;
+        while (more) {
+            long from = cursor.next();
+            List<ClientDiagnostics.LogLine> page = all.stream()
+                    .filter(line -> line.sequence() >= from).limit(50).toList();
+            boolean end = page.get(page.size() - 1).sequence() == 119;
+            ObjectNode found = ClientReport.diagnostics(about(), new ClientDiagnostics("play", 3,
+                    true, null, new ClientDiagnostics.Reload(false, null), List.of(), problems, 5,
+                    null, new ClientDiagnostics.Log(page, "client-" + ID + ":"
+                            + (page.get(page.size() - 1).sequence() + 1), !end, 0)), from > 0);
+            assertFits(found);
+            if (from == 0) {
+                int kept = found.path("problems").size();
+                int bytes = found.path("problems").toString().length()
+                        + found.path("packs").toString().length();
+                assertTrue(bytes <= 10 * 1024 && bytes > 9 * 1024, "bytes " + bytes);
+                assertEquals("problems to the first " + kept + ", leaving out " + (200 - kept),
+                        shortened(found).get(0));
+            } else {
+                assertFalse(found.has("problems"));
+                assertFalse(found.has("packs"));
+                assertFalse(found.has("problemsDropped"));
+                assertEquals(205, found.path("problemCount").asInt());
+                assertEquals(0, found.path("packCount").asInt());
+                assertEquals(List.of("packs and problems to their number; leave out cursor to "
+                        + "read them"), shortened(found));
+            }
+            JsonNode items = found.path("log").path("items");
+            items.forEach(line -> read.add(line.path("sequence").asLong()));
+            answers.add(items.size());
+            more = found.path("log").path("truncated").asBoolean();
+            cursor = ClientLogCursor.parse(found.path("log").path("nextCursor").asText());
+        }
+
+        assertEquals(List.of(50, 50, 20), answers);
+        assertEquals(all.stream().map(ClientDiagnostics.LogLine::sequence).toList(), read);
+    }
+
+    @Test
+    void everyTextThatWasCutIsNamedAndNothingElseIs() {
+        for (int more : new int[] {0, 1}) {
+            ObjectNode found = ClientReport.diagnostics(about(), new ClientDiagnostics("play", 3,
+                    true, null, new ClientDiagnostics.Reload(false, "f".repeat(500 + more)),
+                    List.of(new ClientDiagnostics.Pack(ID, "u".repeat(500 + more), true, "ok")),
+                    List.of(new ClientDiagnostics.Problem("missing_font", "s".repeat(200 + more),
+                            "d".repeat(500 + more), 1)), 0, "c".repeat(500 + more),
+                    new ClientDiagnostics.Log(List.of(new ClientDiagnostics.LogLine(1, 1, 3,
+                            "warn", "l".repeat(200 + more), "m".repeat(2_000 + more),
+                            "t".repeat(4_000 + more))), "client-" + ID + ":2", false, 0)), false);
+
+            assertEquals(more == 0 ? List.of() : List.of("'url' to 500 characters",
+                    "'subject' to 200 characters", "'detail' to 500 characters",
+                    "'failure' to 500 characters", "'disconnect' to 500 characters",
+                    "'logger' to 200 characters", "'message' to 2000 characters",
+                    "'thrown' to 4000 characters"), shortened(found));
+
+            ObjectNode state = ClientReport.state(about(), chest(1, 1, "n".repeat(200 + more)));
+            assertEquals(more == 1, shortened(state).contains("'name' to 200 characters"));
+            assertEquals(more == 1, shortened(state).contains("'tooltip' to 200 characters"));
+            assertEquals(more == 1, state.has("shortened"));
+        }
+    }
+
+    @Test
+    void anExcerptForAFailedStepKeepsTheLastLinesAndSaysWhatItLeftOut() throws Exception {
+        assertEquals("[]", ClientReport.excerpt(ID, List.of(), null));
+        String whole = ClientReport.excerpt(ID, List.of(line(1, "only", null)), null);
+        assertEquals("only", MAPPER.readTree(whole).path(0).path("message").asText());
+        assertTrue(whole.endsWith("}]"), whole);
+
+        List<ClientDiagnostics.LogLine> lines = IntStream.range(10, 60)
                 .mapToObj(i -> line(i, i + "\uac00".repeat(2_000), null)).toList();
-        String excerpt = ClientReport.excerpt(
-                new ClientDiagnostics.Log(lines, "client-" + ID + ":50", false, 0));
+        String excerpt = ClientReport.excerpt(ID, lines, "client-" + ID + ":60");
 
         assertTrue(excerpt.getBytes(StandardCharsets.UTF_8).length < 9 * 1024);
-        assertTrue(excerpt.endsWith("and more, which client_inspect what='diagnostics' reads"),
-                excerpt.substring(excerpt.length() - 80));
-        JsonNode first = MAPPER.readTree(excerpt).path(0);
-        assertEquals("0" + "\uac00".repeat(499), first.path("message").asText());
-        assertFalse(first.has("thrown"));
+        JsonNode kept = MAPPER.readTree(excerpt);
+        assertTrue(kept.size() > 2, "kept " + kept.size());
+        assertEquals("59" + "\uac00".repeat(498),
+                kept.path(kept.size() - 1).path("message").asText());
+        assertTrue(kept.path(0).path("message").asText().startsWith(60 - kept.size() + "\uac00"));
+        assertFalse(kept.path(0).has("thrown"));
+        assertTrue(excerpt.endsWith("] (shortened: 'message' to 500 characters) (left out "
+                + (50 - kept.size()) + " earlier lines; client_inspect what='diagnostics' "
+                + "cursor='client-" + ID + ":10' reads them) (there was no time for the lines "
+                + "after these; client_inspect what='diagnostics' cursor='client-" + ID
+                + ":60' reads them)"), excerpt.substring(excerpt.length() - 400));
     }
 
     private static ObjectNode about() {

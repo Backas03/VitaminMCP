@@ -89,13 +89,21 @@ class ClientReadingTest {
         String cursor = "client-" + StandInMod.FIRST + ":42";
 
         JsonNode text = text(inspect("{\"what\":\"diagnostics\"}"));
-        text(inspect("{\"what\":\"diagnostics\",\"cursor\":\"" + cursor + "\",\"limit\":7}"));
+        JsonNode readOn = text(inspect(
+                "{\"what\":\"diagnostics\",\"cursor\":\"" + cursor + "\",\"limit\":7}"));
 
         assertEquals("lobby", text.path("session").asText());
         for (String field : List.of("reload", "packs", "problems", "problemsDropped",
                 "disconnect", "log")) {
             assertEquals(mod.diagnostics.path(field), text.path(field), field);
         }
+        assertFalse(readOn.has("packs"));
+        assertFalse(readOn.has("problems"));
+        assertEquals(mod.diagnostics.path("packs").size(), readOn.path("packCount").asInt());
+        assertEquals(mod.diagnostics.path("problems").size()
+                + mod.diagnostics.path("problemsDropped").asInt(),
+                readOn.path("problemCount").asInt());
+        assertEquals(mod.diagnostics.path("log"), readOn.path("log"));
         assertEquals(List.of("GET /v1/diagnostics?limit=50 ",
                 "GET /v1/diagnostics?cursor=" + cursor + "&limit=7 "),
                 mod.asked("/v1/diagnostics"));
@@ -226,6 +234,23 @@ class ClientReadingTest {
         assertEquals(SlotNumbers.BORDER, region.getRGB(24 + 31, 18) & 0xFFFFFF);
         assertEquals(SlotNumbers.BORDER, region.getRGB(24, 18 + 31) & 0xFFFFFF);
         assertEquals(0, region.getRGB(24 + 32, 18 + 32) & 0xFFFFFF);
+    }
+
+    @Test
+    void aSlotTooSmallForItsNumberIsSaidAndTheRegionShowsIt() throws IOException {
+        startSession();
+        ObjectNode slot = (ObjectNode) mod.screenshot.path("slots").path(0);
+        mod.screenshot.putArray("slots").add(slot.put("slot", 13).put("x", 600).put("y", 300)
+                .put("width", 12).put("height", 12));
+
+        JsonNode whole = text(inspect("{\"annotate\":\"slots\"}")).path("shown");
+        assertEquals(1, whole.path("slotsWithoutNumber").asInt());
+        assertTrue(whole.path("note").asText().contains("'region'"), whole.toString());
+
+        JsonNode region = text(inspect("{\"annotate\":\"slots\",\"region\":"
+                + "{\"x\":550,\"y\":250,\"width\":200,\"height\":200}}")).path("shown");
+        assertFalse(region.has("slotsWithoutNumber"), region.toString());
+        assertFalse(region.has("note"), region.toString());
     }
 
     @Test

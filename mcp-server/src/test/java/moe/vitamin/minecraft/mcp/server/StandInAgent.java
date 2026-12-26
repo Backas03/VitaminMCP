@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,7 +24,8 @@ final class StandInAgent implements AutoCloseable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     final List<String> calls = Collections.synchronizedList(new ArrayList<>());
-    volatile boolean readOnly;
+    volatile Boolean readOnly = false;
+    volatile Set<String> broken = Set.of();
     volatile boolean online = true;
     volatile boolean ticks = true;
     volatile boolean matches = true;
@@ -53,6 +55,11 @@ final class StandInAgent implements AutoCloseable {
                 JsonNode params = request.path("params");
                 String tool = params.path("name").asText();
                 calls.add(tool + " " + params.path("arguments"));
+                if (broken.contains(tool)) {
+                    exchange.sendResponseHeaders(500, -1);
+                    exchange.close();
+                    return;
+                }
                 result.putArray("content").addObject().put("type", "text")
                         .put("text", answer(tool, params.path("arguments")).toString());
                 result.put("isError", false);

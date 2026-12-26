@@ -11,6 +11,9 @@ import moe.vitamin.minecraft.mcp.testkit.ScenarioRunner;
 /** One connected server: its agent, and the bots on it when bots can join. */
 final class Session {
 
+    private static final String UNKNOWN_MODE = "Bot actions are unavailable: the agent did not "
+            + "say whether it still allows them, so they are refused until it does; ";
+
     private final String host;
     private final int port;
     private final AgentClient agent;
@@ -19,9 +22,6 @@ final class Session {
 
     /** What the agent said about its server when the session opened. */
     private final JsonNode serverInfo;
-
-    /** Read from the agent's declared mode, closed if it does not say. */
-    private final boolean readOnly;
 
     /**
      * Replaced by {@link #reset()}, which restarts the process rather than reusing it. Null while
@@ -57,7 +57,6 @@ final class Session {
         this.runnerJar = runnerJar;
         this.minecraftProtocol = minecraftProtocol;
         this.serverInfo = agent.call("server_info", AgentClient.arguments());
-        this.readOnly = serverInfo.path("readOnly").asBoolean(true);
         launchBots();
     }
 
@@ -109,12 +108,21 @@ final class Session {
         }
     }
 
-    boolean readOnly() {
-        return readOnly;
+    String whyReadOnly() {
+        JsonNode readOnly;
+        try {
+            readOnly = agent.call("server_info", AgentClient.arguments()).path("readOnly");
+        } catch (RuntimeException e) {
+            return UNKNOWN_MODE + "asking it failed: " + e.getMessage();
+        }
+        if (!readOnly.isBoolean()) {
+            return UNKNOWN_MODE + "its server_info has no 'readOnly'.";
+        }
+        return readOnly.asBoolean() ? ScenarioRunner.READ_ONLY : null;
     }
 
     ScenarioRunner runner(ClientSteps clients) {
-        return new ScenarioRunner(this::bots, agent, clients, readOnly);
+        return new ScenarioRunner(this::bots, agent, clients, whyReadOnly());
     }
 
     String describe() {

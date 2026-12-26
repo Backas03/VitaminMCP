@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.contract.ResponseBudget;
@@ -27,7 +29,9 @@ final class ClientReport {
     private static final int MAX_REASON = 500;
     private static final int MAX_MESSAGE = 2_000;
     private static final int MAX_THROWN = 4_000;
-    private static final int SHORT_LINE = 300;
+    private static final int SHORT_LINE = 1_000;
+    private static final int LISTS_BYTES = 10 * 1024;
+    private static final int PACKS_BYTES = LISTS_BYTES / 2;
     private static final int EXCERPT_LINE = 500;
     private static final int EXCERPT_BYTES = 8 * 1024;
 
@@ -35,7 +39,7 @@ final class ClientReport {
     }
 
     static String printable(String text, int most) {
-        return clean(text, most, UNPRINTABLE);
+        return text == null ? null : first(UNPRINTABLE.matcher(text).replaceAll(""), most);
     }
 
     static ObjectNode state(ObjectNode about, ClientState state) {
@@ -54,39 +58,34 @@ final class ClientReport {
         return fewerSlots != null ? fewerSlots : state(about, state, 0, SHORT_TEXT, 0);
     }
 
-    static ObjectNode diagnostics(ObjectNode about, ClientDiagnostics found) {
+    static ObjectNode diagnostics(
+            ObjectNode about, ClientDiagnostics found, boolean readingOn) {
         int lines = found.log().items().size();
-        int problems = found.problems().size();
-        int packs = found.packs().size();
-        ObjectNode whole = diagnostics(about, found, lines, MAX_MESSAGE, problems, packs);
+        ObjectNode whole = diagnostics(about, found, readingOn, lines, MAX_MESSAGE);
         if (fits(whole)) {
             return whole;
         }
         ObjectNode fewerLines = largest(1, lines - 1,
-                kept -> diagnostics(about, found, kept, MAX_MESSAGE, problems, packs));
+                kept -> diagnostics(about, found, readingOn, kept, MAX_MESSAGE));
         if (fewerLines != null) {
             return fewerLines;
         }
-        int one = Math.min(1, lines);
-        ObjectNode fewerProblems = largest(0, problems,
-                kept -> diagnostics(about, found, one, SHORT_LINE, kept, packs));
-        if (fewerProblems != null) {
-            return fewerProblems;
-        }
-        ObjectNode fewerPacks = largest(0, packs,
-                kept -> diagnostics(about, found, one, SHORT_LINE, 0, kept));
-        return fewerPacks != null
-                ? fewerPacks
-                : diagnostics(about, found, one, SHORT_LINE, 0, 0);
+        ObjectNode shorterLines = largest(1, lines,
+                kept -> diagnostics(about, found, readingOn, kept, SHORT_LINE));
+        return shorterLines != null
+                ? shorterLines
+                : diagnostics(about, found, readingOn, Math.min(1, lines), SHORT_LINE);
     }
 
-    static String excerpt(ClientDiagnostics.Log log) {
+    static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread) {
         ArrayNode kept = MAPPER.createArrayNode();
+        Set<String> cut = new LinkedHashSet<>();
         int bytes = 0;
-        for (ClientDiagnostics.LogLine line : log.items()) {
-            ObjectNode entry = (ObjectNode) clean("", MAPPER.valueToTree(line), MAX_TEXT);
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            Set<String> cutHere = new LinkedHashSet<>();
+            ObjectNode entry = (ObjectNode) clean(
+                    "", MAPPER.valueToTree(lines.get(i)), MAX_TEXT, EXCERPT_LINE, cutHere);
             entry.remove("sequence");
-            cutLine(entry, EXCERPT_LINE);
             if (entry.path("thrown").isNull()) {
                 entry.remove("thrown");
             }
@@ -94,25 +93,31 @@ final class ClientReport {
             if (bytes > EXCERPT_BYTES) {
                 break;
             }
-            kept.add(entry);
+            kept.insert(0, entry);
+            cut.addAll(cutHere);
         }
-        return kept + (kept.size() < log.items().size() || log.truncated()
-                ? " and more, which client_inspect what='diagnostics' reads" : "");
+        int leftOut = lines.size() - kept.size();
+        return kept
+                + (cut.isEmpty() ? "" : " (shortened: " + String.join(", ", cut) + ")")
+                + (leftOut == 0 ? "" : " (left out " + leftOut + " earlier lines; "
+                        + readWith(new ClientLogCursor(client, lines.get(0).sequence())) + ")")
+                + (unread == null ? "" : " (there was no time for the lines after these; "
+                        + readWith(unread) + ")");
+    }
+
+    private static String readWith(Object cursor) {
+        return "client_inspect what='diagnostics' cursor='" + cursor + "' reads them";
     }
 
     private static ObjectNode state(
             ObjectNode about, ClientState state, int tooltipLines, int text, int slots) {
-        ObjectNode read = (ObjectNode) clean("", MAPPER.valueToTree(state), text);
-        List<String> shortened = new ArrayList<>();
+        ObjectNode read = MAPPER.valueToTree(state);
+        Set<String> shortened = new LinkedHashSet<>();
+        JsonNode listed = read.path("screen").path("slots");
         if (tooltipLines < ClientState.MOST_TOOLTIP_LINES) {
-            read.path("screen").path("slots").forEach(slot ->
-                    keep(slot.path("item").path("tooltip"), tooltipLines));
+            listed.forEach(slot -> keep(slot.path("item").path("tooltip"), tooltipLines));
             shortened.add("tooltips to " + tooltipLines + " lines each");
         }
-        if (text < MAX_TEXT) {
-            shortened.add("names and texts to " + text + " characters");
-        }
-        JsonNode listed = read.path("screen").path("slots");
         if (slots < listed.size()) {
             shortened.add("slots to the first " + slots + " of " + listed.size());
             keep(listed, slots);
@@ -120,13 +125,35 @@ final class ClientReport {
         if (!shortened.isEmpty() && read.path("screen") instanceof ObjectNode screen) {
             screen.put("truncated", true);
         }
+        clean("", read, text, MAX_MESSAGE, shortened);
         return answer(about, read, shortened);
     }
 
-    private static ObjectNode diagnostics(ObjectNode about, ClientDiagnostics found, int lines,
-            int lineText, int problems, int packs) {
-        ObjectNode read = (ObjectNode) clean("", MAPPER.valueToTree(found), MAX_TEXT);
-        List<String> shortened = new ArrayList<>();
+    private static ObjectNode diagnostics(ObjectNode about, ClientDiagnostics found,
+            boolean readingOn, int lines, int lineText) {
+        ObjectNode read = MAPPER.valueToTree(found);
+        ObjectNode header = about.deepCopy();
+        Set<String> shortened = new LinkedHashSet<>();
+        JsonNode packs = read.remove("packs");
+        JsonNode problems = read.remove("problems");
+        if (readingOn) {
+            header.put("packCount", packs.size());
+            header.put("problemCount", problems.size()
+                    + read.remove("problemsDropped").asLong());
+            if (!packs.isEmpty() || !problems.isEmpty()) {
+                shortened.add("packs and problems to their number; leave out cursor to read them");
+            }
+        } else {
+            ArrayNode packsKept = fitting("packs", packs, PACKS_BYTES, shortened);
+            ArrayNode problemsKept = fitting(
+                    "problems", problems, LISTS_BYTES - size(packsKept), shortened);
+            header.set("packs", packsKept);
+            header.set("problems", problemsKept);
+            if (problemsKept.size() < problems.size()) {
+                read.put("problemsDropped", read.path("problemsDropped").asLong()
+                        + problems.size() - problemsKept.size());
+            }
+        }
         ObjectNode log = (ObjectNode) read.path("log");
         List<ClientDiagnostics.LogLine> items = found.log().items();
         if (lines < items.size()) {
@@ -137,24 +164,31 @@ final class ClientReport {
                     about.path("client").asText(), items.get(lines).sequence()).toString());
             log.put("truncated", true);
         }
-        if (lineText < MAX_MESSAGE && lines > 0) {
-            shortened.add("log texts to " + lineText + " characters");
-            log.path("items").forEach(line -> cutLine((ObjectNode) line, lineText));
-        }
-        if (problems < found.problems().size()) {
-            shortened.add("problems to the first " + problems + " of " + found.problems().size());
-            keep(read.path("problems"), problems);
-            read.put("problemsDropped",
-                    found.problemsDropped() + found.problems().size() - problems);
-        }
-        if (packs < found.packs().size()) {
-            shortened.add("packs to the first " + packs + " of " + found.packs().size());
-            keep(read.path("packs"), packs);
-        }
-        return answer(about, read, shortened);
+        clean("", read, MAX_TEXT, lineText, shortened);
+        return answer(header, read, shortened);
     }
 
-    private static ObjectNode answer(ObjectNode about, ObjectNode read, List<String> shortened) {
+    private static ArrayNode fitting(
+            String name, JsonNode list, int bytes, Set<String> shortened) {
+        ArrayNode kept = MAPPER.createArrayNode();
+        int used = size(kept);
+        for (JsonNode entry : list) {
+            Set<String> cut = new LinkedHashSet<>();
+            JsonNode cleaned = clean("", entry, MAX_TEXT, MAX_MESSAGE, cut);
+            used += size(cleaned) + 1;
+            if (used > bytes) {
+                shortened.add(name + " to the first " + kept.size() + ", leaving out "
+                        + (list.size() - kept.size()));
+                break;
+            }
+            kept.add(cleaned);
+            shortened.addAll(cut);
+        }
+        return kept;
+    }
+
+    private static ObjectNode answer(
+            ObjectNode about, ObjectNode read, Set<String> shortened) {
         ObjectNode result = about.deepCopy();
         read.fields().forEachRemaining(field -> {
             if (!result.has(field.getKey())) {
@@ -176,43 +210,40 @@ final class ClientReport {
         }
     }
 
-    private static void cutLine(ObjectNode line, int most) {
-        for (String field : List.of("message", "thrown")) {
-            line.put(field, clean(line.path(field).asText(null), most, UNPRINTABLE_IN_LINES));
-        }
-    }
-
-    private static JsonNode clean(String name, JsonNode node, int text) {
+    private static JsonNode clean(
+            String name, JsonNode node, int text, int line, Set<String> cut) {
         if (node instanceof ObjectNode object) {
-            object.fieldNames().forEachRemaining(
-                    field -> object.set(field, clean(field, object.get(field), text)));
+            object.fieldNames().forEachRemaining(field ->
+                    object.set(field, clean(field, object.get(field), text, line, cut)));
         } else if (node instanceof ArrayNode array) {
             for (int i = 0; i < array.size(); i++) {
-                array.set(i, clean(name, array.get(i), text));
+                array.set(i, clean(name, array.get(i), text, line, cut));
             }
         } else if (node.isTextual()) {
-            String said = node.asText();
-            return MAPPER.getNodeFactory().textNode(switch (name) {
-                case "message" -> clean(said, MAX_MESSAGE, UNPRINTABLE_IN_LINES);
-                case "thrown" -> clean(said, MAX_THROWN, UNPRINTABLE_IN_LINES);
-                case "detail", "failure", "disconnect" ->
-                        clean(said, MAX_REASON, UNPRINTABLE_IN_LINES);
-                case "url" -> printable(said, MAX_REASON);
-                case "id", "type", "dimension", "nextCursor" -> printable(said, MAX_TEXT);
-                default -> printable(said, text);
-            });
+            boolean inLines = List.of("message", "thrown", "detail", "failure", "disconnect")
+                    .contains(name);
+            int most = switch (name) {
+                case "message" -> line;
+                case "thrown" -> line == MAX_MESSAGE ? MAX_THROWN : line;
+                case "detail", "failure", "disconnect", "url" -> MAX_REASON;
+                case "id", "type", "dimension", "nextCursor" -> MAX_TEXT;
+                default -> text;
+            };
+            String visible = (inLines ? UNPRINTABLE_IN_LINES : UNPRINTABLE)
+                    .matcher(node.asText()).replaceAll("");
+            String kept = first(visible, most);
+            if (kept.length() < visible.length()) {
+                cut.add("'" + name + "' to " + most + " characters");
+            }
+            return MAPPER.getNodeFactory().textNode(kept);
         }
         return node;
     }
 
-    private static String clean(String text, int most, Pattern unwanted) {
-        if (text == null) {
-            return null;
-        }
-        String clean = unwanted.matcher(text).replaceAll("");
-        return clean.codePointCount(0, clean.length()) <= most
-                ? clean
-                : clean.substring(0, clean.offsetByCodePoints(0, most));
+    private static String first(String text, int most) {
+        return text.codePointCount(0, text.length()) <= most
+                ? text
+                : text.substring(0, text.offsetByCodePoints(0, most));
     }
 
     private static ObjectNode largest(int least, int most, IntFunction<ObjectNode> cut) {

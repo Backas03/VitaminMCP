@@ -27,7 +27,8 @@ final class ShotImage {
     record Region(int x, int y, int width, int height) {
     }
 
-    record Shown(byte[] png, int width, int height, Region region, double scale) {
+    record Shown(byte[] png, int width, int height, Region region, double scale,
+            int unnumbered) {
     }
 
     static void headless() {
@@ -77,7 +78,7 @@ final class ShotImage {
         boolean whole = region.width() == original.getWidth()
                 && region.height() == original.getHeight();
         if (whole && longest <= MAX_SIDE && slots.isEmpty()) {
-            return new Shown(png, region.width(), region.height(), region, 1.0);
+            return new Shown(png, region.width(), region.height(), region, 1.0, 0);
         }
         double scale = Math.min(1.0, (double) MAX_SIDE / longest);
         int width = Math.max(1, (int) Math.round(region.width() * scale));
@@ -85,8 +86,8 @@ final class ShotImage {
         BufferedImage image = resize(
                 original.getSubimage(region.x(), region.y(), region.width(), region.height()),
                 width, height);
-        SlotNumbers.draw(image, region, slots);
-        return new Shown(encode(image), width, height, region, scale);
+        int unnumbered = SlotNumbers.draw(image, region, slots);
+        return new Shown(encode(image), width, height, region, scale, unnumbered);
     }
 
     private static BufferedImage resize(BufferedImage source, int width, int height) {
