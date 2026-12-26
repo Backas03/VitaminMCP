@@ -25,15 +25,21 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -65,6 +71,7 @@ class ClientToolsTest {
     private volatile String refusal;
     private volatile int helloStatus = 200;
     private volatile Runnable duringShot = () -> { };
+    private volatile LongSupplier shotVisit;
     private final CountDownLatch release = new CountDownLatch(1);
 
     @BeforeEach
@@ -501,31 +508,154 @@ class ClientToolsTest {
     }
 
     @Test
-    void aNamedSessionIsTheOnlyAgentAsked() throws IOException {
+    void theOtherAgentsAreAskedOnlyOnceTheNamedOneHasThePlayer() throws IOException {
         VitaminMcpServer server = server(true);
         mod(FIRST, hello(FIRST), 4, 4);
         AtomicInteger other = new AtomicInteger();
-        startSession(server, "a", agent(), 25565);
+        AtomicBoolean here = new AtomicBoolean();
+        startSession(server, "a", agent(here::get), 25565);
         startSession(server, "b", agent(() -> {
             other.incrementAndGet();
             return false;
         }), 25566);
+        ObjectNode arguments = MAPPER.createObjectNode().put("session", "a");
 
-        assertEquals("a", text(call(server, "client_inspect",
-                MAPPER.createObjectNode().put("session", "a"))).path("session").asText());
-
+        assertRefused(call(server, "client_inspect", arguments), "no_client", "session 'a'");
         assertEquals(0, other.get());
+
+        here.set(true);
+        assertEquals("a", text(call(server, "client_inspect", arguments))
+                .path("session").asText());
+        assertTrue(other.get() > 0);
     }
 
     @Test
-    void aNamedSessionAwayFromTheClientsAddressIsCheckedAgainstTheOneThere() throws IOException {
+    void aNamedSessionThatStillListsAPlayerWhoHasMovedOnGetsNoPicture() throws IOException {
+        for (int connected : new int[] {25577, 25566}) {
+            VitaminMcpServer server = server(true);
+            ObjectNode hello = hello(FIRST);
+            ((ObjectNode) hello.path("server")).put("connected", "127.0.0.1:" + connected);
+            mod(FIRST, hello, 4, 4);
+            startSession(server, "a", agent(), 25565);
+            startSession(server, "b", agent(), 25566);
+            calls.clear();
+
+            JsonNode refused = call(server, "client_inspect",
+                    MAPPER.createObjectNode().put("session", "a"));
+            JsonNode chosen = text(call(server, "client_inspect",
+                    MAPPER.createObjectNode().put("client", FIRST).put("session", "a")));
+
+            assertRefused(refused,
+                    connected == 25566 ? "no_client" : "ambiguous_client", "Clients:");
+            assertEquals(connected == 25566 ? "b" : "", chosen.path("session").asText(""));
+            assertEquals(1, calls.stream().filter("screenshot"::equals).count());
+            server.close();
+        }
+    }
+
+    @Test
+    void aVisitElsewhereBetweenTwoHellosIsTakenAgain() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "a", agent(), 25565);
+        AtomicInteger shots = new AtomicInteger();
+        shotVisit = () -> shots.incrementAndGet() == 1 ? 4 : 5;
+        duringShot = () -> hello.put("visit", 5);
+
+        JsonNode text = text(call(server, "client_inspect", MAPPER.createObjectNode()));
+
+        assertEquals(2, shots.get());
+        assertEquals("a", text.path("session").asText());
+        try (Stream<Path> files = Files.list(Path.of(text.path("file").asText()).getParent())) {
+            assertEquals(2, files.count());
+        }
+    }
+
+    @Test
+    void aClientThatKeepsVisitingElsewhereGetsNoPictureSaved() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "a", agent(), 25565);
+        AtomicLong visit = new AtomicLong(3);
+        shotVisit = () -> visit.get() + 1;
+        duringShot = () -> hello.put("visit", visit.addAndGet(2));
+
+        JsonNode refused = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertRefused(refused, "client_moved", "visit number");
+        assertFalse(Files.exists(home.resolve(".vitaminmcp").resolve("shots")));
+    }
+
+    @Test
+    void anAgentThatCouldNotBeAskedIsSaidBesideAChosenClientsPicture() throws IOException {
         VitaminMcpServer server = server(true);
         mod(FIRST, hello(FIRST), 4, 4);
-        startSession(server, "a", agent(), 25566);
-        startSession(server, "b", agent(), 25565);
+        startSession(server, "a", agent(() -> {
+            throw new IllegalStateException("database is down");
+        }), 25565);
 
-        assertRefused(call(server, "client_inspect",
-                MAPPER.createObjectNode().put("session", "a")), "no_client", "session 'a'");
+        JsonNode text = text(call(server, "client_inspect",
+                MAPPER.createObjectNode().put("client", FIRST).put("session", "a")));
+
+        assertTrue(text.path("session").isNull());
+        assertTrue(text.path("couldNotAsk").path("a").asText().contains("database is down"),
+                text.toString());
+    }
+
+    @Test
+    void aShotIsThrownAwayWhenTheClientIsThenOnADisallowedServer() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        duringShot = () -> {
+            hello.putNull("player");
+            hello.putObject("server").putNull("typed").putNull("connected")
+                    .put("allowed", false);
+        };
+
+        JsonNode refused = call(server, "client_inspect",
+                MAPPER.createObjectNode().put("client", FIRST));
+
+        assertRefused(refused, "server_not_allowed", "thrown away");
+        assertEquals(1, refused.path("content").size());
+        assertFalse(Files.exists(home.resolve(".vitaminmcp").resolve("shots")));
+    }
+
+    @Test
+    void anUnreadableHandshakeFolderIsNotCalledNoClient() throws Exception {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        int agent = agent();
+
+        try (AutoCloseable locked = unreadable(ClientHandshake.directory())) {
+            assertNotNull(locked);
+            for (ObjectNode arguments : List.of(MAPPER.createObjectNode(),
+                    MAPPER.createObjectNode().put("client", FIRST))) {
+                JsonNode refused = call(server, "client_inspect", arguments);
+
+                assertRefused(refused, "no_client", "run this server as the same user");
+                assertFalse(refused.toString().contains("is running on this machine"),
+                        refused.toString());
+            }
+            JsonNode started = startSession(server, "lobby", agent, 25565);
+            assertTrue(started.path("clientsNote").asText().contains("not permitted"),
+                    started.toString());
+        }
+    }
+
+    private static AutoCloseable unreadable(Path directory) throws IOException {
+        if (directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Set<PosixFilePermission> before = Files.getPosixFilePermissions(directory);
+            Files.setPosixFilePermissions(directory, Set.of());
+            return () -> Files.setPosixFilePermissions(directory, before);
+        }
+        AclFileAttributeView view =
+                Files.getFileAttributeView(directory, AclFileAttributeView.class);
+        List<AclEntry> before = view.getAcl();
+        view.setAcl(List.of());
+        return () -> view.setAcl(before);
     }
 
     @Test
@@ -725,6 +855,9 @@ class ClientToolsTest {
             if (status == 200) {
                 ObjectNode body = (ObjectNode) MAPPER.readTree(answer);
                 body.put("phase", hello.path("phase").asText());
+                body.put("visit", shotVisit == null
+                        ? hello.path("visit").asLong()
+                        : shotVisit.getAsLong());
                 sent = MAPPER.writeValueAsBytes(body);
             }
             duringShot.run();

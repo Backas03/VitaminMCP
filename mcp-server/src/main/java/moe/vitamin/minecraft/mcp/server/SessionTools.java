@@ -315,7 +315,7 @@ final class SessionTools {
         result.set("agentTools", started.agent().listTools());
         result.set("sessions", roster());
         if (clients != null) {
-            result.set("clients", clients.roster());
+            clients.listInto(result);
         }
         return result;
     }
