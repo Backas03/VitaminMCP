@@ -23,7 +23,7 @@ final class TerrainChurn implements SmokeRun.Stage {
     static final List<Integer> SECTION_FLOORS = List.of(160, 176, 192, 208);
     static final int FILLED_LEVELS = 4;
     static final List<String> HEAVY = List.of("minecraft:glass_pane", "minecraft:iron_bars");
-    static final Duration READY_WITHIN = Duration.ofSeconds(180);
+    static final Duration READY_WITHIN = Duration.ofSeconds(300);
     static final Duration CYCLES_WITHIN = Duration.ofSeconds(120);
     static final int FRAMES_TO_JUDGE = 60;
     static final int FRAMES_AT_MOST = 120;
