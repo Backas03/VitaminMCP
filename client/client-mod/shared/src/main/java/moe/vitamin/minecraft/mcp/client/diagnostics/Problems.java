@@ -61,12 +61,8 @@ final class Problems {
         } else if (found.size() < MOST_KEPT) {
             found.put(key, new Found(on, new Problem(kind, subject, detail, 1)));
         } else if (on.visible()) {
-            drop(source);
+            dropped.merge(source, 1L, Long::sum);
         }
-    }
-
-    synchronized void drop(Source source) {
-        dropped.merge(source, 1L, Long::sum);
     }
 
     synchronized void addOnce(Source source, String kind, String subject, String detail, Stay on) {

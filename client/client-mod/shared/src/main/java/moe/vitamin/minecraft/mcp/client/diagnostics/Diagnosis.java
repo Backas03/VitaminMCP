@@ -2,12 +2,9 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.util.BitSet;
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -31,28 +28,21 @@ public final class Diagnosis {
     private static final int MOST_TRACE_LINES = 20;
     private static final int MOST_REASON_LINES = 20;
     private static final int NO_CHARACTER = -1;
-    private static final int MOST_OTHERS = 1 << 20;
 
-    private record Sight(String kind, Object id, int character) {
-    }
-
-    private record Drawn(Set<Sight> kept, BitSet others) {
-        Drawn() {
-            this(new HashSet<>(), new BitSet());
-        }
+    private record Sight(Source source, String kind, Object id, int character) {
     }
 
     private final Problems problems = new Problems();
     private final ServerPacks packs = new ServerPacks();
     private final Set<Object> missingFonts =
             Collections.synchronizedSet(Collections.newSetFromMap(new Newest<>(MOST_FONTS)));
-    private final Map<Source, Drawn> drawn = new EnumMap<>(Source.class);
+    private final Set<Sight> seen = new HashSet<>();
     private final Supplier<Stay> here;
     private final PrivateFolders folders;
     private final GameLog log;
 
     private volatile Stay reloadedOn = Stay.LOCAL;
-    private Stay drawnOn = Stay.LOCAL;
+    private Stay seenOn = Stay.LOCAL;
 
     public Diagnosis(String instanceId, Supplier<Stay> here, PrivateFolders folders) {
         this.log = new GameLog(instanceId);
@@ -72,8 +62,8 @@ public final class Diagnosis {
         Stay now = here.get();
         reloadedOn = withPacksOfThisPlace ? new Stay(now.number(), now.visit(), false) : Stay.LOCAL;
         problems.clear();
-        synchronized (drawn) {
-            drawn.clear();
+        synchronized (seen) {
+            seen.clear();
         }
     }
 
@@ -88,8 +78,8 @@ public final class Diagnosis {
 
     private void forget(Source source) {
         problems.clear(source);
-        synchronized (drawn) {
-            drawn.remove(source);
+        synchronized (seen) {
+            seen.removeIf(sight -> sight.source == source);
         }
     }
 
@@ -122,31 +112,19 @@ public final class Diagnosis {
 
     private void drawn(Source source, String kind, Object id, int character, String detail) {
         Stay now = here.get();
-        Sight sight = new Sight(kind, id, character);
-        synchronized (drawn) {
-            if (now.visit() != drawnOn.visit() || now.local() != drawnOn.local()) {
-                drawn.clear();
-                drawnOn = now;
-            }
-            Drawn before = drawn.computeIfAbsent(source, unused -> new Drawn());
-            if (before.kept.contains(sight)) {
-                return;
-            }
-            if (before.kept.size() == Problems.MOST_KEPT) {
-                countOnce(source, sight, before.others, now);
-                return;
-            }
-            before.kept.add(sight);
+        if (firstSeen(now, new Sight(source, kind, id, character))) {
+            String subject = character == NO_CHARACTER ? id.toString() : id + String.format(" U+%04X", character);
+            problems.addOnce(source, kind, text(subject), detail, now);
         }
-        String subject = character == NO_CHARACTER ? id.toString() : id + String.format(" U+%04X", character);
-        problems.addOnce(source, kind, text(subject), detail, now);
     }
 
-    private void countOnce(Source source, Sight sight, BitSet counted, Stay on) {
-        int place = sight.hashCode() & (MOST_OTHERS - 1);
-        if (on.visible() && !counted.get(place)) {
-            counted.set(place);
-            problems.drop(source);
+    private boolean firstSeen(Stay now, Sight sight) {
+        synchronized (seen) {
+            if (now.visit() != seenOn.visit() || now.local() != seenOn.local()) {
+                seen.clear();
+                seenOn = now;
+            }
+            return seen.size() < Problems.MOST_KEPT && seen.add(sight);
         }
     }
 
