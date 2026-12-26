@@ -530,16 +530,25 @@ class ScenarioToolTest {
     }
 
     @Test
-    void aScenarioKeepsTheModeItStartedWith() throws Exception {
+    void aScenarioStopsWritingOnceTheAgentTurnsReadOnly() throws Exception {
         VitaminMcpServer server = server(true);
         StandInAgent agent = agent();
         start(server, agent, home.resolve("no-runner"));
         StandInMod mod = mod(StandInMod.FIRST);
         mod.during = path -> agent.readOnly = true;
         String scenario = "[{\"action\":\"client_settled\"},"
+                + "{\"action\":\"assert_player\",\"player\":\"Backas\"},"
                 + "{\"action\":\"console\",\"command\":\"say hi\"}]";
+        agent.calls.clear();
 
-        assertTrue(text(run(server, scenario)).path("passed").asBoolean());
+        JsonNode stopped = run(server, scenario);
+
+        assertEquals(3, text(stopped).path("steps").size(), stopped.toString());
+        assertTrue(failure(stopped).contains("running read-only"), stopped.toString());
+        assertTrue(failure(stopped).endsWith("Step 3 ('console') was not run; the steps before "
+                + "it were."), stopped.toString());
+        assertFalse(agent.asked("command_exec"));
+        assertEquals(5, agent.calls.stream().filter("server_info {}"::equals).count());
         assertTrue(run(server, scenario).path("isError").asBoolean());
     }
 

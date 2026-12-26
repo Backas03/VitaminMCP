@@ -11,9 +11,6 @@ import moe.vitamin.minecraft.mcp.testkit.ScenarioRunner;
 /** One connected server: its agent, and the bots on it when bots can join. */
 final class Session {
 
-    private static final String UNKNOWN_MODE = "Bot actions are unavailable: the agent did not "
-            + "say whether it still allows them, so they are refused until it does; ";
-
     private final String host;
     private final int port;
     private final AgentClient agent;
@@ -109,16 +106,12 @@ final class Session {
     }
 
     String whyReadOnly() {
-        JsonNode readOnly;
         try {
-            readOnly = agent.call("server_info", AgentClient.arguments()).path("readOnly");
+            return ScenarioRunner.whyReadOnly(
+                    agent.call("server_info", AgentClient.arguments()));
         } catch (RuntimeException e) {
-            return UNKNOWN_MODE + "asking it failed: " + e.getMessage();
+            return ScenarioRunner.whyReadOnly(e);
         }
-        if (!readOnly.isBoolean()) {
-            return UNKNOWN_MODE + "its server_info has no 'readOnly'.";
-        }
-        return readOnly.asBoolean() ? ScenarioRunner.READ_ONLY : null;
     }
 
     ScenarioRunner runner(ClientSteps clients) {
