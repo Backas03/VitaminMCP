@@ -16,7 +16,8 @@ final class GameObjects {
     }
 
     static Component endlessText() {
-        Component text = Component.literal("a");
+        Component text = Component.translatableWithFallback(
+                "vitaminmcp.slow", "%1$s".repeat(100) + "a", Component.empty());
         for (int i = 0; i < 60; i++) {
             text = Component.translatableWithFallback("vitaminmcp.twice", "%1$s%1$s", text);
         }
