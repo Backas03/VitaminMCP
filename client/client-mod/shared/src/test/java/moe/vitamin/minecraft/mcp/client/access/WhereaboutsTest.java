@@ -155,11 +155,14 @@ class WhereaboutsTest {
     }
 
     @Test
-    void callsASingleplayerWorldLocal() {
-        whereabouts.opened(FakeWire.inMemory());
+    void showsNothingOfASingleplayerWorldElsewhere() {
+        FakeWire world = FakeWire.inMemory();
+        whereabouts.opened(world);
         look(ScreenKind.OTHER, true);
-        assertTrue(whereabouts.stay().local());
-        assertFalse(whereabouts.stay().allowed());
+        assertFalse(whereabouts.stay().visible());
+        world.open = false;
+        look(ScreenKind.MENU, false);
+        assertTrue(whereabouts.stay().visible());
     }
 
     @Test

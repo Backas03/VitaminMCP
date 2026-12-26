@@ -20,8 +20,8 @@ abstract class ReloadMixin {
             ResourceLoadStateTracker.ReloadReason reason, List<PackResources> packs, CallbackInfo callback) {
         ClientControl control = ClientControl.active();
         if (control != null) {
-            control.diagnosis().reloadStarted(
-                    packs.stream().anyMatch(pack -> pack.location().source() == PackSource.SERVER));
+            control.diagnosis().reloadStarted(packs.stream().map(pack -> pack.location().source())
+                    .anyMatch(source -> source == PackSource.SERVER || source == PackSource.WORLD));
         }
     }
 

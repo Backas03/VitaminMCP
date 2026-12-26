@@ -12,6 +12,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -29,14 +31,23 @@ import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
+import moe.vitamin.minecraft.mcp.client.capture.Sighting;
+import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.ResourceLoadStateTracker;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackResources;
+import net.minecraft.server.packs.repository.PackSource;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -46,6 +57,7 @@ import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 class ClientControlTest {
 
@@ -121,6 +133,30 @@ class ClientControlTest {
             }));
             assertEquals(expected, taken.get());
         }
+    }
+
+    @Test
+    void keepsTheProblemsOfAWorldsOwnPackInThatWorld() throws Exception {
+        ClientControl.start(false);
+        assertEquals(List.of("marker:models/item/coin.json"), brokenAfterReloadOf(PackSource.DEFAULT));
+        assertEquals(List.of("marker:models/item/coin.json"), brokenAfterReloadOf(PackSource.BUILT_IN));
+        assertEquals(List.of(), brokenAfterReloadOf(PackSource.WORLD));
+        assertEquals(List.of(), brokenAfterReloadOf(PackSource.SERVER));
+    }
+
+    private static List<String> brokenAfterReloadOf(PackSource source) {
+        PackLocationInfo location = new PackLocationInfo("test", Component.literal("test"), source, Optional.empty());
+        PackResources pack = (PackResources) Proxy.newProxyInstance(PackResources.class.getClassLoader(),
+                new Class<?>[] {PackResources.class},
+                (self, method, arguments) -> method.getName().equals("location") ? location : "test");
+        new ResourceLoadStateTracker().startReload(ResourceLoadStateTracker.ReloadReason.MANUAL, List.of(pack));
+        LoggerFactory.getLogger("game").error("Failed to load model {}", "marker:models/item/coin.json",
+                new IllegalStateException("not in " + System.getProperty("user.home")));
+        GameState state = new GameState(false, null, false, false, false, false, null, null, 1, "gpu");
+        List<ClientDiagnostics.Problem> problems = ClientControl.active().diagnosis().read(
+                new Sighting(state, Place.STARTING, false, 0), null, DiagnosticsQuery.latest(), null).problems();
+        problems.forEach(problem -> assertEquals("not in ~", problem.detail()));
+        return problems.stream().map(ClientDiagnostics.Problem::subject).toList();
     }
 
     @Test

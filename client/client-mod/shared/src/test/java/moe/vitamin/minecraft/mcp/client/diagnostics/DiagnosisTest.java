@@ -293,6 +293,21 @@ class DiagnosisTest {
     }
 
     @Test
+    void leavesTheProblemsOfASingleplayerWorldThere() {
+        here = Stay.LOCAL;
+        diagnosis.reloadStarted(false);
+        here = new Stay(1, null, false);
+        GAME.error("Failed to load model {}", "marker:models/item/coin.json", new IllegalStateException("broken"));
+        diagnosis.itemModelMissing("world:gem");
+        diagnosis.fontMissing("world:lost");
+        diagnosis.glyphMissing("world:icons", 0xE001);
+        here = allowed;
+        assertEquals(List.of("marker:models/item/coin.json"), subjects());
+        diagnosis.glyphMissing("world:icons", 0xE001);
+        assertEquals(List.of("marker:models/item/coin.json", "world:icons U+E001"), subjects());
+    }
+
+    @Test
     void holdsTheLogBackUntilTheNameOfTheServerIsKnown() {
         here = Visits.on(4, Visit.Access.LOOKING_UP);
         GAME.info("Connected");
