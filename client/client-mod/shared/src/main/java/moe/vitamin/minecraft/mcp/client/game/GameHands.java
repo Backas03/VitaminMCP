@@ -104,7 +104,7 @@ public final class GameHands implements Hands {
     @Override
     public boolean ready() {
         LocalPlayer player = Minecraft.getInstance().player;
-        return player != null && GameRules.loaded(player);
+        return player != null && JoinedWorld.loaded(player);
     }
 
     @Override

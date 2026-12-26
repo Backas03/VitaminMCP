@@ -1,6 +1,5 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DirectJoinServerScreen;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
@@ -15,10 +14,6 @@ public final class GameWindow {
 
     static long handle() {
         return Minecraft.getInstance().getWindow().handle();
-    }
-
-    public static String renderer() {
-        return RenderSystem.getDevice().getRenderer();
     }
 
     public static boolean focused() {

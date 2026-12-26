@@ -43,6 +43,7 @@ import moe.vitamin.minecraft.mcp.client.game.CursorGrab;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameHands;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
+import moe.vitamin.minecraft.mcp.client.game.GraphicsCard;
 import moe.vitamin.minecraft.mcp.client.game.Png;
 import moe.vitamin.minecraft.mcp.client.game.ScreenReader;
 import moe.vitamin.minecraft.mcp.client.game.ServerLink;
@@ -244,7 +245,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private GameState observe(boolean terrainReady) {
         Minecraft minecraft = Minecraft.getInstance();
         if (renderer == null) {
-            renderer = GameWindow.renderer();
+            renderer = GraphicsCard.name();
         }
         return new GameState(
                 minecraft.level != null && minecraft.player != null,

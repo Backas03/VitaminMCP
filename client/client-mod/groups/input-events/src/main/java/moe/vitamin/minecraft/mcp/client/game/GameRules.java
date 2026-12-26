@@ -19,10 +19,6 @@ final class GameRules {
     private GameRules() {
     }
 
-    static boolean loaded(LocalPlayer player) {
-        return player.connection.hasClientLoaded();
-    }
-
     static String controlKey() {
         return "key.keyboard.left.control";
     }

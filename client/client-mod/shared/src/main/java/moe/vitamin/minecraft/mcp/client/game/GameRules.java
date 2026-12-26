@@ -3,17 +3,12 @@ package moe.vitamin.minecraft.mcp.client.game;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.ToggleKeyMapping;
-import net.minecraft.client.player.LocalPlayer;
 
 final class GameRules {
 
     static final Class<?>[] TYPED = {char.class, int.class};
 
     private GameRules() {
-    }
-
-    static boolean loaded(LocalPlayer player) {
-        return player.hasClientLoaded();
     }
 
     static String controlKey() {
