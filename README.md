@@ -170,8 +170,12 @@ Optional, for screenshots of what a player really sees. Install Fabric Loader 0.
 [latest release](https://github.com/Backas03/VitaminMCP/releases/latest) into the game's `mods/`
 folder, start the game and join your server. Then ask for a screenshot.
 
-The mod shows only servers on this computer until you add others, and nothing can press a key until
-you set `control=true`. **Read
+At first the mod shows only servers whose address is this computer. **A server behind an SSH tunnel has
+that address too, a production server included.** If you use tunnels, set
+`allowed-servers=localhost:25565`, with the port of your test server, in
+`config/vitaminmcp-client.properties` in the game folder.
+
+Nothing can press a key until you set `control=true` there. **Read
 [the warnings](INSTALL.md#let-it-control-the-game) before you do.** The whole way, and what to do when
 attaching is refused, is in
 [INSTALL.md](INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots).

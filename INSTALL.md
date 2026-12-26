@@ -370,17 +370,21 @@ scenario, is in [docs/usage.md](docs/usage.md#b-3-looking-through-a-real-client)
 | | Default |
 |---|---|
 | Screen, HUD, game log, resource pack status | readable, on allowed servers only |
-| Allowed servers | this computer: `localhost`, `127.0.0.1` and `[::1]`, on every port |
+| Allowed servers | `localhost`, `127.0.0.1` and `[::1]`, on every port. **That includes every server you join through an SSH tunnel or a proxy on this computer, a production server too** |
 | Title screen, server list, singleplayer | never readable |
 | Keys, clicks, typing, turning the player | off |
 | Connections to the mod | from this computer only, with the token |
 
+**If you use a tunnel, name the ports before you join through it.** Set
+`allowed-servers=localhost:25565`, with the port of your test server, as described next. Every other
+port is then out of reach.
+
 Any program that runs as your user can read that token, as it can read your other files.
 
-### Let it see another server
+### Choose which servers it may see
 
-The mod writes `config/vitaminmcp-client.properties` in the game folder on its first start. Add
-the server to `allowed-servers`:
+The mod writes `config/vitaminmcp-client.properties` in the game folder on its first start. List the
+servers in `allowed-servers`:
 
 ```properties
 allowed-servers=localhost:25565,test.example.com:25565
@@ -390,9 +394,8 @@ allowed-servers=localhost:25565,test.example.com:25565
   is allowed.
 - The mod compares the address the game is really connected to, not the name typed in the server
   list. On a proxied network that is the address of the proxy.
-- **A server reached through an SSH tunnel looks like `localhost`.** If you tunnel to a server that
-  should stay out of reach, replace the three default entries with the ports you do want, as in
-  the example above.
+- **A server reached through a tunnel looks like `localhost`.** To keep it out, the three default
+  entries have to go: replace them with the ports you do want, as in the example above.
 - A changed file counts from the next request on. The game does not have to be restarted.
 - If the file cannot be read, or one entry is malformed, no server is allowed. `logs/latest.log`
   says why.

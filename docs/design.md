@@ -886,7 +886,9 @@ screen and their account, so the mod's defaults are narrower still.
 
 - **Only allowed servers are visible**, and only this machine is on the list at first. The check is
   made on the address the game is really connected to, again for the frame that is captured and for
-  every tick of input. Title screen, server list and singleplayer are never visible.
+  every tick of input. Title screen, server list and singleplayer are never visible. The address is
+  all the mod can check, and a tunnel gives a distant server the address of this machine. Naming the
+  port is what keeps such a server out, and the install guide says so where it lists the defaults.
 - **Control is off.** The input acts with every right of the account that is logged in, and the one
   choosing it is a model that reads chat, signs and item names written by others. That is a decision
   for the person at the game, so it is a line in a file on their side. No tool can change it, and the
