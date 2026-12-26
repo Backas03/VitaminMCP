@@ -102,11 +102,12 @@ class TestPluginTest {
     }
 
     @Test
-    void declaresTheTwoCommandsAndNothingElse() throws Exception {
+    void declaresItsCommandsAndNothingElse() throws Exception {
         try (Reader reader = new InputStreamReader(
                 TestPluginTest.class.getResourceAsStream("/plugin.yml"), StandardCharsets.UTF_8)) {
             YamlConfiguration declared = YamlConfiguration.loadConfiguration(reader);
-            assertEquals(Set.of("vmcpgui", "vmcppack"),
+            assertEquals(Set.of("vmcpgui", "vmcppack", "vmcpshop", "vmcpfake", "vmcpanvil", "vmcpsign", "vmcpbench",
+                    "vmcpdialog"),
                     declared.getConfigurationSection("commands").getKeys(false));
             assertEquals(TestPlugin.class.getName(), declared.getString("main"));
         }
