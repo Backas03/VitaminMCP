@@ -397,8 +397,8 @@ allowed-servers=localhost:25565,test.example.com:25565
 - **A server reached through a tunnel looks like `localhost`.** To keep it out, the three default
   entries have to go: replace them with the ports you do want, as in the example above.
 - A changed file counts from the next request on. The game does not have to be restarted.
-- If the file cannot be read, or one entry is malformed, no server is allowed. `logs/latest.log`
-  says why.
+- **No server at all is allowed** if the file cannot be read, if `allowed-servers` is missing or has a
+  malformed entry, or if `control` is anything but `true` or `false`. `logs/latest.log` says why.
 
 ### Let it control the game
 
@@ -451,10 +451,10 @@ The answer starts with one of these words, followed by the reason:
 |---|---|
 | `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with the Fabric profile and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL or container boundary |
 | `no_client: No client answered properly` | `Not usable` names the game and the reason. A game that is still loading answers a little later. If it keeps failing, restart the game |
-| `no_client: No client is on ...` | Join the server that `session_start` connected to |
+| `no_client: No client is on ...` | Join the server that `session_start` connected to. The title screen and singleplayer give this answer too |
 | `no_client: The game could not connect to a server` | Check that the server is running, and join again |
 | `ambiguous_client` | Several games or sessions fit. Name one: `clients` in the answer lists them |
-| `server_not_allowed` | Add the server to `allowed-servers`. `logs/latest.log` names the address to add. On the title screen and in singleplayer, join a server first |
+| `server_not_allowed` | Add the server to `allowed-servers`. To find the address to add, see [below](#find-the-address-to-allow) |
 | `wire_mismatch` | The mod and the MCP server are too far apart, or the mod is too old for what was asked. The answer says which one to update |
 | `not_rendering` | The window is minimized. Restore it; it may stay behind other windows |
 | `control_disabled` | Set `control=true`, after reading the list above |
@@ -464,6 +464,20 @@ The answer starts with one of these words, followed by the reason:
 
 If the client tools are missing altogether, the MCP server is older than 4.0.0 or it is
 [a shared server](#client-tools-on-a-shared-server).
+
+#### Find the address to allow
+
+No answer contains the address, because the mod keeps it to itself. It writes the address to the game's
+own log, but only when it is asked for that game by name. So name the game once:
+
+> **Prompt:** Call `client_inspect` with the `client` that is marked `allowed: false`.
+
+The answer is `server_not_allowed` again, and `logs/latest.log` in the game folder now has the line to
+follow:
+
+```text
+Refused a request. To let VitaminMCP see this server, add 203.0.113.10:25565 to allowed-servers in ...
+```
 
 ### Update and remove
 

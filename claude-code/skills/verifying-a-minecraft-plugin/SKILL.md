@@ -310,6 +310,9 @@ It is off by default. On `control_disabled`, `server_not_allowed` or `read_only`
 do not edit the file yourself**: the mod's `config/vitaminmcp-client.properties` and the agent's
 `read-only` are their decision. It acts with every right of the account they are logged in with.
 
+For `server_not_allowed`, call `client_inspect` once with that game's `client`. It is refused again, but
+the game's `logs/latest.log` then names the address, and the user can add it.
+
 - Prefer a bot when a bot can answer the question. Use the client for what only a player's input can
   test: pack GUIs, key binds, text fields, dialogs
 - The answer says what each step was aimed at, not what came of it. Check with `client_inspect`,
