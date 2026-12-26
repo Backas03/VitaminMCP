@@ -21,10 +21,11 @@ record Settings(
         Check check,
         Path mcpJar,
         Path agentJar,
-        Path velocityJar) {
+        Path velocityJar,
+        Path testPluginJar) {
 
     enum Check {
-        CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING
+        CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING, DIAGNOSE
     }
 
     Path home() {
@@ -49,8 +50,8 @@ record Settings(
                 or(property.apply("marker.server"), spec.text("server", "address")));
         boolean stdin = commands.equals("stdin");
         Check check = check(or(property.apply("checks"), "capture"));
-        boolean agent = check == Check.ATTACH || check == Check.PAIRING;
-        boolean launches = check == Check.REFUSALS || check == Check.PAIRING;
+        boolean agent = check == Check.ATTACH || check == Check.PAIRING || check == Check.DIAGNOSE;
+        boolean launches = check == Check.REFUSALS || check == Check.PAIRING || check == Check.DIAGNOSE;
         if ((agent || launches) && !stdin) {
             throw new IllegalArgumentException("checks=" + name(check) + " needs commands=stdin");
         }
@@ -73,7 +74,8 @@ record Settings(
                 check,
                 agent || check == Check.REFUSALS ? path(required(property, "mcp.jar")) : null,
                 agent ? path(required(property, "agent.jar")) : null,
-                check == Check.PAIRING ? path(required(property, "velocity.jar")) : null);
+                check == Check.PAIRING ? path(required(property, "velocity.jar")) : null,
+                check == Check.DIAGNOSE ? path(required(property, "test.plugin.jar")) : null);
     }
 
     private static Check check(String checks) {
@@ -82,7 +84,7 @@ record Settings(
                 return check;
             }
         }
-        throw new IllegalArgumentException("checks must be capture, control, attach, refusals or pairing");
+        throw new IllegalArgumentException("checks must be capture, control, attach, refusals, pairing or diagnose");
     }
 
     private static String name(Check check) {

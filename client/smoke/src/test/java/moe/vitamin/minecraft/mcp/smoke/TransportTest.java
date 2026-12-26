@@ -127,12 +127,20 @@ class TransportTest {
     void theAgentIsInstalledOnItsOwnPortAndMayWrite() throws IOException {
         Path jar = Files.writeString(directory.resolve("agent.jar"), "jar");
         Path server = directory.resolve("server");
-        ServerDirectory.installAgent(server, jar, 25595, "abc");
+        ServerDirectory.installAgent(server, jar, 25595, "abc", false);
         String config = Files.readString(server.resolve("plugins/VitaminMCP/config.yml"));
         assertTrue(config.contains("port: 25595") && config.contains("read-only: false"), config);
         assertTrue(Files.exists(server.resolve("plugins/VitaminMCP.jar")));
         assertThrows(IllegalArgumentException.class,
-                () -> ServerDirectory.installAgent(server, jar, 25585, "abc"));
+                () -> ServerDirectory.installAgent(server, jar, 25585, "abc", false));
+    }
+
+    @Test
+    void aReadOnlyAgentIsToldSoInItsConfiguration() throws IOException {
+        Path jar = Files.writeString(directory.resolve("agent.jar"), "jar");
+        ServerDirectory.installAgent(directory, jar, 25596, "abc", true);
+        String config = Files.readString(directory.resolve("plugins/VitaminMCP/config.yml"));
+        assertTrue(config.contains("read-only: true"), config);
     }
 
     @Test

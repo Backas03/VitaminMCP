@@ -23,6 +23,7 @@ final class SmokeMain {
             Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3));
     private static final Duration PATIENCE = Duration.ofSeconds(8);
     private static final Duration LISTED_WITHIN = Duration.ofSeconds(60);
+    private static final Duration ANSWERS = Duration.ofMinutes(1);
     private static final Duration BOOT = Duration.ofMinutes(10);
     private static final Duration MCP_REPLY = Duration.ofMinutes(3);
     private static final int SECOND_AGENT_PORT_OFFSET = 1;
@@ -53,6 +54,7 @@ final class SmokeMain {
             case CAPTURE, CONTROL, ATTACH -> pictures(spec, settings);
             case REFUSALS -> refusals(spec, settings);
             case PAIRING -> pairing(spec, settings);
+            case DIAGNOSE -> diagnose(spec, settings);
         };
     }
 
@@ -61,7 +63,7 @@ final class SmokeMain {
         Launcher launcher = new GradleLauncher(settings, TIMEOUTS.start());
         try (Transport transport = attach
                 ? paper(spec, settings, settings.serverDirectory(), settings.serverPort(), agentPort(spec),
-                        "server.log", List.of())
+                        "server.log", List.of(), false)
                 : transport(spec, settings)) {
             Map<String, Object> report = new LinkedHashMap<>();
             SmokeRun run = null;
@@ -238,12 +240,12 @@ final class SmokeMain {
                 () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS);
         try (PackHost host = new PackHost(settings.pack());
                 Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
-                        "server-a.log", List.of());
+                        "server-a.log", List.of(), false);
                 Transport second = paper(spec, settings, directory.resolve("b"), secondPort, secondAgent,
-                        "server-b.log", List.of());
+                        "server-b.log", List.of(), false);
                 Transport packed = paper(spec, settings, directory.resolve("pack"), packPort, packAgent,
                         "server-pack.log", List.of("require-resource-pack=true", "resource-pack=" + host.url(),
-                                "accepts-transfers=true"))) {
+                                "accepts-transfers=true"), false)) {
             Path proxy = directory.resolve("velocity");
             ServerDirectory.velocity(proxy, proxyPort, Map.of("a", firstPort, "b", secondPort, "pack", packPort), "a");
             try (Transport velocity = StdinTransport.start(
@@ -254,6 +256,32 @@ final class SmokeMain {
                         new PairingRun.Backend("pack", packed, packPort, packAgent, "a"),
                         proxyPort, velocity::close);
             }
+        } finally {
+            summarize(settings, run.checks());
+        }
+        return run.checks().exitCode();
+    }
+
+    private static int diagnose(Spec spec, Settings settings) throws IOException {
+        int port = settings.serverPort();
+        int agent = agentPort(spec);
+        int readOnlyPort = Guard.port(port + SECOND_AGENT_PORT_OFFSET);
+        int readOnlyAgent = Guard.port(agent + SECOND_AGENT_PORT_OFFSET);
+        Path directory = settings.serverDirectory();
+        BrokenPacks packs = BrokenPacks.read(Path.of(System.getProperty("smoke.broken")));
+        DiagnoseRun run = new DiagnoseRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
+                () -> mcpServer(settings), settings.out(), settings.pack(),
+                MenuPlan.read(Path.of(System.getProperty("smoke.menu"))), TIMEOUTS,
+                new Scene.Patience(TIMEOUTS.join(), ANSWERS, PATIENCE));
+        try (PackHost host = new PackHost(PackChecks.served(packs));
+                Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
+                        "server-a.log", List.of(), false)) {
+            run.run(new DiagnoseRun.Site("diagnose", first, port, agent), host, unusedPort(), visit -> {
+                try (Transport readOnly = paper(spec, settings, directory.resolve("read-only"), readOnlyPort,
+                        readOnlyAgent, "server-read-only.log", List.of("accepts-transfers=true"), true)) {
+                    visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort, readOnlyAgent));
+                }
+            });
         } finally {
             summarize(settings, run.checks());
         }
@@ -320,13 +348,17 @@ final class SmokeMain {
     }
 
     private static Transport paper(Spec spec, Settings settings, Path directory, int port, int agentPort,
-            String log, List<String> properties) throws IOException {
+            String log, List<String> properties, boolean readOnly) throws IOException {
         ServerDirectory.prepare(directory, "127.0.0.1:" + port, settings.eula(), properties);
         byte[] token = new byte[24];
         new SecureRandom().nextBytes(token);
-        ServerDirectory.installAgent(directory, settings.agentJar(), agentPort, HexFormat.of().formatHex(token));
+        ServerDirectory.installAgent(directory, settings.agentJar(), agentPort,
+                HexFormat.of().formatHex(token), readOnly);
+        if (settings.testPluginJar() != null) {
+            ServerDirectory.installPlugin(directory, settings.testPluginJar(), "VitaminMCPTest.jar");
+        }
         return StdinTransport.start(
-                paperCommand(settings, settings.check() == Settings.Check.PAIRING ? "-Xmx1G" : "-Xmx2G"),
+                paperCommand(settings, settings.check() == Settings.Check.ATTACH ? "-Xmx2G" : "-Xmx1G"),
                 directory,
                 settings.out().resolve(log),
                 BOOT,
