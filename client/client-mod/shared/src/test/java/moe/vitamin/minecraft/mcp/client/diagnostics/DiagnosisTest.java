@@ -180,7 +180,7 @@ class DiagnosisTest {
     }
 
     private ClientDiagnostics read() {
-        GameState state = new GameState(true, null, false, false, false, true, null, 1, "gpu");
+        GameState state = new GameState(true, null, false, false, false, true, null, null, 1, "gpu");
         Place place = new Place(ClientPhase.PLAY, 3, "localhost", allowed.visit(), null);
         return diagnosis.read(new Sighting(state, place, true, 0), connection, DiagnosticsQuery.latest(), null);
     }

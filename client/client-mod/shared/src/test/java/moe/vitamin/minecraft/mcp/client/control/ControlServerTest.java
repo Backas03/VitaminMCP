@@ -25,11 +25,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -79,7 +85,7 @@ class ControlServerTest {
 
     @Test
     void sendsAScreenshotExactlyAsAgreed() throws IOException {
-        for (String name : List.of("settled", "unsettled", "disconnected")) {
+        for (String name : List.of("settled", "unsettled", "disconnected", "slots")) {
             JsonElement fixture = WireFixturesTest.read("screenshot-" + name + ".json");
             game.screenshot = JSON.fromJson(fixture, Screenshot.class);
             Response response = authorized("POST", ClientWire.SCREENSHOT, "{\"timeoutMillis\":250}");
@@ -87,6 +93,93 @@ class ControlServerTest {
             assertEquals(fixture.toString(), response.json().toString(), name);
             assertEquals(new ScreenshotRequest(250, "none"), game.requested);
         }
+    }
+
+    @Test
+    void passesOnTheWishForSlots() throws IOException {
+        String body = WireFixturesTest.read("screenshot-slots-request.json").toString();
+        assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, body).status);
+        assertEquals(new ScreenshotRequest(10_000, "slots"), game.requested);
+    }
+
+    @Test
+    void describesTheScreenExactlyAsAgreed() throws IOException {
+        for (String name : List.of("state-container", "state-disconnected")) {
+            JsonElement fixture = WireFixturesTest.read(name + ".json");
+            game.looked = JSON.fromJson(fixture, ClientState.class);
+            Response response = authorized("GET", ClientWire.STATE, "");
+            assertEquals(200, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+        }
+        assertEquals(400, authorized("GET", ClientWire.STATE + "?slot=3", "").status);
+    }
+
+    @Test
+    void reportsDiagnosticsExactlyAsAgreed() throws IOException {
+        for (String name : List.of("diagnostics-broken-packs", "diagnostics-disconnected")) {
+            JsonElement fixture = WireFixturesTest.read(name + ".json");
+            game.diagnosed = JSON.fromJson(fixture, ClientDiagnostics.class);
+            Response response = authorized("GET", ClientWire.DIAGNOSTICS, "");
+            assertEquals(200, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+            assertEquals(DiagnosticsQuery.latest(), game.asked);
+        }
+    }
+
+    @Test
+    void passesOnWhereToReadTheLogFrom() throws IOException {
+        game.diagnosed = JSON.fromJson(
+                WireFixturesTest.read("diagnostics-disconnected.json"), ClientDiagnostics.class);
+        assertEquals(200, authorized("GET", ClientWire.DIAGNOSTICS + "?cursor=client-0b7f:42&limit=200", "").status);
+        assertEquals(new DiagnosticsQuery(new ClientLogCursor("0b7f", 42), null, 200), game.asked);
+        assertEquals(200, authorized("GET", ClientWire.DIAGNOSTICS + "?cursor=client-0b7f%3A42", "").status);
+        assertEquals(new DiagnosticsQuery(new ClientLogCursor("0b7f", 42), null, 50), game.asked);
+        assertEquals(200, authorized("GET", ClientWire.DIAGNOSTICS + "?since=1766700000000", "").status);
+        assertEquals(new DiagnosticsQuery(null, 1766700000000L, 50), game.asked);
+    }
+
+    @Test
+    void refusesADiagnosticsRequestItDoesNotUnderstand() throws IOException {
+        for (String query : List.of("limit=0", "limit=201", "limit=-1", "limit=x", "limit=", "limit", "limit=5&limit=5",
+                "limit=4294967297", "since=-1", "since=soon", "since=1&cursor=client-0b7f:42", "cursor=", "cursor=42",
+                "cursor=agent-0b7f:42", "cursor=client-0b7f:-1", "cursor=client-0b7f:42x", "level=warn",
+                "Limit=5", "")) {
+            Response response = authorized("GET", ClientWire.DIAGNOSTICS + "?" + query, "");
+            assertEquals(400, response.status, query);
+            assertEquals("bad_request", response.error(), query);
+        }
+        assertNull(game.asked);
+    }
+
+    @Test
+    void waitsExactlyAsAgreed() throws IOException {
+        for (String name : List.of("matched", "pack-failed")) {
+            JsonElement fixture = WireFixturesTest.read("wait-" + name + ".json");
+            game.waited = JSON.fromJson(fixture, WaitReply.class);
+            Response response = authorized("POST", ClientWire.WAIT, "{\"condition\":\"settled\"}");
+            assertEquals(200, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+            assertEquals(new WaitRequest("settled", null, 10_000), game.condition);
+        }
+        authorized("POST", ClientWire.WAIT, WireFixturesTest.read("wait-request.json").toString());
+        assertEquals(new WaitRequest("screen_open", "Shop", 10_000), game.condition);
+        authorized("POST", ClientWire.WAIT, WireFixturesTest.read("wait-pack-request.json").toString());
+        assertEquals(new WaitRequest("pack_loaded", null, 10_000), game.condition);
+    }
+
+    @Test
+    void refusesAWaitItDoesNotUnderstand() throws IOException {
+        for (String body : List.of("", "{}", "{\"condition\":null}", "{\"condition\":\"rain\"}", "{\"condition\":1}",
+                "{\"title\":\"Shop\"}", "{\"condition\":\"settled\",\"title\":\"Shop\"}",
+                "{\"condition\":\"pack_loaded\",\"title\":\"Shop\"}", "{\"condition\":\"screen_open\",\"title\":1}",
+                "{\"condition\":\"settled\",\"timeoutMillis\":0}",
+                "{\"condition\":\"settled\",\"timeoutMillis\":60001}",
+                "{\"condition\":\"settled\",\"ticks\":5}", "[]", "not json")) {
+            Response response = authorized("POST", ClientWire.WAIT, body);
+            assertEquals(400, response.status, body);
+            assertEquals("bad_request", response.error(), body);
+        }
+        assertNull(game.condition);
     }
 
     @Test
@@ -102,7 +195,7 @@ class ControlServerTest {
     void refusesAScreenshotRequestItDoesNotUnderstand() throws IOException {
         for (String body : List.of("{\"region\":1}", "{\"timeoutMillis\":0}", "{\"timeoutMillis\":60001}",
                 "{\"timeoutMillis\":-5}", "{\"timeoutMillis\":1.5}", "{\"timeoutMillis\":\"10\"}",
-                "{\"timeoutMillis\":null}", "{\"timeoutMillis\":4294967297}", "{\"annotate\":\"slots\"}",
+                "{\"timeoutMillis\":null}", "{\"timeoutMillis\":4294967297}", "{\"annotate\":\"Slots\"}",
                 "{\"annotate\":null}", "{\"annotate\":true}", "[]", "1", "null", "{", "not json")) {
             Response response = authorized("POST", ClientWire.SCREENSHOT, body);
             assertEquals(400, response.status, body);
@@ -280,7 +373,7 @@ class ControlServerTest {
         Response response = authorized("GET", "/harness/state", "");
         assertEquals(200, response.status);
         assertEquals("{\"inWorld\":true,\"screen\":null,\"focused\":false,\"minimized\":false,"
-                + "\"reloading\":false,\"terrainReady\":false,\"pointingAtBlock\":null,"
+                + "\"reloading\":false,\"terrainReady\":false,\"pointingAtBlock\":null,\"hoveredSlot\":13,"
                 + "\"frame\":42,\"renderer\":\"Test GPU\"}", response.body);
     }
 
@@ -303,12 +396,13 @@ class ControlServerTest {
     @Test
     void doesNotKnowOtherRoutes() throws IOException {
         restart(true);
-        for (String path : List.of("/", "/state", "/input", "/quit", "/capture?name=01-a", "/v1/state", "/v1/act",
-                "/harness/capture", "/harness/quit/")) {
+        for (String path : List.of("/", "/state", "/input", "/quit", "/capture?name=01-a", "/v1/state",
+                "/v1/diagnostics", "/v1/act", "/harness/capture", "/harness/quit/")) {
             assertEquals(404, authorized("POST", path, "").status, path);
         }
         assertEquals(404, authorized("GET", "/harness/quit", "").status);
         assertEquals(404, authorized("POST", ClientWire.HELLO, "").status);
+        assertEquals(404, authorized("GET", ClientWire.WAIT, "").status);
         assertEquals(1, game.quit.getCount());
     }
 
@@ -392,6 +486,11 @@ class ControlServerTest {
                 new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 1, null, true, "gpu", null);
         private volatile ScreenshotRequest requested;
         private volatile Refusal refusal;
+        private volatile ClientState looked;
+        private volatile ClientDiagnostics diagnosed;
+        private volatile DiagnosticsQuery asked;
+        private volatile WaitReply waited;
+        private volatile WaitRequest condition;
 
         @Override
         public void authenticated() {
@@ -419,8 +518,25 @@ class ControlServerTest {
         }
 
         @Override
+        public ClientState look() {
+            return looked;
+        }
+
+        @Override
+        public ClientDiagnostics diagnose(DiagnosticsQuery query) {
+            asked = query;
+            return diagnosed;
+        }
+
+        @Override
+        public WaitReply await(WaitRequest request) {
+            condition = request;
+            return waited;
+        }
+
+        @Override
         public GameState state() {
-            return new GameState(true, null, false, false, false, false, null, frame.getAndIncrement(), "Test GPU");
+            return new GameState(true, null, false, false, false, false, null, 13, frame.getAndIncrement(), "Test GPU");
         }
 
         @Override

@@ -1,0 +1,130 @@
+package moe.vitamin.minecraft.mcp.client.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import moe.vitamin.minecraft.mcp.client.mixin.BossBarsAccessor;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.components.BossHealthOverlay;
+import net.minecraft.client.gui.components.LerpingBossEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.numbers.BlankFormat;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.BossEvent;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.Objective;
+import net.minecraft.world.scores.ScoreAccess;
+import net.minecraft.world.scores.ScoreHolder;
+import net.minecraft.world.scores.Scoreboard;
+import net.minecraft.world.scores.criteria.ObjectiveCriteria;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class HudReaderTest {
+
+    private static final String PLAYER = "Player_1";
+    private static final int HEIGHT = 240;
+
+    private final Scoreboard scoreboard = new Scoreboard();
+    private final BossHealthOverlay bossBars = new BossHealthOverlay(null);
+
+    private Gui gui;
+
+    @BeforeAll
+    static void loadTheGame() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @BeforeEach
+    void drawNothing() throws ReflectiveOperationException {
+        gui = GameObjects.withoutConstructor(Gui.class);
+        GameObjects.set(gui, "bossOverlay", bossBars);
+    }
+
+    @Test
+    void anEmptyScreenShowsNothing() {
+        assertEquals(new ClientState.Hud(List.of(), null, null, null, null), read());
+    }
+
+    @Test
+    void readsTheLinesThatAreStillShown() throws ReflectiveOperationException {
+        GameObjects.set(gui, "overlayMessageString", Component.literal("\u00a7aHealth 20/20"));
+        GameObjects.set(gui, "title", Component.literal("Round 1"));
+        GameObjects.set(gui, "subtitle", Component.literal("Go"));
+        assertNull(read().actionBar());
+        assertNull(read().title());
+        assertNull(read().subtitle());
+
+        GameObjects.set(gui, "overlayMessageTime", 1);
+        GameObjects.set(gui, "titleTime", 1);
+        ClientState.Hud hud = read();
+        assertEquals("Health 20/20", hud.actionBar());
+        assertEquals("Round 1", hud.title());
+        assertEquals("Go", hud.subtitle());
+    }
+
+    @Test
+    void readsOnlyTheBossBarsThatFit() {
+        Map<UUID, LerpingBossEvent> bars = ((BossBarsAccessor) bossBars).vitaminmcp$bars();
+        for (int i = 0; i < 6; i++) {
+            UUID id = new UUID(0, i);
+            bars.put(id, new LerpingBossEvent(id, Component.literal("Boss " + i), 0.5F,
+                    BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS, false, false, false));
+        }
+        assertEquals(List.of(new ClientState.BossBar("Boss 0", 0.5F), new ClientState.BossBar("Boss 1", 0.5F),
+                new ClientState.BossBar("Boss 2", 0.5F), new ClientState.BossBar("Boss 3", 0.5F)), read().bossBars());
+    }
+
+    @Test
+    void readsTheSidebarInTheOrderItIsDrawn() {
+        Objective stats = objective("stats", "\u00a7eStats");
+        scoreboard.setDisplayObjective(DisplaySlot.SIDEBAR, stats);
+        score(stats, "Coins", 12);
+        score(stats, "Rank", 30);
+        score(stats, "#hidden", 40);
+        score(stats, "line", 1).display(Component.literal("Level 3"));
+        score(stats, "blank", 0).numberFormatOverride(BlankFormat.INSTANCE);
+        assertEquals(new ClientState.Sidebar("Stats", List.of(
+                new ClientState.Line("Rank", "30"),
+                new ClientState.Line("Coins", "12"),
+                new ClientState.Line("Level 3", "1"),
+                new ClientState.Line("blank", ""))), read().sidebar());
+    }
+
+    @Test
+    void showsAtMostFifteenSidebarLines() {
+        Objective stats = objective("stats", "Stats");
+        scoreboard.setDisplayObjective(DisplaySlot.SIDEBAR, stats);
+        List<ClientState.Line> expected = new ArrayList<>();
+        for (int i = 20; i > 0; i--) {
+            score(stats, "line" + i, i);
+            if (expected.size() < 15) {
+                expected.add(new ClientState.Line("line" + i, Integer.toString(i)));
+            }
+        }
+        assertEquals(expected, read().sidebar().lines());
+    }
+
+    private ClientState.Hud read() {
+        return HudReader.read(gui, HEIGHT, scoreboard, PLAYER);
+    }
+
+    private Objective objective(String name, String title) {
+        return scoreboard.addObjective(name, ObjectiveCriteria.DUMMY, Component.literal(title),
+                ObjectiveCriteria.RenderType.INTEGER, false, null);
+    }
+
+    private ScoreAccess score(Objective objective, String line, int value) {
+        ScoreAccess score = scoreboard.getOrCreatePlayerScore(ScoreHolder.forNameOnly(line), objective);
+        score.set(value);
+        return score;
+    }
+}

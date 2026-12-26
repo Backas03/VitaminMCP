@@ -21,6 +21,9 @@ import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
+import moe.vitamin.minecraft.mcp.client.capture.Check;
+import moe.vitamin.minecraft.mcp.client.capture.Conditions;
+import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
@@ -34,20 +37,29 @@ import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameInput;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
 import moe.vitamin.minecraft.mcp.client.game.Png;
+import moe.vitamin.minecraft.mcp.client.game.ScreenReader;
 import moe.vitamin.minecraft.mcp.client.game.ServerLink;
+import moe.vitamin.minecraft.mcp.client.game.StateReader;
 import moe.vitamin.minecraft.mcp.client.game.Terrain;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
 import org.slf4j.Logger;
@@ -58,6 +70,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final Duration INPUT_LIMIT = Duration.ofSeconds(30);
     private static final int TOKEN_BYTES = 32;
+    private static final List<String> FEATURES = List.of(
+            ClientHello.FEATURE_SCREENSHOT,
+            ClientHello.FEATURE_ANNOTATE,
+            ClientHello.FEATURE_STATE,
+            ClientHello.FEATURE_DIAGNOSTICS,
+            ClientHello.FEATURE_WAIT);
 
     private static volatile ClientControl active;
 
@@ -84,6 +102,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private long frame;
     private String renderer;
     private boolean marksTitle;
+    private List<SlotArea> drawnSlots = List.of();
     private volatile GameState state = GameState.STARTING;
     private volatile Place place = Place.STARTING;
 
@@ -149,6 +168,13 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     public void frameStarted() {
         Place now = link.look();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
+        drawnSlots = List.of();
+    }
+
+    public void frameDrawn() {
+        if (captures.waiting()) {
+            drawnSlots = ScreenReader.slots(Minecraft.getInstance().screen);
+        }
     }
 
     public void frameFinished() {
@@ -177,6 +203,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 minecraft.getOverlay() != null,
                 terrainReady,
                 Crosshair.block(),
+                ScreenReader.hoveredSlot(minecraft.screen),
                 frame,
                 renderer);
     }
@@ -212,7 +239,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 instanceId,
                 modVersion,
                 minecraftVersion,
-                List.of(ClientHello.FEATURE_SCREENSHOT),
+                FEATURES,
                 now.phase().wire(),
                 now.visitNumber(),
                 now.player(),
@@ -222,15 +249,50 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public Screenshot screenshot(ScreenshotRequest request) {
-        return whileAllowed(link.access(), () -> place, this::refusal, () -> captures.take(request.timeoutMillis()));
+        boolean slots = request.annotate().equals(ScreenshotRequest.ANNOTATE_SLOTS);
+        return whileAllowed(() -> captures.take(request.timeoutMillis(), slots));
     }
 
-    static Screenshot whileAllowed(
-            ServerAccess access, Supplier<Place> place, Function<Place, Refusal> refusal, Supplier<Screenshot> camera) {
+    @Override
+    public ClientState look() {
+        return whileAllowed(() -> captures.read(StateReader::read));
+    }
+
+    @Override
+    public ClientDiagnostics diagnose(DiagnosticsQuery query) {
+        if (query.cursor() != null && !query.cursor().instanceId().equals(instanceId)) {
+            throw Refusal.badRequest("This cursor belongs to another game. Leave it out to read this one's log.");
+        }
+        return whileAllowed(() -> captures.read(now -> diagnosis.read(
+                now, link.connection(), query, ScreenReader.disconnect(Minecraft.getInstance().screen))));
+    }
+
+    @Override
+    public WaitReply await(WaitRequest request) {
+        return whileAllowed(() -> switch (request.condition()) {
+            case WaitRequest.SETTLED -> captures.settled(request.timeoutMillis());
+            case WaitRequest.PACK_LOADED -> captures.await(request.timeoutMillis(), now -> Conditions.packsLoaded(
+                    diagnosis.packs().statuses(link.connection()), now.state().reloading()));
+            default -> captures.await(request.timeoutMillis(), now -> screenOpen(now, request.title()));
+        });
+    }
+
+    private static Check screenOpen(Sighting now, String wanted) {
+        Screen screen = Minecraft.getInstance().screen;
+        return Conditions.screenOpen(screen == null ? null : screen.getTitle().getString(),
+                GameWindow.loadingTerrain(screen), now.place().phase(), wanted);
+    }
+
+    private <T> T whileAllowed(Supplier<T> answer) {
+        return whileAllowed(link.access(), () -> place, this::refusal, answer);
+    }
+
+    static <T> T whileAllowed(
+            ServerAccess access, Supplier<Place> place, Function<Place, Refusal> refusal, Supplier<T> answer) {
         requireAllowed(access, place, refusal);
-        Screenshot screenshot = camera.get();
+        T found = answer.get();
         requireAllowed(access, place, refusal);
-        return screenshot;
+        return found;
     }
 
     private static void requireAllowed(
@@ -280,6 +342,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     @Override
+    public List<SlotArea> slots() {
+        return drawnSlots;
+    }
+
+    @Override
     public Refusal refusal(Place refused) {
         return new Refusal(ClientError.SERVER_NOT_ALLOWED, refused.visit() != null ? reason(refused.visit())
                 : refused.phase() == ClientPhase.DISCONNECTED
@@ -291,27 +358,27 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private String reason(Visit visit) {
         return switch (visit.access()) {
             case NOT_LISTED -> {
-                LOGGER.warn("Refused a screenshot. To let VitaminMCP see this server, add {} to allowed-servers in {}.",
+                LOGGER.warn("Refused a request. To let VitaminMCP see this server, add {} to allowed-servers in {}.",
                         visit.address(), configFile);
                 yield "This server is not in allowed-servers. Add it in " + configFile
                         + "; the game log names the address.";
             }
             case RELAYED -> {
-                LOGGER.warn("Refused a screenshot because the game dialed {} but is connected to {}.",
+                LOGGER.warn("Refused a request because the game dialed {} but is connected to {}.",
                         visit.dialed(), visit.remote());
                 yield "The game is not connected straight to the server it dialed. Something such as a proxy mod "
                         + "relays the connection, so it cannot be told which server this is. Join without the relay "
                         + "and try again.";
             }
             case NAME_UNKNOWN -> {
-                LOGGER.warn("Refused a screenshot of {} because a name in allowed-servers in {} has no known address.",
+                LOGGER.warn("Refused a request about {} because a name in allowed-servers in {} has no known address.",
                         visit.address(), configFile);
                 yield "A host name in allowed-servers could not be looked up, so it cannot be told whether it is this "
                         + "server. Check that name in " + configFile + " and the network, then try again; the game log "
                         + "has the name.";
             }
             case LIST_UNREADABLE -> {
-                LOGGER.warn("Refused a screenshot because {} could not be read.", configFile);
+                LOGGER.warn("Refused a request because {} could not be read.", configFile);
                 yield "The list of allowed servers in " + configFile + " could not be read. Check that the file "
                         + "exists, close any program that has it open, then try again; the game log has the reason.";
             }

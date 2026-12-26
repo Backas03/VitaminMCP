@@ -3,9 +3,14 @@ package moe.vitamin.minecraft.mcp.client.control;
 import java.util.concurrent.CompletableFuture;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
+import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 
 public interface GameControl {
 
@@ -14,6 +19,12 @@ public interface GameControl {
     ClientHello hello();
 
     Screenshot screenshot(ScreenshotRequest request);
+
+    ClientState look();
+
+    ClientDiagnostics diagnose(DiagnosticsQuery query);
+
+    WaitReply await(WaitRequest request);
 
     GameState state();
 

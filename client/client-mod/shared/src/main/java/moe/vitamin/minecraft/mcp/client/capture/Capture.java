@@ -2,10 +2,10 @@ package moe.vitamin.minecraft.mcp.client.capture;
 
 import java.util.Base64;
 import java.util.List;
-import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
+import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
 
 public record Capture(
         GameState state,
@@ -16,10 +16,8 @@ public record Capture(
         boolean settled,
         List<String> waitingFor,
         long framesDrawn,
-        long waitedMillis) {
-
-    private static final int LONGEST_SCREEN = 200;
-    private static final Pattern INVISIBLE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
+        long waitedMillis,
+        List<SlotArea> slots) {
 
     public Screenshot screenshot(byte[] png, int width, int height) {
         return new Screenshot(
@@ -35,19 +33,9 @@ public record Capture(
                 waitedMillis,
                 phase.wire(),
                 visit,
-                readable(state.screen()),
+                PlainText.line(state.screen()),
                 state.focused(),
                 state.renderer(),
-                null);
-    }
-
-    private static String readable(String title) {
-        if (title == null) {
-            return null;
-        }
-        String visible = INVISIBLE.matcher(title).replaceAll("");
-        return visible.codePointCount(0, visible.length()) <= LONGEST_SCREEN
-                ? visible
-                : visible.substring(0, visible.offsetByCodePoints(0, LONGEST_SCREEN));
+                slots);
     }
 }
