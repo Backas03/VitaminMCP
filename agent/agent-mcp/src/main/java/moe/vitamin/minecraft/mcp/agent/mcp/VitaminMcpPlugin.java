@@ -229,7 +229,9 @@ public final class VitaminMcpPlugin extends JavaPlugin {
                     getServer().getPort(),
                     settings.authToken(),
                     getPluginMeta().getVersion(),
-                    getServer().getVersion()).write();
+                    getServer().getVersion())
+                    .withProcess(ProcessHandle.current())
+                    .write();
             handshakePort = settings.port();
         } catch (IOException | RuntimeException e) {
 

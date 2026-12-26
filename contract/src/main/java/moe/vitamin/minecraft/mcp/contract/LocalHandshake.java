@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -36,7 +37,9 @@ public record LocalHandshake(
         int minecraftPort,
         String token,
         String version,
-        String server) {
+        String server,
+        long pid,
+        long started) {
 
     /** Loopback — the only host an agent can truthfully advertise about itself. */
     public static final String LOCAL_HOST = "127.0.0.1";
@@ -58,6 +61,20 @@ public record LocalHandshake(
         if (minecraftPort < 1 || minecraftPort > 65535) {
             throw new IllegalArgumentException("minecraftPort out of range: " + minecraftPort);
         }
+        if (pid < 0 || started < 0) {
+            throw new IllegalArgumentException("pid and started must not be negative");
+        }
+    }
+
+    public LocalHandshake(
+            String host, int mcpPort, int minecraftPort, String token, String version, String server) {
+        this(host, mcpPort, minecraftPort, token, version, server, 0, 0);
+    }
+
+    public LocalHandshake withProcess(ProcessHandle process) {
+        long startedAt = process.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
+        return new LocalHandshake(
+                host, mcpPort, minecraftPort, token, version, server, process.pid(), startedAt);
     }
 
     /**
@@ -90,6 +107,12 @@ public record LocalHandshake(
         properties.setProperty("token", token);
         properties.setProperty("version", version);
         properties.setProperty("server", server);
+        if (pid > 0) {
+            properties.setProperty("pid", Long.toString(pid));
+        }
+        if (started > 0) {
+            properties.setProperty("started", Long.toString(started));
+        }
 
         try (OutputStream out = Files.newOutputStream(file)) {
             properties.store(out, "VitaminMCP agent — written at startup, removed at shutdown. "
@@ -151,7 +174,9 @@ public record LocalHandshake(
                     Integer.parseInt(properties.getProperty("minecraft-port", "")),
                     properties.getProperty("token", ""),
                     properties.getProperty("version", ""),
-                    properties.getProperty("server", "")));
+                    properties.getProperty("server", ""),
+                    Long.parseLong(properties.getProperty("pid", "0")),
+                    Long.parseLong(properties.getProperty("started", "0"))));
         } catch (IllegalArgumentException e) {
 
             // A truncated or hand-edited file is the same as no file: the caller falls back to

@@ -52,6 +52,31 @@ class LocalHandshakeTest {
     }
 
     @Test
+    void namesTheProcessThatWroteIt() throws IOException {
+        ProcessHandle self = ProcessHandle.current();
+        new LocalHandshake("127.0.0.1", 25585, 25565, "sekrit", "4.0.0", "Paper 1.21.8")
+                .withProcess(self).write();
+
+        LocalHandshake read = LocalHandshake.read(25585).orElseThrow();
+
+        assertEquals(self.pid(), read.pid());
+        assertEquals(self.info().startInstant().orElseThrow().toEpochMilli(), read.started());
+        assertEquals("sekrit", read.token());
+    }
+
+    @Test
+    void readsAFileFromAnAgentThatNamedNoProcess() throws IOException {
+        Path file = LocalHandshake.fileFor(25585);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "mcp-port=25585\nminecraft-port=25565\ntoken=sekrit\n");
+
+        LocalHandshake read = LocalHandshake.read(25585).orElseThrow();
+
+        assertEquals(0, read.pid());
+        assertEquals(0, read.started());
+    }
+
+    @Test
     void keepsOneFilePerPortSoAProxiedNetworkIsSeveral() throws IOException {
         new LocalHandshake("127.0.0.1", 25585, 25577, "lobby-token", "1.5.0", "").write();
         new LocalHandshake("127.0.0.1", 25586, 25577, "survival-token", "1.5.0", "").write();
