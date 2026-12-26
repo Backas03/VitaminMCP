@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -87,20 +86,26 @@ class BotRunnerNodeTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
-    void onWindowsAConfiguredPathHasToBeAFullOne() {
+    void aConfiguredPathHasToBeAFullOneOnlyOnWindows() throws IOException {
+        String path = installed.getParent().toString();
+        if (!OS.WINDOWS.isCurrentOs()) {
+            assertEquals("bin/node", BotRunner.node("bin/node", path));
+            return;
+        }
         for (String configured : List.of("bin\\node.exe", ".\\node.exe", "\\node.exe", "C:node.exe",
                 "bin/node.exe")) {
-            assertThrows(IOException.class,
-                    () -> BotRunner.node(configured, installed.getParent().toString()), configured);
+            assertThrows(IOException.class, () -> BotRunner.node(configured, path), configured);
         }
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
-    void onWindowsAPathEntryMayBeQuoted() throws IOException {
-        assertEquals(installed.toString(),
-                BotRunner.node(null, "\"" + installed.getParent() + "\""));
+    void aPathEntryMayBeQuotedOnlyOnWindows() throws IOException {
+        String quoted = "\"" + installed.getParent() + "\"";
+        if (OS.WINDOWS.isCurrentOs()) {
+            assertEquals(installed.toString(), BotRunner.node(null, quoted));
+        } else {
+            assertThrows(IOException.class, () -> BotRunner.node(null, quoted));
+        }
     }
 
     private String inTheProject(String searchPath) throws IOException, InterruptedException {

@@ -23,7 +23,6 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -276,7 +275,6 @@ class SessionTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
     void aRunnerJarOnADriveThatDoesNotExistIsRefusedLikeAnyOther() {
         List<String> drives = Stream.of(File.listRoots()).map(File::getPath).toList();
         String missing = "QXYZABDEFGHIJKLMNOPRSTUVW".chars().mapToObj(Character::toString)
@@ -316,8 +314,11 @@ class SessionTest {
     }
 
     @Test
-    @EnabledOnOs(OS.WINDOWS)
     void onlyAPathOnTheRunnersOwnRootIsLookedAt() {
+        if (!OS.WINDOWS.isCurrentOs()) {
+            assertTrue(SessionTools.sameRoot(Path.of("/srv/runner.mjs"), Path.of("/opt/runner.mjs")));
+            return;
+        }
         Path runner = Path.of("C:\\vitaminmcp\\runner.mjs");
         Path shared = Path.of("\\\\server\\share\\runner.mjs");
 
