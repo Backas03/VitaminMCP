@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
 final class FakeMcp implements Mcp {
@@ -28,6 +29,7 @@ final class FakeMcp implements Mcp {
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
     boolean synced = true;
+    Supplier<String> unasked = () -> null;
     BooleanSupplier settled = () -> true;
     String refusal;
     private int sequence;
@@ -81,7 +83,10 @@ final class FakeMcp implements Mcp {
             Screens.save(seen.picture(), file);
             Map<String, Object> facts = new LinkedHashMap<>();
             facts.put("client", seen.instanceId());
-            facts.put("session", session);
+            facts.put("session", session != null ? session : unasked.get());
+            if (seen.phase().equals("configuration")) {
+                facts.put("screen", FakeClient.PACK_PROMPT);
+            }
             facts.put("pairedBy", seen.pairedBy());
             facts.put("phase", seen.phase());
             facts.put("synced", seen.phase().equals("play") && synced);

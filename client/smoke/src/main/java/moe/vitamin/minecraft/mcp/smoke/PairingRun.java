@@ -21,6 +21,9 @@ final class PairingRun {
 
     static final String BEHIND_PROXY = "PairingProxy";
     static final String DIRECT = "PairingDirect";
+    static final String PROMPTED = "PairingPrompt";
+    static final String TRANSFERRED = "PairingTransfer";
+    private static final String PACK_PROMPT = "requires the use of a custom resource pack";
 
     private static final long PAUSE_MILLIS = 50;
 
@@ -48,7 +51,7 @@ final class PairingRun {
         return checks;
     }
 
-    void run(Backend first, Backend second, int proxyPort, Runnable stopProxy) {
+    void run(Backend first, Backend second, Backend packed, int proxyPort, Runnable stopProxy) {
         checks.note("unsettledRetries", unsettledRetries);
         checks.run("pairing", () -> {
             try (RunningClient moving = launcher.start(new Launch(
@@ -120,6 +123,15 @@ final class PairingRun {
                         });
                         checks.run("visitStaysThroughRespawnAndDimensions",
                                 () -> respawnAndTravel(moving, at[0]));
+                        checks.run("packScreenBehindTheProxyIsTheLastPair", () -> {
+                            if (at[0] != second) {
+                                switchServer(moving, second);
+                                second.transport().awaitPlayer(BEHIND_PROXY);
+                                game(second, moving).join(BEHIND_PROXY);
+                                at[0] = second;
+                            }
+                            packBehindTheProxy(last, first, packed, proxyPort);
+                        });
                         long[] beforeTheProxyStopped = {-1};
                         checks.run("lostProxyKeepsTheLastPair", () -> {
                             Backend joined = at[0];
@@ -144,7 +156,66 @@ final class PairingRun {
                     }
                 }
             }
+            checks.run("packScreenOfAnotherAddressIsNotTheFirstServer",
+                    () -> packAfterATransfer(first, packed));
         });
+    }
+
+    private void packBehindTheProxy(Mcp mcp, Backend home, Backend packed, int proxyPort) throws IOException {
+        try (RunningClient client = launcher.start(new Launch(
+                "pairing-pack-proxy", PROMPTED, "127.0.0.1:" + proxyPort, pack, null))) {
+            SmokeRun game = game(home, client);
+            game.join(PROMPTED);
+            show(home, PROMPTED, game);
+            paired(mcp, home, client, "uuid", "play", null);
+            switchServer(client, packed);
+            awaitPackPrompt(client);
+            packPrompt(paired(mcp, home, client, "last_pair", "configuration", null), "pack-behind-proxy");
+        }
+    }
+
+    private void packAfterATransfer(Backend home, Backend packed) throws IOException {
+        try (RunningClient client = launcher.start(new Launch(
+                "pairing-transfer", TRANSFERRED, "localhost:" + home.gamePort(), pack, null));
+                Mcp mcp = servers.get()) {
+            SmokeRun game = game(home, client);
+            game.join(TRANSFERRED);
+            show(home, TRANSFERRED, game);
+            open(mcp, home, packed);
+            paired(mcp, home, client, "uuid", "play", null);
+            home.transport().run(List.of("transfer localhost " + packed.gamePort() + " " + TRANSFERRED));
+            awaitPackPrompt(client);
+            noClient(mcp, home);
+            packPrompt(paired(mcp, packed, client, "address", "configuration", null), "pack-after-transfer");
+            Mcp.Reply unasked = mcp.call("client_inspect", Map.of("what", "screenshot"));
+            require(unasked.error()
+                            || !home.session().equals(Json.object(Json.parse(unasked.text())).get("session")),
+                    "without a session the answer is for " + home.session() + ": " + unasked.text());
+            awaitPackPrompt(client);
+        }
+    }
+
+    private void awaitPackPrompt(RunningClient client) {
+        String[] last = {"never asked"};
+        try {
+            Await.until("the pack prompt", timeouts.join(), () -> {
+                require(client.alive(), "the client process exited");
+                String phase = client.control().phase();
+                Object screen = client.control().state().get("screen");
+                last[0] = "phase " + phase + ", screen " + screen;
+                return "configuration".equals(phase) && String.valueOf(screen).contains(PACK_PROMPT)
+                        ? true
+                        : null;
+            });
+        } catch (Await.TimedOut e) {
+            throw new SmokeException(e.getMessage() + "; last seen " + last[0]);
+        }
+    }
+
+    private void packPrompt(Inspection inspection, String name) {
+        inspection.copyTo(out.resolve("extra").resolve(name + ".png"));
+        require(String.valueOf(inspection.facts().get("screen")).contains(PACK_PROMPT),
+                "the picture is not of the pack prompt: " + inspection.facts().get("screen"));
     }
 
     private void respawnAndTravel(RunningClient moving, Backend backend) {
@@ -383,10 +454,10 @@ final class PairingRun {
         }
     }
 
-    private void paired(Mcp mcp, Backend backend, RunningClient expected, String pairedBy, String phase,
+    private Inspection paired(Mcp mcp, Backend backend, RunningClient expected, String pairedBy, String phase,
             String name) throws IOException {
         Path shots = out.resolve("home").resolve("shots");
-        Await.until("client_inspect " + backend.session() + " to settle", timeouts.warmup(), () -> {
+        return Await.until("client_inspect " + backend.session() + " to settle", timeouts.warmup(), () -> {
             Inspection inspection = Inspection.take(mcp, backend.session());
             List<String> problems = new ArrayList<>(inspection.problems(expected, pairedBy, phase, shots));
             if (!backend.session().equals(inspection.facts().get("session"))) {
@@ -409,7 +480,7 @@ final class PairingRun {
                 require(mismatches.isEmpty(), "the picture of " + backend.session()
                         + " does not show set " + backend.set() + ": " + mismatches);
             }
-            return true;
+            return inspection;
         });
     }
 

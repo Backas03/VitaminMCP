@@ -26,6 +26,7 @@ final class SmokeMain {
     private static final Duration BOOT = Duration.ofMinutes(10);
     private static final Duration MCP_REPLY = Duration.ofMinutes(3);
     private static final int SECOND_AGENT_PORT_OFFSET = 1;
+    private static final int PACK_PORT_OFFSET = 2;
     private static final int PROXY_PORT_OFFSET = 12;
 
     private SmokeMain() {
@@ -227,23 +228,30 @@ final class SmokeMain {
     private static int pairing(Spec spec, Settings settings) throws IOException {
         int firstPort = settings.serverPort();
         int secondPort = Guard.port(firstPort + SECOND_AGENT_PORT_OFFSET);
+        int packPort = Guard.port(firstPort + PACK_PORT_OFFSET);
         int proxyPort = Guard.port(firstPort + PROXY_PORT_OFFSET);
         int firstAgent = agentPort(spec);
         int secondAgent = Guard.port(firstAgent + SECOND_AGENT_PORT_OFFSET);
+        int packAgent = Guard.port(firstAgent + PACK_PORT_OFFSET);
         Path directory = settings.serverDirectory();
         PairingRun run = new PairingRun(spec, new GradleLauncher(settings, TIMEOUTS.start()),
                 () -> mcpServer(settings), settings.out(), settings.pack(), TIMEOUTS);
-        try (Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
+        try (PackHost host = new PackHost(settings.pack());
+                Transport first = paper(spec, settings, directory.resolve("a"), firstPort, firstAgent,
                         "server-a.log", List.of());
                 Transport second = paper(spec, settings, directory.resolve("b"), secondPort, secondAgent,
-                        "server-b.log", List.of())) {
+                        "server-b.log", List.of());
+                Transport packed = paper(spec, settings, directory.resolve("pack"), packPort, packAgent,
+                        "server-pack.log", List.of("require-resource-pack=true", "resource-pack=" + host.url(),
+                                "accepts-transfers=true"))) {
             Path proxy = directory.resolve("velocity");
-            ServerDirectory.velocity(proxy, proxyPort, Map.of("a", firstPort, "b", secondPort), "a");
+            ServerDirectory.velocity(proxy, proxyPort, Map.of("a", firstPort, "b", secondPort, "pack", packPort), "a");
             try (Transport velocity = StdinTransport.start(
                     List.of(settings.serverJava(), "-Xmx512M", "-jar", settings.velocityJar().toString()),
                     proxy, settings.out().resolve("velocity.log"), BOOT)) {
                 run.run(new PairingRun.Backend("a", first, firstPort, firstAgent, "a"),
                         new PairingRun.Backend("b", second, secondPort, secondAgent, "b"),
+                        new PairingRun.Backend("pack", packed, packPort, packAgent, "a"),
                         proxyPort, velocity::close);
             }
         } finally {

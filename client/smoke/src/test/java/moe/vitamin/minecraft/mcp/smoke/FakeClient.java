@@ -37,6 +37,7 @@ final class FakeClient implements AutoCloseable {
     volatile boolean settled = true;
     volatile boolean leaksWhenNotAllowed;
     volatile boolean servesWhenNotAllowed;
+    static final String PACK_PROMPT = "This server requires the use of a custom resource pack.";
     volatile boolean serverless;
     volatile boolean harnessOpen;
     volatile long visit = 3;
@@ -127,7 +128,7 @@ final class FakeClient implements AutoCloseable {
                 "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
         state.put("pointingAtBlock", pointingAtBlock);
         state.put("terrainReady", unreadyStates.getAndDecrement() <= 0 && terrainReady);
-        state.put("screen", phase.equals("configuration") ? "Server Resource Pack" : screenTitle);
+        state.put("screen", phase.equals("configuration") ? PACK_PROMPT : screenTitle);
         return state;
     }
 
