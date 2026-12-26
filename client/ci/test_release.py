@@ -223,9 +223,8 @@ class Proof(unittest.TestCase):
             file.write('\nLINUX = "ubuntu-22.04"\nSYSTEMS = [LINUX]\nFIXED_JOBS = ["Client gate"]\n')
         self.jobs = [{"name": name, "conclusion": "success"} for name in
                      ["Client gate", "Mod tests 1.21.8", "Mod tests 26.1.2"]
-                     + [f"{check} {mc} on ubuntu-22.04 (1)" for mc, check in (
-                         [("1.21.8", c) for c in client_matrix.CHECKS]
-                         + [("26.1.2", c) for c in ("capture", "control", "attach", "act")])]]
+                     + [f"{check} {mc} on ubuntu-22.04 (1)" for mc in ("1.21.8", "26.1.2")
+                        for check in client_matrix.CHECKS]]
         self.assertEqual(7, self.proof())
 
     def test_refuses_a_tag_with_the_mod_and_no_job_list(self):

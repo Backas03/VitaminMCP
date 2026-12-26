@@ -58,8 +58,10 @@ def runs(system, mc, check):
     if check == "act":
         return linux or mc == PRODUCT
     if check == "diagnose":
-        return mc == PRODUCT and (linux or system.startswith("windows"))
-    return linux and mc == PRODUCT
+        return linux or (mc == PRODUCT and system.startswith("windows"))
+    if check == "pairing":
+        return linux and mc in BASE
+    return linux
 
 
 def smoke(root, full, os=None, mc=None, checks=None, shards=None):
