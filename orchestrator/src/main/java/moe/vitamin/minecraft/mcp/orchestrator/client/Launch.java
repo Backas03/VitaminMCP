@@ -1,0 +1,471 @@
+package moe.vitamin.minecraft.mcp.orchestrator.client;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
+import java.nio.channels.FileChannel;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
+import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
+import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
+import moe.vitamin.minecraft.mcp.contract.client.PersonStop;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Limits;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Phase;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Player;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Request;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Starter;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Status;
+
+final class Launch {
+
+    private static final String CLOSE_WINDOWS = " If a login window of MultiMC or a game without VitaminMCP is open, "
+            + "ask the person to close it before you call again.";
+
+    private final Request request;
+    private final MultiMc multimc;
+    private final OwnInstance instance;
+    private final Optional<String> controlRefusedBy;
+    private final LaunchTicket ticket;
+    private final ServerSocket door;
+    private final FileChannel lock;
+    private final Starter starter;
+    private final Limits limits;
+    private final long begun = System.nanoTime();
+
+    private Phase phase = Phase.WAITING_FOR_LAUNCHER;
+    private LaunchException failure;
+    private boolean over;
+    private Instant asked;
+    private Socket lifeline;
+    private ProcessHandle game;
+    private Player player;
+    private UUID instanceId;
+    private int changes;
+    private int answered;
+
+    Launch(
+            Request request,
+            MultiMc multimc,
+            OwnInstance instance,
+            Optional<String> controlRefusedBy,
+            LaunchTicket ticket,
+            ServerSocket door,
+            FileChannel lock,
+            Starter starter,
+            Limits limits) {
+        this.request = request;
+        this.multimc = multimc;
+        this.instance = instance;
+        this.controlRefusedBy = controlRefusedBy;
+        this.ticket = ticket;
+        this.door = door;
+        this.lock = lock;
+        this.starter = starter;
+        this.limits = limits;
+    }
+
+    void begin() {
+        run("client-launch-ask", this::askTheLauncher);
+        run("client-launch-door", this::listen);
+    }
+
+    synchronized boolean isFor(String session) {
+        return !hasEnded() && request.session().equals(session);
+    }
+
+    synchronized boolean isOver() {
+        return over;
+    }
+
+    synchronized Status answer() {
+        answered = changes;
+        return status();
+    }
+
+    synchronized Status await(Duration limit) throws InterruptedException {
+        long until = System.nanoTime() + limit.toNanos();
+        while (!hasEnded() && changes == answered) {
+            long left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime());
+            if (left <= 0) {
+                break;
+            }
+            wait(left);
+        }
+        return answer();
+    }
+
+    synchronized Status status() {
+        return new Status(phase, elapsed(), message(), ticket.control(), controlRefusedBy,
+                Optional.ofNullable(player), Optional.ofNullable(instanceId), Optional.ofNullable(failure));
+    }
+
+    Status stop() {
+        if (finish(Phase.STOPPED, null)) {
+            release();
+        }
+        awaitRelease();
+        return answer();
+    }
+
+    private void askTheLauncher() {
+        try {
+            if (instance.isNew()) {
+                pause(limits.notice());
+            }
+            MultiMc.StartSign sign = MultiMc.startSign(instance.folder());
+            Instant now = SystemTool.startOfAProcessNow();
+            synchronized (this) {
+                if (hasEnded()) {
+                    return;
+                }
+                asked = now;
+            }
+            starter.start(multimc.executable(),
+                    multimc.arguments(instance.name(), LaunchAddress.of(ticket.launchId())));
+            watch(sign);
+        } catch (UnknownStartException | RuntimeException unclear) {
+            fail(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was started, because "
+                    + "starting it gave no clear answer. Tell the person to look whether it is open." + CLOSE_WINDOWS,
+                    unclear));
+        } catch (IOException unable) {
+            fail(new LaunchException(LaunchError.LAUNCH_FAILED,
+                    "MultiMC was not started. Tell the person: " + unable.getMessage(), unable));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void watch(MultiMc.StartSign sign) throws InterruptedException {
+        long until = System.nanoTime() + limits.launcher().toNanos();
+        while (System.nanoTime() < until) {
+            if (!pause(limits.poll())) {
+                return;
+            }
+            if (isWaiting() && sign.isGiven()) {
+                until = System.nanoTime() + limits.connection().toNanos();
+                move(Phase.WAITING_FOR_LAUNCHER, Phase.STARTING);
+            }
+        }
+        failWithoutLifeline(isWaiting()
+                ? new LaunchException(LaunchError.LAUNCH_FAILED, "MultiMC did not start the game within "
+                        + spoken(limits.launcher()) + ". " + lookAtMultiMc() + CLOSE_WINDOWS)
+                : new LaunchException(LaunchError.LAUNCH_FAILED, "MultiMC started a game, but the VitaminMCP mod in it did "
+                        + "not answer within " + spoken(limits.connection()) + ". The mod may be turned off or the game may "
+                        + "have crashed. That game cannot be closed from here and joins no server." + CLOSE_WINDOWS));
+    }
+
+    private void listen() {
+        try {
+            while (true) {
+                Socket visitor = door.accept();
+                run("client-launch-lifeline", () -> serve(visitor));
+            }
+        } catch (IOException closed) {
+            ClientLauncher.discard(door);
+        }
+    }
+
+    private void serve(Socket visitor) {
+        try {
+            visitor.setTcpNoDelay(true);
+            if (receive(visitor) instanceof LifelineLine.GameSecret offered && takes(offered, visitor)) {
+                talk(visitor);
+            }
+        } catch (LaunchException refused) {
+            refuse(visitor, refused);
+        } catch (EOFException | SocketException ended) {
+            lost(visitor);
+        } catch (IOException unusable) {
+            if (isLifeline(visitor)) {
+                refuse(visitor, unexpected());
+            }
+        } finally {
+            ClientLauncher.discard(visitor);
+        }
+    }
+
+    private synchronized boolean takes(LifelineLine.GameSecret offered, Socket visitor) {
+        if (hasEnded() || lifeline != null || !ticket.isGameSecret(offered.secret())) {
+            return false;
+        }
+        lifeline = visitor;
+        ClientLauncher.discard(door);
+        notifyAll();
+        return true;
+    }
+
+    private void talk(Socket visitor) throws IOException, LaunchException {
+        new LifelineLine.ServerSecret(ticket.serverSecret()).write(visitor.getOutputStream());
+        if (!(receive(visitor) instanceof LifelineLine.Game told)) {
+            throw unexpected();
+        }
+        if (!meet(told)) {
+            return;
+        }
+        refuseWhenOnline(told);
+        new LifelineLine.Start().write(visitor.getOutputStream());
+
+        visitor.setSoTimeout(0);
+        while (true) {
+            switch (LifelineLine.read(visitor.getInputStream())) {
+                case LifelineLine.Joining line -> letJoin(visitor, told);
+                case LifelineLine.Instance line -> announce(line);
+                default -> throw unexpected();
+            }
+        }
+    }
+
+    private void letJoin(Socket visitor, LifelineLine.Game told) throws IOException, LaunchException {
+        if (!move(Phase.STARTING, Phase.JOINING)) {
+            throw unexpected();
+        }
+        refuseWhenOnline(told);
+        new LifelineLine.Join().write(visitor.getOutputStream());
+    }
+
+    private boolean meet(LifelineLine.Game told) throws LaunchException {
+        ProcessHandle process = GameProcess.find(told, asked).orElseThrow(() -> new LaunchException(
+                LaunchError.LAUNCH_FAILED, "The program that answered is not a game that was started for this call, so it "
+                        + "was refused. Tell the person."));
+        synchronized (this) {
+            if (!hasEnded()) {
+                game = process;
+                player = new Player(told.player(), told.name());
+                phase = Phase.STARTING;
+                changed();
+                return true;
+            }
+        }
+        GameProcess.end(process, limits.ending());
+        return false;
+    }
+
+    private synchronized void announce(LifelineLine.Instance line) throws LaunchException {
+        if (instanceId != null) {
+            throw unexpected();
+        }
+        instanceId = line.instanceId();
+        changed();
+    }
+
+    private void refuseWhenOnline(LifelineLine.Game told) throws LaunchException {
+        boolean online;
+        try {
+            online = CompletableFuture.supplyAsync(() -> isOnline(told), task -> run("client-launch-player", task))
+                    .orTimeout(limits.playerCheck().toMillis(), TimeUnit.MILLISECONDS)
+                    .join();
+        } catch (CompletionException unanswered) {
+            throw new LaunchException(LaunchError.LAUNCH_FAILED, "The server did not say whether " + told.name()
+                    + " is on it, so the game was closed before it could put anyone out. Check that the server and its "
+                    + "VitaminMCP plugin answer, and call again.", unanswered.getCause());
+        }
+        if (online) {
+            throw new LaunchException(LaunchError.PLAYER_ONLINE, told.name() + " is on the server already, and a second "
+                    + "game with that account would put them out. The new game was closed. Use the game that is open, or ask "
+                    + "the person to leave the server first.");
+        }
+    }
+
+    private boolean isOnline(LifelineLine.Game told) {
+        try {
+            return request.playerCheck().isOnline(told.player(), told.name());
+        } catch (Exception unanswered) {
+            throw new CompletionException(unanswered);
+        }
+    }
+
+    private LifelineLine receive(Socket visitor) throws IOException {
+        return LifelineLine.read(new PatientInput(visitor, limits.line()));
+    }
+
+    private void refuse(Socket visitor, LaunchException refused) {
+        if (!finish(Phase.FAILED, refused)) {
+            return;
+        }
+        try {
+            new LifelineLine.Refused(refused.error().code()).write(visitor.getOutputStream());
+        } catch (IOException alreadyGone) {
+            ClientLauncher.discard(visitor);
+        }
+        release();
+    }
+
+    private void lost(Socket visitor) {
+        if (!isLifeline(visitor)) {
+            return;
+        }
+        if (!hasMet()) {
+            fail(new LaunchException(LaunchError.LAUNCH_FAILED,
+                    "The game ended before it was allowed to start. Its log in MultiMC says why. Tell the person."));
+            return;
+        }
+        if (finish(Phase.FAILED, new LaunchException(LaunchError.GAME_EXITED, "The game ended and VitaminMCP did not end it: "
+                + "the person closed it or it crashed. Do not start it again before you ask the person."))) {
+            try {
+                PersonStop.write(Instant.now());
+            } catch (IOException | IllegalStateException unwritten) {
+                note(unwritten);
+            }
+            release();
+        }
+    }
+
+    private void failWithoutLifeline(LaunchException why) {
+        boolean finished;
+        synchronized (this) {
+            finished = lifeline == null && finish(Phase.FAILED, why);
+        }
+        if (finished) {
+            release();
+        }
+    }
+
+    private void fail(LaunchException why) {
+        if (finish(Phase.FAILED, why)) {
+            release();
+        }
+    }
+
+    private synchronized boolean finish(Phase end, LaunchException why) {
+        if (hasEnded()) {
+            return false;
+        }
+        phase = end;
+        failure = why;
+        changed();
+        return true;
+    }
+
+    private void release() {
+        ProcessHandle started;
+        synchronized (this) {
+            ClientLauncher.discard(lifeline);
+            started = game;
+        }
+        ClientLauncher.discard(door);
+        try {
+            LaunchTicket.remove(ticket.launchId());
+        } catch (IOException | IllegalStateException left) {
+            note(left);
+        }
+        try {
+            if (started != null) {
+                GameProcess.end(started, limits.ending());
+            }
+        } finally {
+            ClientLauncher.discard(lock);
+            synchronized (this) {
+                over = true;
+                notifyAll();
+            }
+        }
+    }
+
+    private synchronized void awaitRelease() {
+        boolean interrupted = false;
+        while (!over) {
+            try {
+                wait();
+            } catch (InterruptedException later) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private synchronized boolean pause(Duration limit) throws InterruptedException {
+        long until = System.nanoTime() + limit.toNanos();
+        for (long left = limit.toMillis(); left > 0 && !hasEnded() && lifeline == null;
+                left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime())) {
+            wait(left);
+        }
+        return !hasEnded() && lifeline == null;
+    }
+
+    private synchronized boolean move(Phase from, Phase to) {
+        if (phase != from) {
+            return false;
+        }
+        phase = to;
+        changed();
+        return true;
+    }
+
+    private synchronized boolean isWaiting() {
+        return phase == Phase.WAITING_FOR_LAUNCHER;
+    }
+
+    private synchronized boolean isLifeline(Socket visitor) {
+        return lifeline == visitor;
+    }
+
+    private synchronized boolean hasMet() {
+        return game != null;
+    }
+
+    private synchronized void note(Exception problem) {
+        if (failure != null) {
+            failure.addSuppressed(problem);
+        }
+    }
+
+    private synchronized boolean hasEnded() {
+        return phase == Phase.STOPPED || phase == Phase.FAILED;
+    }
+
+    private synchronized void changed() {
+        changes++;
+        notifyAll();
+    }
+
+    private Duration elapsed() {
+        return Duration.ofNanos(System.nanoTime() - begun);
+    }
+
+    private String message() {
+        return switch (phase) {
+            case WAITING_FOR_LAUNCHER -> elapsed().compareTo(limits.person()) < 0
+                    ? "MultiMC was asked to start \"" + instance.title() + "\" and has not started the game yet."
+                    : "MultiMC has not started the game after " + elapsed().toSeconds() + " seconds. " + lookAtMultiMc();
+            case STARTING -> "The game is starting.";
+            case JOINING -> "The game is joining the server.";
+            case STOPPED -> player != null
+                    ? "The game was closed. MultiMC stays open."
+                    : "Nothing waits for the game any more. MultiMC cannot be told to stop, so a game may still appear for a "
+                            + "moment and end by itself." + CLOSE_WINDOWS;
+            case FAILED -> failure.getMessage();
+        };
+    }
+
+    private String lookAtMultiMc() {
+        return "Tell the person to look at the MultiMC window. Common reasons: the login expired, there is no default "
+                + "account, a first setup window or an update is waiting, there is no Java "
+                + (request.minecraftVersion().startsWith("1.") ? "21" : "25") + ", files are still being downloaded, or the "
+                + "instance \"" + instance.title() + "\" is already open. Do not click there for them.";
+    }
+
+    private static String spoken(Duration limit) {
+        return limit.toMinutes() + " minutes";
+    }
+
+    private static LaunchException unexpected() {
+        return new LaunchException(LaunchError.LAUNCH_FAILED, "The VitaminMCP mod in the game does not speak as expected, "
+                + "so the game was closed. The mod and this server may be of different versions. Tell the person.");
+    }
+
+    private static void run(String name, Runnable task) {
+        Thread thread = new Thread(task, name);
+        thread.setDaemon(true);
+        thread.start();
+    }
+}
