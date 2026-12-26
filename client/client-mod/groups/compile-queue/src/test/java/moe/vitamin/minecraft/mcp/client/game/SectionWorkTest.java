@@ -6,10 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
+import moe.vitamin.minecraft.mcp.client.GameVersion;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
+import net.minecraft.client.renderer.SectionBufferBuilderPool;
 import net.minecraft.client.renderer.chunk.CompileTaskDynamicQueue;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.world.phys.Vec3;
@@ -28,19 +32,26 @@ class SectionWorkTest {
         sections = GameObjects.withoutConstructor(SectionRenderDispatcher.class);
         GameObjects.set(sections, "compileQueue", queue);
         GameObjects.set(sections, "toUpload", uploads);
+        SectionBufferBuilderPool buffers = GameObjects.withoutConstructor(SectionBufferBuilderPool.class);
+        GameObjects.set(buffers, "freeBuffers",
+                new ArrayDeque<>(List.of(GameObjects.withoutConstructor(SectionBufferBuilderPack.class))));
+        GameObjects.set(sections, "bufferPool", buffers);
     }
 
     @Test
-    void aCancelledTaskTheGameStillCountsIsNotWaitedFor() {
+    void aCancelledTaskTheGameStillCountsIsNotWaitedFor() throws ReflectiveOperationException {
         Task task = new Task(sections.new RenderSection(0, 0));
         queue.add(task);
+        if (!GameVersion.atLeast("1.21.6")) {
+            GameObjects.set(sections, "toBatchCount", 1);
+        }
         assertFalse(SectionWork.allCompiled(sections));
         task.cancel();
         assertTrue(SectionWork.allCompiled(sections));
 
+        takeTheNextTask();
         assertNull(queue.poll(Vec3.ZERO));
-        assertEquals(1, queue.size());
-        assertFalse(sections.isQueueEmpty());
+        assertEquals(GameVersion.atLeast("1.21.11"), sections.isQueueEmpty());
         assertTrue(SectionWork.allCompiled(sections));
         assertTrue(SectionWork.allUploaded(sections));
     }
@@ -64,6 +75,12 @@ class SectionWorkTest {
         assertFalse(SectionWork.allUploaded(sections));
         uploads.clear();
         assertTrue(SectionWork.allUploaded(sections));
+    }
+
+    private void takeTheNextTask() throws ReflectiveOperationException {
+        Method next = SectionRenderDispatcher.class.getDeclaredMethod("runTask");
+        next.setAccessible(true);
+        next.invoke(sections);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

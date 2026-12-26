@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.IntStream;
+import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
@@ -47,7 +48,7 @@ class ScreenReaderTest {
     static void loadTheGame() throws ReflectiveOperationException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        if (System.getProperty("client.minecraft.version").equals("26.1.2")) {
+        if (GameVersion.atLeast("26.1")) {
             GameObjects.set(BuiltInRegistries.ITEM.wrapAsHolder(Items.DIAMOND), "components", DataComponentMap.EMPTY);
         }
     }

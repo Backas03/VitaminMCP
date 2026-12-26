@@ -13,6 +13,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.mixin.ContainerScreenAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
@@ -123,7 +124,7 @@ class GameHandsTest {
         GameObjects.set(player, "handsBusy", true);
         assertTrue(attack().getMessage().contains("rowing"));
         GameObjects.set(player, "handsBusy", false);
-        if (!FakeMinecraft.VERSION.equals("26.1.2")) {
+        if (!GameVersion.atLeast("1.21.11")) {
             assertDoesNotThrow(() -> hands.requirePress("key.attack", LEFT, null));
         }
     }
@@ -215,8 +216,8 @@ class GameHandsTest {
         OverlayRecipeComponent choices = GameObjects.withoutConstructor(OverlayRecipeComponent.class);
         GameObjects.set(page, "overlay", choices);
         GuiEventListener book = (GuiEventListener) GameObjects.withoutConstructor(Class.forName(
-                "net.minecraft.client.gui.screens.recipebook." + (FakeMinecraft.VERSION.equals("1.21.1")
-                        ? "RecipeBookComponent" : "FurnaceRecipeBookComponent")));
+                "net.minecraft.client.gui.screens.recipebook." + (GameVersion.atLeast("1.21.3")
+                        ? "FurnaceRecipeBookComponent" : "RecipeBookComponent")));
         GameObjects.set(book, "recipeBookPage", page);
         ContainerScreen screen = fake.show(ContainerScreen.class, menu, book);
         GameObjects.set(screen, "hoveredSlot", menu.slots.get(0));
@@ -385,7 +386,7 @@ class GameHandsTest {
             sneak.setDown(true);
             hands.giveBack();
             assertFalse(hands.taken());
-            assertEquals(!FakeMinecraft.VERSION.equals("26.1.2"), sneak.isDown());
+            assertEquals(!GameVersion.atLeast("1.21.11"), sneak.isDown());
             hands.take("a");
             assertEquals("kept", hands.clipboard());
             hands.giveBack();
@@ -401,7 +402,7 @@ class GameHandsTest {
     @Test
     void letsGoOfTheButtonsThePersonHolds() throws ReflectiveOperationException {
         fake.show(PauseScreen.class, "Menu");
-        if (!FakeMinecraft.VERSION.equals("1.21.1")) {
+        if (GameVersion.atLeast("1.21.3")) {
             GameObjects.set(fake.game, "framerateLimitTracker", GameObjects.withoutConstructor(
                     Class.forName("com.mojang.blaze3d.platform.FramerateLimitTracker")));
         }
@@ -522,7 +523,7 @@ class GameHandsTest {
         GameObjects.set(AbstractWidget.class, widget, "message", Component.literal(label));
         GameObjects.set(AbstractWidget.class, widget, "width", 100);
         GameObjects.set(AbstractWidget.class, widget, "height", 20);
-        if (FakeMinecraft.VERSION.equals("26.1.2") && type == MultiLineEditBox.class) {
+        if (GameVersion.atLeast("26.1") && type == MultiLineEditBox.class) {
             GameObjects.set(widget, "scrollbarSettings",
                     type.getMethod("defaultSettings", int.class).invoke(null, 4));
         }
