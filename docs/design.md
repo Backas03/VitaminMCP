@@ -42,8 +42,9 @@ Java MCP side communicates with it only through the version-neutral runner proto
 
 ### Limits (know them going in)
 
-Resource packs, client rendering and shaders cannot be verified this way. Only that the relevant
-packet was sent.
+Resource packs and client rendering cannot be verified with a bot. Only that the relevant packet was
+sent. What a player sees is read from a real client instead (§17), which comes beside the bots and
+does not replace them. Shaders are out of scope for both.
 
 ---
 
@@ -339,6 +340,8 @@ bot/
 orchestrator/        native server startup / world reset / version matrix
 testkit/             scenario runner, wait_for, assertions
 mcp-server/          tool exposure + assembly (entry point)
+client/
+  client-mod/        Fabric mod for the player's own client. A Gradle build of its own (§17.2)
 ```
 
 ### Why a monorepo
@@ -547,6 +550,8 @@ The design assumes installation on a production server.
 - Do not relax any of these defaults for the convenience of a test
 
 read-only mode alone is worth shipping independently. Do not blur that boundary.
+
+The client mod has defaults of its own, for a player's screen instead of a server (§17.4).
 
 ### 14.1 Console activity log (2026-07-31)
 
@@ -804,6 +809,96 @@ Three publishes, none of them reversible, and each depends on the last:
    which GitHub OIDC proves ownership of from CI
 
 Every check that can fail runs before step 1. Nothing here can be unpublished.
+
+---
+
+## 17. Attaching to a real client (2026-12-27)
+
+A bot takes the real path through the protocol and stops where drawing starts. Whether a pack GUI
+lines up, a glyph exists or a tooltip fits is decided after that point, in a program that only a
+player runs. So the MCP server attaches to a Minecraft client that a person started, reads what it
+drew, and can press its keys.
+
+The bots stay. A bot is light and several can join at once. A real client is for the questions a bot
+cannot answer.
+
+### 17.1 The game listens, on loopback
+
+The mod opens an HTTP server on `127.0.0.1`, on a port the system picks, with a new token for every
+start. It leaves both in a file under `~/.vitaminmcp/clients/`, readable by the owner. This is the
+handshake of §14.3 again, for the same reason: there is nothing to configure and nothing to copy.
+
+- **The address is not a setting.** The agent can leave loopback because a server may be far away. A
+  person's own screen has no reason to be.
+- **The token is there although only this machine can connect**, because every account on it can
+  reach a loopback port. A request with an `Origin` header or a foreign `Host` is refused, which
+  keeps web pages out.
+- **A file does not mean a running game.** Files of crashed games stay behind, so a client counts
+  only when it answers with the token and the same instance id.
+
+Which session a client belongs to is asked of the agent, not taken from the address. The agent says
+whether the player with that UUID is online. Behind a proxy every backend has the same address, and
+through a tunnel every server is `localhost`; the UUID still tells them apart. Outside play there is
+no player to ask about, so the pairing falls back to the last pair or the address, and `pairedBy` says
+that it did. As in §14.3, a doubtful match is a list and not a pick.
+
+### 17.2 Why a mod
+
+| | Why not |
+|---|---|
+| Capture and input through the operating system | Needs permissions on macOS, does not work the same under Wayland, and sees whatever covers the window. It also cannot say why something looks wrong |
+| A plugin channel from the server | Does not exist outside play, where the pack prompt and the disconnect screen are. It would also let any server ask for the player's screen |
+| The player presses F2 and the tool reads the file | Works without any of this, but nothing can be automated and there is no diagnosis |
+| A Java agent without a loader | Would hook into obfuscated names up to 1.21.11 |
+
+A mod sees the frame the game drew, the resource packs and their errors, and the screens outside play.
+It needs Fabric Loader and not Fabric API, so there is one thing less to match to the game's version.
+
+It is a Gradle build of its own under `client/client-mod`. In the main build, everyone who builds the
+project would have to download Minecraft and have Java 25. The versions share one source and
+override single files at the same path, as the bot backends did in §4.4. The handshake and message
+classes of `contract` are compiled in as source, so both sides still read one definition.
+
+### 17.3 Input goes in where the operating system hands it over
+
+Calling the game's own "click slot 13" would be simpler, and it would pass where a player fails: with
+the slot under a button, outside the window or on a block out of reach. So keys, mouse and
+characters are given to the game at the point where the window system would give them, and the game
+does the rest: key binds, what is under the cursor, what is in the crosshair, the packets.
+
+- **What the game would ignore is a failure.** A letter with no field to go to, an attack during the
+  pause after a swing at nothing, a click on a covered slot. A real game drops these silently, and a
+  test that passes over them has tested nothing.
+- **The step names its target, and the game has to agree.** The aim is compared with what the game
+  itself points at before the button goes down.
+- **The view is the exception.** `look_at` sets the angle instead of dragging the mouse, and the answer
+  lists it under `shortcuts`. The click waits until the server has been sent the new direction, for
+  the reason given in §11.
+- **The person's own input is dropped while the tool holds the controls.** A Shift held by a person
+  would turn a plain click into a shift-click. Esc is the exception.
+- **The answer says what was aimed at, not what came of it.** The outcome is read from the screen and
+  from the server.
+
+### 17.4 Closed until the player opens it
+
+The agent is read-only by default because a server is worth protecting. A player's client is their
+screen and their account, so the mod's defaults are narrower still.
+
+- **Only allowed servers are visible**, and only this machine is on the list at first. The check is
+  made on the address the game is really connected to, again for the frame that is captured and for
+  every tick of input. Title screen, server list and singleplayer are never visible.
+- **Control is off.** The input acts with every right of the account that is logged in, and the one
+  choosing it is a model that reads chat, signs and item names written by others. That is a decision
+  for the person at the game, so it is a line in a file on their side. No tool can change it, and the
+  refusals ask the model to ask the person.
+- **Control also needs an agent that is not read-only**, and the player confirmed by UUID. Otherwise
+  the client would be a way around read-only: a real player can do what `command_exec` was not allowed
+  to.
+- **A shared `--http` server has no client tools** unless it was started with them. Its endpoint has no
+  token (§16.2), so everyone who can reach the port could look at the screen.
+- **What happens is visible to the person.** The window title says when the client is in use and when
+  it is under control, and the game's log has a line for every picture and every run. The title is
+  used because a mark inside the window would be in the pictures.
 
 ---
 
