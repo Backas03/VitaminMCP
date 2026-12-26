@@ -17,12 +17,16 @@ import java.util.zip.ZipOutputStream;
 final class Pack {
 
     static final int LAST_PRE_MINOR_FORMAT = 64;
+    static final String METADATA = "pack.mcmeta";
 
     private Pack() {
     }
 
     static byte[] build(Spec spec, Path formats) throws IOException {
-        Map<String, byte[]> entries = entries(spec, Json.object(Json.parse(Files.readString(formats))));
+        return zip(entries(spec, Json.object(Json.parse(Files.readString(formats)))));
+    }
+
+    static byte[] zip(Map<String, byte[]> entries) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
             for (Map.Entry<String, byte[]> file : entries.entrySet()) {
@@ -44,7 +48,7 @@ final class Pack {
 
     private static Map<String, byte[]> entries(Spec spec, Map<String, Object> formats) throws IOException {
         Map<String, byte[]> entries = new TreeMap<>();
-        entries.put("pack.mcmeta", json(metadata(spec, formats)));
+        entries.put(METADATA, json(metadata(spec, formats)));
 
         Map<String, Object> provider = new LinkedHashMap<>(Json.object(spec.get("guiMarker", "provider")));
         entries.put(spec.text("guiMarker", "fontFile"), json(Map.of("providers", List.of(provider))));
@@ -69,7 +73,7 @@ final class Pack {
         return entries;
     }
 
-    private static Map<String, Object> metadata(Spec spec, Map<String, Object> formats) {
+    static Map<String, Object> metadata(Spec spec, Map<String, Object> formats) {
         int lowest = Integer.MAX_VALUE;
         int highest = 0;
         for (String version : spec.texts("versions")) {
@@ -124,7 +128,7 @@ final class Pack {
         return channels[0] << 16 | channels[1] << 8 | channels[2];
     }
 
-    private static byte[] json(Object value) {
+    static byte[] json(Object value) {
         return (Json.write(value) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 }

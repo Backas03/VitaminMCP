@@ -1,0 +1,10 @@
+{
+  "size": 54,
+  "items": [
+    {"slot": 0, "material": "DIAMOND", "amount": 1, "name": "First slot", "lore": ["Top left corner"]},
+    {"slot": 8, "material": "EMERALD", "amount": 3, "name": "End of the first row", "lore": ["100 coins", "Click to buy"]},
+    {"slot": 22, "material": "IRON_INGOT", "amount": 5, "name": "Middle", "lore": []},
+    {"slot": 45, "material": "GOLD_INGOT", "amount": 16, "name": "Start of the last row", "lore": ["Costs nothing"]},
+    {"slot": 53, "material": "BARRIER", "amount": 1, "name": "Last slot", "lore": ["Bottom right corner"]}
+  ]
+}

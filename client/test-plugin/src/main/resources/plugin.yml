@@ -1,0 +1,12 @@
+name: VitaminMCPTest
+version: '1'
+main: moe.vitamin.minecraft.mcp.testplugin.TestPlugin
+description: Opens a chest menu and sends resource packs for the client smoke test. Never released.
+api-version: '1.21'
+commands:
+  vmcpgui:
+    description: Opens the 54 slot menu for a player.
+    usage: 'Usage: /vmcpgui <player> <title>'
+  vmcppack:
+    description: Replaces the resource packs a player was sent with the one at a URL.
+    usage: 'Usage: /vmcppack <player> <true|false: required> <url>'

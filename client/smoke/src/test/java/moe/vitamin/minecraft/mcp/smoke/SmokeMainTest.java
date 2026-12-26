@@ -104,6 +104,18 @@ class SmokeMainTest {
     }
 
     @Test
+    void refusesDiagnoseWithoutTheTestPlugin() throws IOException {
+        Map<String, String> properties = properties(directory.resolve("out"));
+        properties.put("checks", "diagnose");
+        properties.put("client.dir", directory.toString());
+        properties.put("mcp.jar", "mcp.jar");
+        properties.put("agent.jar", "agent.jar");
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
+        properties.put("test.plugin.jar", "plugin.jar");
+        assertEquals(Settings.Check.DIAGNOSE, Settings.from(spec, properties::get).check());
+    }
+
+    @Test
     void refusesRefusalsWithoutTheMcpJar() throws IOException {
         Map<String, String> properties = properties(directory.resolve("out"));
         properties.put("checks", "refusals");

@@ -30,9 +30,9 @@ on:
         default: '["1.21.1", "1.21.8", "26.1.2"]'
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals or pairing; refusals and pairing run on Linux with 1.21.8 only
+        description: JSON list of checks, capture, control, attach, refusals, pairing or diagnose; refusals and pairing run on Linux with 1.21.8 only, diagnose on Linux and Windows with 1.21.8 only
         required: false
-        default: '["capture", "control", "attach", "refusals", "pairing"]'
+        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose"]'
         type: string
 
 permissions:
@@ -100,6 +100,7 @@ jobs:
           set -euo pipefail
           download() {
             ./gradlew -p client/smoke test --test-dry-run --no-daemon &&
+              ./gradlew -p client/test-plugin test --test-dry-run --no-daemon &&
               ./gradlew :contract:test --test-dry-run :mcp-server:test --test-dry-run :testkit:test --test-dry-run dist --no-daemon
           }
           for wait in 60 180 480; do
@@ -158,12 +159,19 @@ jobs:
           done
           exit "$failed"
 
+      - name: Test and build the plugin the smoke test drives
+        run: |
+          set -euo pipefail
+          ./gradlew -p client/test-plugin test --rerun jar --no-daemon
+          cp client/test-plugin/build/libs/vitaminmcp-test-plugin.jar build/dist/
+
       - uses: actions/upload-artifact@v5
         with:
           name: client-jars
           path: |
             build/dist/mcp-server.jar
             build/dist/VitaminMCP.jar
+            build/dist/vitaminmcp-test-plugin.jar
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v5
@@ -173,6 +181,7 @@ jobs:
           path: |
             client/smoke/build/reports/tests
             client/smoke/build/samples
+            client/test-plugin/build/reports/tests
             client/test-pack/build/vitaminmcp-marker.zip
           if-no-files-found: warn
 
@@ -297,7 +306,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"]') }}
         mc: ${{ fromJSON(inputs.mc || '["1.21.1", "1.21.8", "26.1.2"]') }}
-        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals", "pairing"]') }}
+        check: ${{ fromJSON(inputs.check || '["capture", "control", "attach", "refusals", "pairing", "diagnose"]') }}
         shard: ${{ fromJSON(inputs.shards || '[1]') }}
         exclude:
           - { os: windows-2025, mc: '1.21.1' }
@@ -315,6 +324,11 @@ jobs:
           - { check: pairing, os: macos-26 }
           - { check: pairing, mc: '1.21.1' }
           - { check: pairing, mc: '26.1.2' }
+          - { check: diagnose, os: macos-15 }
+          - { check: diagnose, os: macos-15-intel }
+          - { check: diagnose, os: macos-26 }
+          - { check: diagnose, mc: '1.21.1' }
+          - { check: diagnose, mc: '26.1.2' }
 
     steps:
       - uses: actions/checkout@v5
@@ -392,7 +406,7 @@ jobs:
           fi
 
       - name: Fetch the MCP server and the agent plugin
-        if: matrix.check == 'attach' || matrix.check == 'pairing' || matrix.check == 'refusals'
+        if: contains(fromJSON('["attach", "pairing", "refusals", "diagnose"]'), matrix.check)
         uses: actions/download-artifact@v5
         with:
           name: client-jars
@@ -487,11 +501,15 @@ jobs:
             wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
           fi
           jars=()
-          if [ "$CHECK" = "attach" ] || [ "$CHECK" = "pairing" ] || [ "$CHECK" = "refusals" ]; then
-            jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")")
-          fi
+          case "$CHECK" in
+            attach | pairing | refusals | diagnose)
+              jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")") ;;
+          esac
           if [ "$CHECK" = "pairing" ]; then
             jars+=("-Pvelocity.jar=$(path "$PWD/velocity.jar")")
+          fi
+          if [ "$CHECK" = "diagnose" ]; then
+            jars+=("-Ptest.plugin.jar=$(path "$PWD/jars/vitaminmcp-test-plugin.jar")")
           fi
           status=0
           for run in $(seq 1 "$REPEAT"); do

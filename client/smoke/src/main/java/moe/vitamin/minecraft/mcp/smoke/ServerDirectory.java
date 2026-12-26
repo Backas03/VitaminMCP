@@ -44,15 +44,21 @@ final class ServerDirectory {
         }
     }
 
-    static void installAgent(Path directory, Path jar, int port, String token) throws IOException {
-        Path plugins = Files.createDirectories(directory.resolve("plugins"));
-        Files.copy(jar, plugins.resolve("VitaminMCP.jar"), StandardCopyOption.REPLACE_EXISTING);
-        Files.write(Files.createDirectories(plugins.resolve("VitaminMCP")).resolve("config.yml"), List.of(
+    static void installAgent(Path directory, Path jar, int port, String token, boolean readOnly)
+            throws IOException {
+        installPlugin(directory, jar, "VitaminMCP.jar");
+        Path configuration = Files.createDirectories(directory.resolve("plugins").resolve("VitaminMCP"));
+        Files.write(configuration.resolve("config.yml"), List.of(
                 "bind-address: \"127.0.0.1\"",
                 "port: " + Guard.port(port),
                 "auth-token: \"" + token + "\"",
                 "local-handshake: true",
-                "read-only: false"));
+                "read-only: " + readOnly));
+    }
+
+    static void installPlugin(Path directory, Path jar, String name) throws IOException {
+        Path plugins = Files.createDirectories(directory.resolve("plugins"));
+        Files.copy(jar, plugins.resolve(name), StandardCopyOption.REPLACE_EXISTING);
     }
 
     static void velocity(Path directory, int port, Map<String, Integer> backends, String start)

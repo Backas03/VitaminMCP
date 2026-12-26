@@ -49,6 +49,9 @@ final class FakeClient implements AutoCloseable {
     volatile String refusal;
     volatile String openScreen;
     volatile String pointingAtBlock;
+    volatile Integer hoveredSlot;
+    volatile boolean reportsHoveredSlot = true;
+    volatile List<String> features = List.of("screenshot");
     volatile Runnable onInput = () -> {
     };
     private final HttpServer server;
@@ -108,6 +111,7 @@ final class FakeClient implements AutoCloseable {
         hello.put("instanceId", instanceId);
         hello.put("phase", phase);
         hello.put("visit", visit);
+        hello.put("features", features);
         if (allowed) {
             Map<String, Object> where = new LinkedHashMap<>(Json.object(hello.get("server")));
             where.put("typed", typed);
@@ -127,6 +131,9 @@ final class FakeClient implements AutoCloseable {
         Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
                 "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
         state.put("pointingAtBlock", pointingAtBlock);
+        if (reportsHoveredSlot) {
+            state.put("hoveredSlot", hoveredSlot);
+        }
         state.put("terrainReady", unreadyStates.getAndDecrement() <= 0 && terrainReady);
         state.put("screen", phase.equals("configuration") ? PACK_PROMPT : screenTitle);
         return state;
