@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.bot.spi.ClientMessage;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
@@ -31,6 +32,8 @@ public final class ScenarioRunner {
             + "read-only. Set 'read-only: false' in config.yml and restart the server to allow "
             + "players or scenarios to change it.";
 
+    public static final String PAIRED = "paired";
+
     private static final String UNKNOWN_MODE = "Bot actions are unavailable: the agent did not "
             + "say whether it still allows them, so they are refused until it does; ";
 
@@ -38,6 +41,7 @@ public final class ScenarioRunner {
     private final AgentClient agent;
     private final ClientSteps clients;
     private final String whyReadOnly;
+    private final BooleanSupplier cancelled;
 
     public ScenarioRunner(BotRunner bots, AgentClient agent) {
         this(() -> bots, agent,
@@ -46,10 +50,16 @@ public final class ScenarioRunner {
 
     public ScenarioRunner(
             BotSource bots, AgentClient agent, ClientSteps clients, String whyReadOnly) {
+        this(bots, agent, clients, whyReadOnly, () -> false);
+    }
+
+    public ScenarioRunner(BotSource bots, AgentClient agent, ClientSteps clients,
+            String whyReadOnly, BooleanSupplier cancelled) {
         this.bots = bots;
         this.agent = agent;
         this.clients = clients;
         this.whyReadOnly = whyReadOnly;
+        this.cancelled = cancelled;
     }
 
     public static String whyReadOnly(JsonNode serverInfo) {
@@ -65,6 +75,14 @@ public final class ScenarioRunner {
     }
 
     public ScenarioResult run(String scenarioJson) {
+        try {
+            return steps(scenarioJson);
+        } finally {
+            clients.release();
+        }
+    }
+
+    private ScenarioResult steps(String scenarioJson) {
         JsonNode steps;
         try {
             steps = MAPPER.readTree(scenarioJson);
@@ -94,6 +112,11 @@ public final class ScenarioRunner {
                         index, "?", "step has no 'action'", step.toString()));
                 return new ScenarioResult(false, results);
             }
+            if (cancelled.getAsBoolean()) {
+                results.add(ScenarioResult.StepResult.failed(
+                        index, action, "the scenario was cancelled before this step", ""));
+                return new ScenarioResult(false, results);
+            }
 
             // Where the streams stand before this step, so a failure can be shown the window it
             // happened in rather than everything the server has retained.
@@ -115,7 +138,8 @@ public final class ScenarioRunner {
             }
 
             if (!result.passed()) {
-                results.add(withClientEvidence(result, startedAt));
+                results.add(cancelled.getAsBoolean()
+                        ? result : withClientEvidence(result, startedAt));
                 return new ScenarioResult(false, results);
             }
             results.add(result);
@@ -157,6 +181,14 @@ public final class ScenarioRunner {
 
     private ScenarioResult.StepResult execute(
             int index, String action, JsonNode step, long scenarioStart, Moment before) {
+        if (ClientActions.knows(action) && step.hasNonNull("client")) {
+            return onClient(index, action, step, before);
+        }
+        if (ClientActions.needsClient(action)) {
+            throw new IllegalArgumentException("only a real client can do '" + action
+                    + "'. Give 'client' instead of 'bot': \"" + PAIRED + "\", or the start of an "
+                    + "instanceId.");
+        }
         return switch (action) {
             case "spawn" -> {
                 String name = required(step, "bot");
@@ -290,21 +322,13 @@ public final class ScenarioRunner {
             }
 
             case "chat" -> {
-                if (!before.events().startsWith("events:")) {
-                    throw new IllegalStateException("could not read the event cursor to verify chat");
-                }
+                requireEventCursor(before);
                 long[] messageSequence = new long[1];
                 act(step, bot -> {
                     messageSequence[0] = bot.inspect().nextMessageSequence();
                     bot.chat(required(step, "message"));
                 });
-                ObjectNode arguments = AgentClient.arguments();
-                arguments.put("condition", "event");
-                arguments.put("eventType", "AsyncChatEvent");
-                arguments.put("player", required(step, "bot"));
-                arguments.put("sinceSequence", Long.parseLong(before.events().substring(7)));
-                arguments.put("timeoutMillis", step.path("timeoutMillis").asLong(DEFAULT_WAIT.toMillis()));
-                JsonNode result = agent.call("wait_for", arguments);
+                JsonNode result = awaitChat(required(step, "bot"), step, before);
                 if (result.path("matched").asBoolean()) {
                     yield ScenarioResult.StepResult.ok(index, action, "server received player chat");
                 }
@@ -495,6 +519,51 @@ public final class ScenarioRunner {
 
             default -> throw new IllegalArgumentException("unknown action '" + action + "'");
         };
+    }
+
+    private ScenarioResult.StepResult onClient(
+            int index, String action, JsonNode step, Moment before) {
+        if (step.hasNonNull("bot")) {
+            throw new IllegalArgumentException("step takes 'bot' or 'client', not both");
+        }
+        String client = step.get("client").asText("");
+        if (client.isBlank()) {
+            throw new IllegalArgumentException("'client' must be \"" + PAIRED + "\" or the start "
+                    + "of an instanceId but was " + step.get("client"));
+        }
+        boolean chat = "chat".equals(action);
+        if (chat) {
+            requireEventCursor(before);
+        }
+        ClientSteps.Acted acted = clients.act(client, step);
+        if (!chat) {
+            return ScenarioResult.StepResult.ok(index, action, acted.detail());
+        }
+        JsonNode seen = awaitChat(acted.player(), step, before);
+        return seen.path("matched").asBoolean()
+                ? ScenarioResult.StepResult.ok(index, action,
+                        "server received player chat, " + acted.detail())
+                : ScenarioResult.StepResult.failed(index, action,
+                        "chat never reached AsyncChatEvent; look at the client's screen for a "
+                                + "refusal, " + acted.detail(),
+                        "events=" + seen.path("recentEvents")
+                                + " logs=" + seen.path("recentLogs"));
+    }
+
+    private static void requireEventCursor(Moment before) {
+        if (!before.events().startsWith("events:")) {
+            throw new IllegalStateException("could not read the event cursor to verify chat");
+        }
+    }
+
+    private JsonNode awaitChat(String player, JsonNode step, Moment before) {
+        ObjectNode arguments = AgentClient.arguments();
+        arguments.put("condition", "event");
+        arguments.put("eventType", "AsyncChatEvent");
+        arguments.put("player", player);
+        arguments.put("sinceSequence", Long.parseLong(before.events().substring(7)));
+        arguments.put("timeoutMillis", step.path("timeoutMillis").asLong(DEFAULT_WAIT.toMillis()));
+        return agent.call("wait_for", arguments);
     }
 
     /** Checks a menu against what the step said should be in it. */

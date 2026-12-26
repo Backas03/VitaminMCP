@@ -105,6 +105,7 @@ class ScenarioRunnerTest {
                 "attack_entity", "use_block", "use_entity", "hold_item", "drop_item",
                 "place_block", "jump", "sneak", "sprint", "look_at", "assert_reachable",
                 "command", "chat", "console", "click_slot", "close_menu", "assert_message",
+                "press_key", "type_text", "click_widget", "click_at", "scroll",
                 "sleep", "client_dance", "Console", " wait_for", "")) {
             RecordingClient client = new RecordingClient();
 
@@ -446,6 +447,118 @@ class ScenarioRunnerTest {
         }
     }
 
+    @Test
+    void aStepWithClientIsDoneByTheClientAndTheControlsAreGivenBackOnce() {
+        RecordingClient client = new RecordingClient();
+
+        ScenarioResult result = runner(client, false).run("""
+                [{"action":"click_slot","client":"paired","slot":13},
+                 {"action":"console","command":"say hi"},
+                 {"action":"press_key","client":"6f0f","key":"key.inventory"}]
+                """);
+
+        assertTrue(result.passed(), result.describe());
+        assertEquals(List.of(
+                "'paired' {\"action\":\"click_slot\",\"client\":\"paired\",\"slot\":13}",
+                "'6f0f' {\"action\":\"press_key\",\"client\":\"6f0f\","
+                        + "\"key\":\"key.inventory\"}"), client.asked);
+        assertEquals("done by the client", result.steps().get(0).detail());
+        assertEquals(1, client.released);
+    }
+
+    @Test
+    void theControlsAreGivenBackHoweverTheScenarioEnds() {
+        String press = "{\"action\":\"press_key\",\"client\":\"paired\",\"key\":\"key.jump\"}";
+        for (String scenario : List.of("[" + press + "]", "[" + press + ",{}]", "not json", "{}",
+                "[" + press + ",{\"action\":\"console\"}]",
+                "[" + press + ",{\"action\":\"sleep\"}]")) {
+            RecordingClient client = new RecordingClient();
+            runner(client, false).run(scenario);
+            assertEquals(1, client.released, scenario);
+        }
+
+        RecordingClient refusing = new RecordingClient();
+        refusing.refusal = new IllegalStateException("busy: someone else holds the controls");
+        ScenarioResult.StepResult failed = runner(refusing, false).run("[" + press + "]").failure();
+        assertEquals("busy: someone else holds the controls", failed.detail());
+        assertEquals(1, refusing.released);
+
+        RecordingClient readOnly = new RecordingClient();
+        assertThrows(IllegalStateException.class,
+                () -> runner(readOnly, true).run("[" + press + "]"));
+        assertEquals(List.of(), readOnly.asked);
+        assertEquals(1, readOnly.released);
+    }
+
+    @Test
+    void aClientStepIsRefusedOnceTheAgentIsReadOnly() {
+        RecordingClient client = new RecordingClient();
+        modeAfterAWait = MAPPER.createObjectNode().put("readOnly", true);
+
+        ScenarioResult result = runner(client, false).run("""
+                [{"action":"wait_for"},{"action":"jump","client":"paired"}]
+                """);
+
+        assertTrue(result.failure().detail().contains("running read-only"), result.describe());
+        assertEquals(List.of(), client.asked);
+    }
+
+    @Test
+    void whoDoesAStepIsNeverGuessed() {
+        Map<String, String> refusals = new LinkedHashMap<>();
+        refusals.put("{\"action\":\"jump\",\"bot\":\"Tester1\",\"client\":\"paired\"}",
+                "step takes 'bot' or 'client', not both");
+        refusals.put("{\"action\":\"jump\",\"client\":\" \"}", "'client' must be \"paired\"");
+        refusals.put("{\"action\":\"press_key\",\"bot\":\"Tester1\",\"key\":\"key.jump\"}",
+                "only a real client can do 'press_key'");
+        refusals.put("{\"action\":\"click_at\"}", "only a real client can do 'click_at'");
+
+        refusals.forEach((step, why) -> {
+            RecordingClient client = new RecordingClient();
+            ScenarioResult result = runner(client, false).run("[" + step + "]");
+            assertTrue(result.failure().detail().startsWith(why), result.describe());
+            assertEquals(List.of(), client.asked);
+        });
+    }
+
+    @Test
+    void chatFromTheClientPassesOnlyOnceTheServerSawIt() {
+        String chat = "[{\"action\":\"chat\",\"client\":\"paired\",\"message\":\"hi\","
+                + "\"timeoutMillis\":100}]";
+
+        ScenarioResult arrived = runner(new RecordingClient(), false).run(chat);
+
+        assertTrue(arrived.passed(), arrived.describe());
+        assertEquals("server received player chat, done by the client",
+                arrived.steps().get(0).detail());
+        assertEquals("wait_for {\"condition\":\"event\",\"eventType\":\"AsyncChatEvent\","
+                + "\"player\":\"Backas\",\"sinceSequence\":41,\"timeoutMillis\":100}",
+                only("wait_for"));
+
+        matches = false;
+        ScenarioResult lost = runner(new RecordingClient(), false).run(chat);
+        assertTrue(lost.failure().detail().startsWith("chat never reached AsyncChatEvent"),
+                lost.describe());
+    }
+
+    @Test
+    void aCancelledScenarioStopsBeforeItsNextStepAndCapturesNothing() {
+        RecordingClient client = new RecordingClient();
+        AtomicInteger asked = new AtomicInteger();
+
+        ScenarioResult result = new ScenarioRunner(NO_BOTS, agent, client, null,
+                () -> asked.incrementAndGet() > 1).run("""
+                [{"action":"jump","client":"paired"},{"action":"console","command":"never"}]
+                """);
+
+        assertEquals(2, result.failure().index());
+        assertEquals("the scenario was cancelled before this step", result.failure().detail());
+        assertEquals(1, client.asked.size());
+        assertEquals(List.of(), client.since);
+        assertFalse(calls.stream().anyMatch(call -> call.contains("never")), calls.toString());
+        assertEquals(1, client.released);
+    }
+
     private ScenarioRunner runner(ClientSteps clients, boolean readOnly) {
         return new ScenarioRunner(
                 NO_BOTS, agent, clients, readOnly ? ScenarioRunner.READ_ONLY : null);
@@ -462,6 +575,8 @@ class ScenarioRunnerTest {
         private final List<String> asked = new ArrayList<>();
         private final List<Long> since = new ArrayList<>();
         private String evidence = "";
+        private RuntimeException refusal;
+        private int released;
 
         @Override
         public String screenshot(String client, ScreenshotRequest request) {
@@ -473,6 +588,20 @@ class ScenarioRunnerTest {
         public String waitFor(String client, WaitRequest request) {
             asked.add("'" + client + "' " + request);
             return "matched";
+        }
+
+        @Override
+        public Acted act(String client, JsonNode step) {
+            asked.add("'" + client + "' " + step);
+            if (refusal != null) {
+                throw refusal;
+            }
+            return new Acted("done by the client", "Backas");
+        }
+
+        @Override
+        public void release() {
+            released++;
         }
 
         @Override

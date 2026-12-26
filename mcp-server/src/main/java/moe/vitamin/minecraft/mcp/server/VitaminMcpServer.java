@@ -12,8 +12,15 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 
 /** The MCP server a client such as Claude Code launches. */
 public final class VitaminMcpServer {
@@ -33,9 +40,23 @@ public final class VitaminMcpServer {
 
     private final SessionTools tools;
     private final SetupPrompts prompts = new SetupPrompts(VERSION);
-    private final BiFunction<String, JsonNode, ToolResult> invoker;
+    private final Invoker invoker;
+    private final Map<Call, Accepted> waiting = new ConcurrentHashMap<>();
+    private final ReentrantLock turn = new ReentrantLock(true);
 
     private final boolean clientTools;
+
+    private interface Invoker {
+        ToolResult invoke(String name, JsonNode arguments, Call call);
+    }
+
+    record Accepted(JsonNode id, String method, JsonNode params, Call call) {
+
+        private boolean controlsClient() {
+            return "tools/call".equals(method) && SessionTools.controlsClient(
+                    params.path("name").asText(""), params.get("arguments"));
+        }
+    }
 
     VitaminMcpServer() {
         this(true);
@@ -50,7 +71,7 @@ public final class VitaminMcpServer {
     VitaminMcpServer(BiFunction<String, JsonNode, ToolResult> invoker) {
         this.clientTools = true;
         this.tools = new SessionTools();
-        this.invoker = invoker;
+        this.invoker = (name, arguments, call) -> invoker.apply(name, arguments);
     }
 
     static VitaminMcpServer shared(String clientToolsSetting) {
@@ -65,7 +86,10 @@ public final class VitaminMcpServer {
         ShotImage.headless();
         if (args.length == 0) {
             new ShotStore().cleanUpInBackground();
-            new VitaminMcpServer().run(System.in, System.out);
+            VitaminMcpServer server = new VitaminMcpServer();
+            Runtime.getRuntime().addShutdownHook(new Thread(
+                    () -> server.stopControl().join(), "VitaminMCP-stdio-shutdown"));
+            server.run(System.in, System.out);
         } else
             runHttp(args);
     }
@@ -107,42 +131,86 @@ public final class VitaminMcpServer {
 
         System.err.println("VitaminMCP server ready on stdio");
 
+        ExecutorService worker = Executors.newSingleThreadExecutor(
+                task -> new Thread(task, "VitaminMCP-stdio-tools"));
         try {
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.isBlank()) {
                     continue;
                 }
-                ObjectNode response = handle(line);
-                if (response != null) {
-                    out.println(response);
-                }
+                Supplier<ObjectNode> answer = read(line);
+                worker.execute(() -> {
+                    ObjectNode response = answer.get();
+                    if (response != null) {
+                        out.println(response);
+                    }
+                });
             }
         } finally {
+            waiting.values().stream().filter(Accepted::controlsClient)
+                    .forEach(accepted -> accepted.call().cancel());
+            worker.close();
             close();
         }
     }
 
-    ObjectNode handle(String line) {
+    private Supplier<ObjectNode> read(String line) {
         JsonNode request;
         try {
             request = MAPPER.readTree(line);
         } catch (IOException e) {
-            return error(null, -32700, "Malformed JSON");
+            return () -> error(null, -32700, "Malformed JSON");
         }
-
-        return handle(request);
+        Accepted accepted = accept(request);
+        return () -> accepted == null ? null : answer(accepted);
     }
 
-    synchronized ObjectNode handle(JsonNode request) {
+    ObjectNode handle(String line) {
+        return read(line).get();
+    }
+
+    ObjectNode handle(JsonNode request) {
+        Accepted accepted = accept(request);
+        return accepted == null ? null : answer(accepted);
+    }
+
+    private Accepted accept(JsonNode request) {
         JsonNode id = request.has("id") ? request.get("id") : null;
         String method = request.path("method").asText("");
         JsonNode params = request.has("params") ? request.get("params") : MAPPER.createObjectNode();
 
         if (id == null || id.isNull()) {
+            if ("notifications/cancelled".equals(method)) {
+                JsonNode cancelled = params.path("requestId");
+                waiting.values().stream().filter(accepted -> accepted.id().equals(cancelled))
+                        .forEach(accepted -> accepted.call().cancel());
+            }
             return null;
         }
+        Accepted accepted = new Accepted(id, method, params, new Call());
+        waiting.put(accepted.call(), accepted);
+        return accepted;
+    }
 
+    private ObjectNode answer(Accepted accepted) {
+        turn.lock();
+        try {
+            if (accepted.call().cancelled()) {
+                return null;
+            }
+            ObjectNode response = respond(accepted);
+            return accepted.call().cancelled() ? null : response;
+        } finally {
+            waiting.remove(accepted.call());
+            turn.unlock();
+        }
+    }
+
+    private ObjectNode respond(Accepted accepted) {
+        JsonNode id = accepted.id();
+        String method = accepted.method();
+        JsonNode params = accepted.params();
         try {
             return switch (method) {
                 case "initialize" -> success(id, initialize(params));
@@ -152,7 +220,7 @@ public final class VitaminMcpServer {
                     result.set("tools", tools.listTools());
                     yield success(id, result);
                 }
-                case "tools/call" -> success(id, callTool(params));
+                case "tools/call" -> success(id, callTool(params, accepted.call()));
                 case "prompts/list" -> {
                     ObjectNode result = MAPPER.createObjectNode();
                     result.set("prompts", prompts.list());
@@ -161,14 +229,20 @@ public final class VitaminMcpServer {
                 case "prompts/get" -> success(id, prompts.get(params));
                 default -> error(id, -32601, "Unknown method: " + method);
             };
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
 
             System.err.println("Error handling " + method + ": " + e);
             return error(id, -32603, String.valueOf(e.getMessage()));
         }
     }
 
+    CompletableFuture<Void> stopControl() {
+        waiting.keySet().forEach(Call::cancel);
+        return tools.stopControl();
+    }
+
     void close() {
+        stopControl().join();
         tools.close();
     }
 
@@ -198,7 +272,9 @@ public final class VitaminMcpServer {
                         + (clientTools
                                 ? " To see what a player's real client renders, or why it "
                                         + "renders wrong, use client_inspect; scenarios can wait "
-                                        + "for that client and capture it too."
+                                        + "for that client and capture it too. client_act "
+                                        + "presses keys and clicks in it, once the person at "
+                                        + "the game has allowed that."
                                 : ""));
         return result;
     }
@@ -208,12 +284,12 @@ public final class VitaminMcpServer {
     }
 
     /** Runs a tool. */
-    private ObjectNode callTool(JsonNode params) {
+    private ObjectNode callTool(JsonNode params, Call call) {
         String name = params.path("name").asText("");
         ObjectNode result = MAPPER.createObjectNode();
 
         try {
-            ToolResult produced = invoker.apply(name, params.get("arguments"));
+            ToolResult produced = invoker.invoke(name, params.get("arguments"), call);
             ArrayNode content = result.putArray("content");
             content.addObject()
                     .put("type", "text")

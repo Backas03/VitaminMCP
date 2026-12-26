@@ -394,7 +394,7 @@ class ClientToolsTest {
     private static ArrayNode comparable(ArrayNode tools) {
         ArrayNode kept = MAPPER.createArrayNode();
         for (JsonNode tool : tools) {
-            if ("client_inspect".equals(tool.path("name").asText())) {
+            if (List.of("client_inspect", "client_act").contains(tool.path("name").asText())) {
                 continue;
             }
             ObjectNode copy = tool.deepCopy();

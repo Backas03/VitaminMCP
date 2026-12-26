@@ -19,9 +19,13 @@ import java.util.function.IntFunction;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import moe.vitamin.minecraft.mcp.contract.ResponseBudget;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActStepResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActTarget;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
+import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 
 final class ClientReport {
 
@@ -85,6 +89,66 @@ final class ClientReport {
         ObjectNode fullerLists = largest(LISTS_BYTES, ResponseBudget.DEFAULT.maxBytes(), bytes ->
                 diagnostics(about, found, readingOn, lines, lineText, bytes));
         return fullerLists != null ? fullerLists : best;
+    }
+
+    static ObjectNode acted(ObjectNode about, ClientActions.Plan plan, ActResult result) {
+        int all = plan.actions().size();
+        return largest(0, all, kept -> acted(about, plan, result, all - kept));
+    }
+
+    private static ObjectNode acted(
+            ObjectNode about, ClientActions.Plan plan, ActResult result, int first) {
+        ObjectNode answer = about.deepCopy();
+        answer.put("screen", printable(result.screen(), MAX_TEXT));
+        answer.put("ticks", result.ticks());
+        ArrayNode steps = answer.putArray("steps");
+        for (int action = first; action < plan.actions().size(); action++) {
+            ObjectNode step = steps.addObject();
+            step.put("step", action + 1);
+            step.put("action", plan.actions().get(action));
+            List<ActStepResult> inputs = plan.of(action, result.results());
+            inputs.forEach(input -> into(step, input));
+            if (!inputs.isEmpty()) {
+                put(step, "screen", inputs.getLast().screen());
+            }
+        }
+        ArrayNode shortcuts = answer.putArray("shortcuts");
+        result.shortcuts().forEach(shortcut -> shortcuts.add(printable(shortcut, SHORT_TEXT)));
+        if (first > 0) {
+            answer.putArray("shortened").add(
+                    "'steps' to the last " + (plan.actions().size() - first));
+        }
+        return answer;
+    }
+
+    private static void into(ObjectNode step, ActStepResult input) {
+        ActTarget at = input.at();
+        if (at != null) {
+            ObjectNode found = step.putObject("at");
+            put(found, "block", at.block());
+            put(found, "face", at.face());
+            put(found, "entity", at.entity());
+            put(found, "entityType", at.entityType());
+            if (at.slot() != null) {
+                found.put("slot", at.slot());
+            }
+            put(found, "widget", at.widget());
+        }
+        if (input.yaw() != null) {
+            step.put("yaw", input.yaw());
+        }
+        if (input.pitch() != null) {
+            step.put("pitch", input.pitch());
+        }
+        if (input.verified() != null) {
+            step.put("verified", input.verified() && step.path("verified").asBoolean(true));
+        }
+    }
+
+    private static void put(ObjectNode into, String name, String text) {
+        if (text != null) {
+            into.put(name, printable(text, MAX_TEXT));
+        }
     }
 
     static String excerpt(String client, List<ClientDiagnostics.LogLine> lines, String unread,

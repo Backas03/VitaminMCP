@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
@@ -113,8 +114,8 @@ final class Session {
         }
     }
 
-    ScenarioRunner runner(ClientSteps clients) {
-        return new ScenarioRunner(this::bots, agent, clients, whyReadOnly());
+    ScenarioRunner runner(ClientSteps clients, BooleanSupplier cancelled) {
+        return new ScenarioRunner(this::bots, agent, clients, whyReadOnly(), cancelled);
     }
 
     String describe() {

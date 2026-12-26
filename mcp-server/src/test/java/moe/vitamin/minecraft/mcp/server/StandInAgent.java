@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 final class StandInAgent implements AutoCloseable {
 
@@ -33,6 +34,7 @@ final class StandInAgent implements AutoCloseable {
     volatile boolean matches = true;
     volatile long stateQueryMillis;
     volatile boolean stallsInTheBody;
+    volatile Consumer<String> during = tool -> { };
 
     private final CountDownLatch closed = new CountDownLatch(1);
     private final HttpServer server;
@@ -57,6 +59,7 @@ final class StandInAgent implements AutoCloseable {
                 JsonNode params = request.path("params");
                 String tool = params.path("name").asText();
                 calls.add(tool + " " + params.path("arguments"));
+                during.accept(tool);
                 if ("server_info".equals(tool) && drops.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
                     exchange.close();
                     return;

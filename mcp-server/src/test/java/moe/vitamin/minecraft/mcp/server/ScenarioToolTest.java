@@ -722,7 +722,7 @@ class ScenarioToolTest {
 
     private static String timed(ClientTools clients, Map<String, Session> sessions) {
         long start = System.nanoTime();
-        String evidence = clients.steps("lobby", new LinkedHashMap<>(sessions))
+        String evidence = clients.steps("lobby", new LinkedHashMap<>(sessions), new Call())
                 .evidence(System.currentTimeMillis());
         Duration took = Duration.ofNanos(System.nanoTime() - start);
         assertTrue(took.compareTo(Duration.ofSeconds(5)) < 0, took + ": " + evidence);
