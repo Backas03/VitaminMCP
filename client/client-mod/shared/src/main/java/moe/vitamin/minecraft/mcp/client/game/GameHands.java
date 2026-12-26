@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
-import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.input.Hands;
 import moe.vitamin.minecraft.mcp.client.input.Modifiers;
@@ -322,7 +321,7 @@ public final class GameHands implements Hands {
             return;
         }
         boolean open = Conditions.screenOpen(
-                screen == null ? null : screen.getTitle().getString(PlainText.LONGEST_READ),
+                ScreenReader.title(screen),
                 GameWindow.loadingTerrain(screen), ClientPhase.PLAY, expect.screen()).waitingFor().isEmpty();
         if (!open) {
             throw Crosshair.mismatch("Expected " + (expect.screen() == null ? "a screen"

@@ -1,8 +1,10 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -37,6 +39,8 @@ class HudReaderTest {
 
     private final Scoreboard scoreboard = new Scoreboard();
     private final BossHealthOverlay bossBars = new BossHealthOverlay(null);
+
+    private final boolean[] cut = {false};
 
     private Gui gui;
 
@@ -75,27 +79,38 @@ class HudReaderTest {
     }
 
     @Test
-    void readsOnlyTheStartOfATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
-        Component endless = GameObjects.endlessText();
-        GameObjects.set(gui, "overlayMessageString", endless);
-        GameObjects.set(gui, "overlayMessageTime", 1);
-        GameObjects.set(gui, "title", endless);
-        GameObjects.set(gui, "subtitle", endless);
-        GameObjects.set(gui, "titleTime", 1);
-        UUID id = new UUID(0, 1);
-        ((BossBarsAccessor) bossBars).vitaminmcp$bars().put(id, new LerpingBossEvent(id, endless, 0.5F,
-                BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS, false, false, false));
-        Objective stats = scoreboard.addObjective("stats", ObjectiveCriteria.DUMMY, endless,
-                ObjectiveCriteria.RenderType.INTEGER, false, null);
-        scoreboard.setDisplayObjective(DisplaySlot.SIDEBAR, stats);
-        ScoreAccess line = score(stats, "line", 1);
-        line.display(endless);
-        line.numberFormatOverride(new FixedFormat(endless));
-
+    void readsOnlyTheStartOfALongText() throws ReflectiveOperationException {
         String shown = "a".repeat(200);
         assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar(shown, 0.5F)), shown, shown, shown,
                 new ClientState.Sidebar(shown, List.of(new ClientState.Line(shown, shown)))),
-                assertTimeoutPreemptively(Duration.ofSeconds(20), this::read));
+                readWithEveryTextBeing(GameObjects.longText()));
+        assertFalse(cut[0]);
+    }
+
+    @Test
+    void doesNotReadATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
+        assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar("", 0.5F)), null, null, null,
+                new ClientState.Sidebar("", List.of(new ClientState.Line("", "")))),
+                readWithEveryTextBeing(GameObjects.endlessText()));
+        assertTrue(cut[0]);
+    }
+
+    private ClientState.Hud readWithEveryTextBeing(Component text) throws ReflectiveOperationException {
+        GameObjects.set(gui, "overlayMessageString", text);
+        GameObjects.set(gui, "overlayMessageTime", 1);
+        GameObjects.set(gui, "title", text);
+        GameObjects.set(gui, "subtitle", text);
+        GameObjects.set(gui, "titleTime", 1);
+        UUID id = new UUID(0, 1);
+        ((BossBarsAccessor) bossBars).vitaminmcp$bars().put(id, new LerpingBossEvent(id, text, 0.5F,
+                BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS, false, false, false));
+        Objective stats = scoreboard.addObjective("stats", ObjectiveCriteria.DUMMY, text,
+                ObjectiveCriteria.RenderType.INTEGER, false, null);
+        scoreboard.setDisplayObjective(DisplaySlot.SIDEBAR, stats);
+        ScoreAccess line = score(stats, "line", 1);
+        line.display(text);
+        line.numberFormatOverride(new FixedFormat(text));
+        return assertTimeoutPreemptively(Duration.ofSeconds(20), this::read);
     }
 
     @Test
@@ -141,7 +156,7 @@ class HudReaderTest {
     }
 
     private ClientState.Hud read() {
-        return HudReader.read(gui, HEIGHT, scoreboard, PLAYER);
+        return HudReader.read(gui, HEIGHT, scoreboard, PLAYER, cut);
     }
 
     private Objective objective(String name, String title) {

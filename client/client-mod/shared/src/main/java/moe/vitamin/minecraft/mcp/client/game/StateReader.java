@@ -15,7 +15,8 @@ public final class StateReader {
     public static ClientState read(Sighting now) {
         Minecraft minecraft = Minecraft.getInstance();
         GameState state = now.state();
-        ClientState.Hud hud = state.inWorld() ? HudReader.read(minecraft) : null;
+        boolean[] cut = {false};
+        ClientState.Hud hud = state.inWorld() ? HudReader.read(minecraft, cut) : null;
         boolean truncated = hud != null && hud.bossBars().size() > ClientState.MOST_BOSS_BARS;
         return new ClientState(
                 now.place().phase().wire(),
@@ -29,7 +30,7 @@ public final class StateReader {
                 state.reloading(),
                 state.terrainReady(),
                 state.inWorld() ? player(minecraft.player) : null,
-                ScreenReader.read(minecraft, truncated),
+                ScreenReader.read(minecraft, truncated || cut[0]),
                 truncated ? cut(hud) : hud);
     }
 

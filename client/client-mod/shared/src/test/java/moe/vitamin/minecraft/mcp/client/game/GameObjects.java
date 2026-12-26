@@ -15,9 +15,12 @@ final class GameObjects {
         return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(instance.get(null), type));
     }
 
+    static Component longText() {
+        return Component.translatableWithFallback("vitaminmcp.long", "%1$s".repeat(200), "a".repeat(1_000));
+    }
+
     static Component endlessText() {
-        Component text = Component.translatableWithFallback(
-                "vitaminmcp.slow", "%1$s".repeat(100) + "a", Component.empty());
+        Component text = Component.empty();
         for (int i = 0; i < 60; i++) {
             text = Component.translatableWithFallback("vitaminmcp.twice", "%1$s%1$s", text);
         }

@@ -10,6 +10,7 @@ import java.lang.reflect.Constructor;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import moe.vitamin.minecraft.mcp.client.GameVersion;
@@ -126,25 +127,67 @@ class ScreenReaderTest {
     }
 
     @Test
-    void readsOnlyTheStartOfATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
-        Component endless = GameObjects.endlessText();
+    void readsOnlyTheStartOfALongText() throws ReflectiveOperationException {
+        String shown = "a".repeat(200);
+        readEveryTextBeing(GameObjects.longText(), shown, false,
+                "a".repeat(PlainText.LONGEST_READ), "a".repeat(100_000));
+    }
+
+    @Test
+    void doesNotReadATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
+        readEveryTextBeing(GameObjects.endlessText(), "", true, ContainerScreen.class.getName(), "");
+    }
+
+    private static void readEveryTextBeing(
+            Component text, String shown, boolean truncated, String described, String reason)
+            throws ReflectiveOperationException {
         ItemStack buy = new ItemStack(Items.DIAMOND);
-        buy.set(DataComponents.CUSTOM_NAME, endless);
+        buy.set(DataComponents.CUSTOM_NAME, text);
         Menu menu = new Menu();
         menu.add(new Slot(new SimpleContainer(buy), 0, 8, 18));
         Screen shop = container(menu);
-        GameObjects.set(shop, "title", endless);
+        GameObjects.set(shop, "title", text);
         Screen kicked = GameObjects.withoutConstructor(DisconnectedScreen.class);
-        GameObjects.set(kicked, "details", new DisconnectionDetails(endless));
+        GameObjects.set(kicked, "details", new DisconnectionDetails(text));
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
-            ClientState.Screen seen = ScreenReader.read(shop, 1, stack -> List.of(endless), false);
-            String shown = "a".repeat(200);
+            ClientState.Screen seen = ScreenReader.read(shop, 1, stack -> List.of(text), false);
+            assertEquals(truncated, seen.truncated());
             assertEquals(shown, seen.title());
             assertEquals(shown, seen.slots().getFirst().item().name());
             assertEquals(List.of(shown), seen.slots().getFirst().item().tooltip());
-            assertEquals("a".repeat(PlainText.LONGEST_READ), GameWindow.describe(shop));
-            assertEquals("a".repeat(100_000), ScreenReader.disconnect(kicked));
+            assertEquals(described, GameWindow.describe(shop));
+            assertEquals(reason, ScreenReader.disconnect(kicked));
         });
+    }
+
+    @Test
+    void leavesOutTheTooltipsThatWouldTakeTooLong() throws ReflectiveOperationException {
+        Container shop = new SimpleContainer(new ItemStack(Items.DIAMOND));
+        Menu menu = new Menu();
+        IntStream.range(0, 3).forEach(i -> menu.add(new Slot(shop, 0, 8, 18)));
+        Screen screen = container(menu);
+        AtomicLong nanos = new AtomicLong();
+        long half = ScreenReader.TOOLTIP_NANOS / 2;
+
+        ClientState.Screen all = ScreenReader.read(screen, 1, slowly(nanos, half), false, nanos::get);
+        assertEquals(List.of(1, 1, 1), tooltipSizes(all));
+        assertFalse(all.truncated());
+
+        ClientState.Screen cut = ScreenReader.read(screen, 1, slowly(nanos, half + 1), false, nanos::get);
+        assertEquals(List.of(1, 1, 0), tooltipSizes(cut));
+        assertEquals("minecraft:diamond", cut.slots().getLast().item().id());
+        assertTrue(cut.truncated());
+    }
+
+    private static Function<ItemStack, List<Component>> slowly(AtomicLong nanos, long each) {
+        return stack -> {
+            nanos.addAndGet(each);
+            return List.of(Component.literal("Diamond"));
+        };
+    }
+
+    private static List<Integer> tooltipSizes(ClientState.Screen screen) {
+        return screen.slots().stream().map(slot -> slot.item().tooltip().size()).toList();
     }
 
     @Test
