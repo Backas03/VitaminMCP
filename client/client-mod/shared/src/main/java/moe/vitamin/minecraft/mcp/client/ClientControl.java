@@ -3,6 +3,7 @@ package moe.vitamin.minecraft.mcp.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -104,7 +105,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final Path configFile = FabricLoader.getInstance().getConfigDir()
             .resolve(ModConfig.FILE_NAME).toAbsolutePath().normalize();
     private final ServerLink link = new ServerLink(configFile);
-    private final GameHands hands = new GameHands(button -> this.human.holding(button));
+    private final GameHands hands = new GameHands(
+            GameHands::heldInWindow, button -> this.human.holding(button));
     private final InputRunner input = new InputRunner(hands, System::nanoTime);
     private final HumanInput human = new HumanInput(hands::taken, input::escape);
     private final CursorGrab cursor = new CursorGrab();
@@ -290,6 +292,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 (hands.taken() || link.onAllowedServer()) && !GameWindow.focused(), mode, x, y);
     }
 
+    public boolean refusesToOpen(URI address) {
+        return hands.refusesToOpen(address);
+    }
+
     public boolean ownsClipboard() {
         return hands.taken();
     }
@@ -385,15 +391,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     @Override
     public ActResult act(ActRequest request) {
         long arrivedAt = System.nanoTime();
-        requireAllowed(link.access(), () -> place, this::refusal);
-        if (!link.access().control()) {
-            throw new Refusal(ClientError.CONTROL_DISABLED, "Control is off in this game. Only the person at the game "
-                    + "may turn it on, with control=true in " + configFile + ". Ask them, and do not change it "
-                    + "yourself.");
-        }
-        Refusal elsewhere = elsewhere(place, request);
-        if (elsewhere != null) {
-            throw elsewhere;
+        link.access().refresh();
+        Refusal barred = barred(place, request);
+        if (barred != null) {
+            throw barred;
         }
         CompletableFuture<RunReport> run = input.submit(new InputOrder(request.holder(), request.holdMillis(),
                 arrivedAt, request.steps(), request.width(), request.height(), () -> interruption(request),
@@ -449,13 +450,18 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     private Refusal interruption(ActRequest request) {
-        Place now = link.look();
+        Refusal barred = barred(link.look(), request);
+        return barred != null || !GameWindow.minimized() ? barred : new Refusal(ClientError.NOT_RENDERING,
+                "The game window is minimized. Restore the window and try again.");
+    }
+
+    Refusal barred(Place now, ActRequest request) {
         if (!now.allowed()) {
             return refusal(now);
         }
-        Refusal elsewhere = elsewhere(now, request);
-        return elsewhere != null || !GameWindow.minimized() ? elsewhere : new Refusal(ClientError.NOT_RENDERING,
-                "The game window is minimized. Restore the window and try again.");
+        return link.access().control() ? elsewhere(now, request) : new Refusal(ClientError.CONTROL_DISABLED,
+                "Control is off in this game. Only the person at the game may turn it on, with control=true in "
+                        + configFile + ". Ask them, and do not change it yourself.");
     }
 
     static Refusal elsewhere(Place now, ActRequest request) {
@@ -541,9 +547,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     public Refusal refusal(Place refused) {
         return new Refusal(ClientError.SERVER_NOT_ALLOWED, refused.visit() != null ? reason(refused.visit())
                 : refused.phase() == ClientPhase.DISCONNECTED
-                        ? "The game could not connect to the server. Check that the server is running, then join it."
-                        : "The game is not showing a server. Join one that allowed-servers in " + configFile
-                                + " lists.");
+                        ? "The game could not connect to the server. Check that the server is running, then "
+                                + "ask the person at the game to join it."
+                        : "The game is not showing a server. Ask the person at the game to join one that "
+                                + "allowed-servers in " + configFile + " lists.");
     }
 
     private String reason(Visit visit) {
@@ -551,27 +558,28 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             case NOT_LISTED -> {
                 LOGGER.warn("Refused a request. To let VitaminMCP see this server, add {} to allowed-servers in {}.",
                         visit.address(), configFile);
-                yield "This server is not in allowed-servers. Add it in " + configFile
-                        + "; the game log names the address.";
+                yield "This server is not in allowed-servers. Only the person at the game may add it, in " + configFile
+                        + "; the game log names the address. Ask them, and do not change it yourself.";
             }
             case RELAYED -> {
                 LOGGER.warn("Refused a request because the game dialed {} but is connected to {}.",
                         visit.dialed(), visit.remote());
                 yield "The game is not connected straight to the server it dialed. Something such as a proxy mod "
-                        + "relays the connection, so it cannot be told which server this is. Join without the relay "
-                        + "and try again.";
+                        + "relays the connection, so it cannot be told which server this is. Ask the person at "
+                        + "the game to join without the relay.";
             }
             case NAME_UNKNOWN -> {
                 LOGGER.warn("Refused a request about {} because a name in allowed-servers in {} has no known address.",
                         visit.address(), configFile);
                 yield "A host name in allowed-servers could not be looked up, so it cannot be told whether it is this "
-                        + "server. Check that name in " + configFile + " and the network, then try again; the game log "
-                        + "has the name.";
+                        + "server. Ask the person at the game to check that name in " + configFile + " and the "
+                        + "network, and do not change it yourself; the game log has the name.";
             }
             case LIST_UNREADABLE -> {
                 LOGGER.warn("Refused a request because {} could not be read.", configFile);
-                yield "The list of allowed servers in " + configFile + " could not be read. Check that the file "
-                        + "exists, close any program that has it open, then try again; the game log has the reason.";
+                yield "The list of allowed servers in " + configFile + " could not be read. Ask the person at "
+                        + "the game to check that the file exists and that no program has it open, and do not change "
+                        + "it yourself; the game log has the reason.";
             }
             case LOOKING_UP, ALLOWED -> "The host names in allowed-servers are still being looked up, so it is not "
                     + "known yet whether one of them is this server. Try again in a few seconds.";

@@ -19,6 +19,10 @@ final class FakeHands implements Hands {
     Refusal refusePress;
     Refusal refuseTarget;
     Refusal refuseSlot;
+    Refusal refuseSlotClick;
+    Refusal refuseRelease;
+    String opened;
+    String opensOn;
     boolean ready = true;
     boolean overlay;
     boolean taken;
@@ -99,10 +103,14 @@ final class FakeHands implements Hands {
     }
 
     @Override
-    public String key(String name) {
+    public void requireKnown(String name) {
         if (name.endsWith("nope")) {
             throw Refusal.badRequest("unknown key: " + name);
         }
+    }
+
+    @Override
+    public String key(String name) {
         return name.equals("key.unbound") ? null : actions.getOrDefault(name, name);
     }
 
@@ -113,7 +121,11 @@ final class FakeHands implements Hands {
 
     @Override
     public void key(String key, boolean down, int modifiers) {
-        record((down ? "+" : "-") + key + " " + modifiers);
+        String event = (down ? "+" : "-") + key;
+        record(event + " " + modifiers);
+        if (event.equals(opensOn)) {
+            opened = "a link";
+        }
     }
 
     @Override
@@ -133,6 +145,13 @@ final class FakeHands implements Hands {
     public void requireInput() {
         if (overlay) {
             throw new Refusal(ClientError.INPUT_IGNORED, "overlay");
+        }
+    }
+
+    @Override
+    public void requireNothingOpened() {
+        if (opened != null) {
+            throw new Refusal(ClientError.INPUT_IGNORED, opened);
         }
     }
 
@@ -202,11 +221,26 @@ final class FakeHands implements Hands {
     @Override
     public void requireSlotClicked(int slot, String key) {
         record("clicked slot " + slot);
+        if (refuseSlotClick != null) {
+            throw refuseSlotClick;
+        }
+    }
+
+    @Override
+    public void requireRelease(String key) {
+        if (refuseRelease != null) {
+            throw refuseRelease;
+        }
     }
 
     @Override
     public boolean clickedJustNow(int slot, String key) {
         return (slot + " " + key).equals(clickedJustNow);
+    }
+
+    @Override
+    public boolean clickedJustNow(String key) {
+        return key.equals(clickedJustNow);
     }
 
     @Override

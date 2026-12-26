@@ -44,7 +44,7 @@ class InputRunnerTest {
         runner.tick();
         assertEquals(List.of("+" + W + " 0", "-" + W + " 0"), hands.pressed());
         assertEquals(3, done(result).ticks());
-        assertFalse(runner.running());
+        assertFalse(runner.held());
         assertFalse(hands.taken);
     }
 
@@ -97,7 +97,7 @@ class InputRunnerTest {
         assertEquals("at step 2 (move)", report.position());
         assertEquals(2, report.results().size());
         assertEquals(List.of("-" + CLICK + " 1", "-" + SHIFT + " 0", "give back"), hands.events.subList(2, 5));
-        assertFalse(runner.running());
+        assertFalse(runner.held());
         assertFalse(hands.taken);
     }
 
@@ -108,7 +108,7 @@ class InputRunnerTest {
         runner.tick();
         assertInstanceOf(IllegalStateException.class, result.join().failure());
         assertEquals(List.of("-" + SHIFT + " 0", "give back"), hands.events.subList(2, 4));
-        assertFalse(runner.running());
+        assertFalse(runner.held());
         assertFalse(hands.taken);
     }
 
@@ -119,15 +119,84 @@ class InputRunnerTest {
         result.cancel(false);
         runner.frame();
         assertEquals("-" + W + " 0", hands.pressed().getLast());
-        assertFalse(runner.running());
+        assertFalse(runner.held());
     }
 
     @Test
-    void pressesNothingWhenOneKeyIsUnknownOrPressedTwice() {
-        assertEquals("bad_request", refusal(run(down(W), down("key.keyboard.nope"))).code());
-        assertEquals("bad_request", refusal(run(down("key.attack"), press(CLICK, 1, null, null))).code());
-        assertEquals("bad_request", refusal(run(down("key.attack"), up("key.use"))).code());
+    void pressesNothingWhenOneNameIsUnknown() {
+        CompletableFuture<RunReport> result = run(down(W), down("key.keyboard.nope"));
+        assertEquals("bad_request", refusal(result).code());
+        assertEquals(0, result.join().results().size());
         assertTrue(hands.pressed().isEmpty());
+    }
+
+    @Test
+    void looksUpTheKeyOfAnActionWhenItsStepStarts() {
+        CompletableFuture<RunReport> unbound = run(down(W), press("key.unbound", 1, null, null));
+        assertEquals("input_ignored", refusal(unbound).code());
+        assertEquals(1, unbound.join().results().size());
+        assertEquals("at step 1 (press)", unbound.join().position());
+        assertEquals(List.of("+" + W + " 0", "-" + W + " 0"), hands.pressed());
+
+        hands.events.clear();
+        CompletableFuture<RunReport> twice = run(down("key.attack"),
+                new ActStep.Press(CLICK, 1, List.of("shift"), null, null));
+        assertEquals("input_ignored", refusal(twice).code());
+        assertEquals(1, twice.join().results().size());
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+
+        hands.events.clear();
+        CompletableFuture<RunReport> rebound = start(down("key.attack"), new ActStep.Wait(1), up("key.attack"));
+        runner.tick();
+        hands.actions.put("key.attack", W);
+        runner.tick();
+        assertEquals("input_ignored", refusal(rebound).code());
+        assertEquals(2, rebound.join().results().size());
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+    }
+
+    @Test
+    void anOverlayThatAppearsWhileAKeyIsHeldFailsTheStep() {
+        hands.blocks.put(BLOCK, "stone");
+        hands.screen = "chat";
+        for (ActStep held : List.of(press(W, 10, null, null),
+                press(W, 10, ActStep.CLOSED, ActExpect.ofScreenOpen(true)), new ActStep.Wait(10))) {
+            hands.events.clear();
+            CompletableFuture<RunReport> result = start(down(SHIFT), held);
+            ticks(3);
+            assertFalse(result.isDone());
+            hands.overlay = true;
+            runner.tick();
+            assertEquals("input_ignored", refusal(result).code(), held.type());
+            assertEquals(1, result.join().results().size());
+            assertEquals("-" + SHIFT + " 0", hands.pressed().getLast());
+            hands.overlay = false;
+        }
+        hands.screen = null;
+        CompletableFuture<RunReport> breaking = start(breaking(600));
+        ticks(3);
+        hands.overlay = true;
+        runner.tick();
+        assertEquals("input_ignored", refusal(breaking).code());
+
+        CompletableFuture<RunReport> waiting = start(new ActStep.Wait(2));
+        ticks(3);
+        done(waiting);
+    }
+
+    @Test
+    void aStepThatOpensSomethingOutsideTheGameFails() {
+        hands.opensOn = "+" + CLICK;
+        CompletableFuture<RunReport> pressed = run(down(SHIFT), press(CLICK, 5, null, null));
+        assertEquals("input_ignored", refusal(pressed).code());
+        assertEquals(1, pressed.join().results().size());
+        assertEquals("-" + SHIFT + " 0", hands.pressed().getLast());
+
+        hands.opened = null;
+        hands.opensOn = "-" + W;
+        CompletableFuture<RunReport> last = run(down(W));
+        assertEquals("input_ignored", refusal(last).code());
+        assertFalse(hands.taken);
     }
 
     @Test
@@ -143,7 +212,7 @@ class InputRunnerTest {
     void keepsTheControlsForAsLongAsAskedAfterTheLastStep() {
         submit(HOLDER, 2_000, new ActStep.Wait(1));
         ticks(3);
-        assertFalse(runner.running());
+        assertFalse(hands.taken);
         assertTrue(runner.held());
         Refusal busy = assertThrows(Refusal.class, () -> submit(OTHER, 0, new ActStep.Wait(1)));
         assertEquals("Another caller holds the controls for up to 2 more seconds.", busy.getMessage());
@@ -180,8 +249,8 @@ class InputRunnerTest {
 
     @Test
     void looksAgainEveryTickAndEveryFrameWhetherItMayGoOn() {
-        for (ClientError error : List.of(
-                ClientError.SERVER_NOT_ALLOWED, ClientError.CANCELLED, ClientError.NOT_RENDERING)) {
+        for (ClientError error : List.of(ClientError.SERVER_NOT_ALLOWED, ClientError.CONTROL_DISABLED,
+                ClientError.CANCELLED, ClientError.NOT_RENDERING)) {
             for (Runnable next : List.<Runnable>of(runner::tick, runner::frame)) {
                 hands.events.clear();
                 guard = null;
@@ -240,7 +309,7 @@ class InputRunnerTest {
         assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(HOLDER, 0, down(W))).code());
         assertFalse(submit(OTHER, 0, down(W)).isDone());
         assertTrue(runner.release(HOLDER).isDone());
-        assertTrue(runner.running());
+        assertTrue(runner.held());
     }
 
     @Test
@@ -254,13 +323,50 @@ class InputRunnerTest {
         assertTrue(refusal(result).getMessage().contains("Esc"));
         assertFalse(runner.held());
 
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
         submit(OTHER, 60_000, new ActStep.Wait(1));
         ticks(3);
         assertTrue(runner.held());
         assertTrue(runner.escape());
         assertFalse(runner.held());
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
         assertFalse(runner.escape());
         assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W))).code());
+    }
+
+    @Test
+    void nobodyActsForAMinuteAfterEscape() {
+        CompletableFuture<RunReport> result = submit(HOLDER, 0, down(W), new ActStep.Wait(100));
+        ticks(4);
+        runner.escape();
+        runner.frame();
+        Refusal stopped = refusal(result);
+        assertTrue(stopped.getMessage().contains("60 more seconds"), stopped.getMessage());
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(59));
+        Refusal other = assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W)));
+        assertEquals("cancelled", other.code());
+        assertTrue(other.getMessage().contains("1 more seconds"), other.getMessage());
+        assertTrue(other.getMessage().contains("Ask that person"), other.getMessage());
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(1));
+        assertFalse(submit(OTHER, 0, down(W)).isDone());
+    }
+
+    @Test
+    void anEscapeRightAfterARunStopsTheNextOneAndReachesTheGame() {
+        CompletableFuture<RunReport> result = submit(HOLDER, 0, down(W));
+        ticks(2);
+        done(result);
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(5) - 1);
+        assertFalse(runner.escape());
+        assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W))).code());
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
+        assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(HOLDER, 0, down(W))).code());
+        CompletableFuture<RunReport> next = submit(OTHER, 0, down(W));
+        ticks(2);
+        done(next);
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(5));
+        assertFalse(runner.escape());
+        assertFalse(submit(OTHER, 0, down(W)).isDone());
     }
 
     @Test
@@ -432,9 +538,65 @@ class InputRunnerTest {
     }
 
     @Test
+    void failsWhenTheClickOnASlotGotLost() {
+        hands.refuseSlotClick = new Refusal(ClientError.TARGET_MISMATCH, "taken by something else");
+        assertEquals("target_mismatch", refusal(clickedSlot()).code());
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+
+        hands.events.clear();
+        hands.refuseSlotClick = null;
+        hands.refuseRelease = new Refusal(ClientError.TARGET_MISMATCH, "another screen");
+        CompletableFuture<RunReport> late = clickedSlot();
+        assertFalse(late.isDone());
+        assertEquals(List.of("+" + CLICK + " 0"), hands.pressed());
+        runner.tick();
+        assertEquals("target_mismatch", refusal(late).code());
+        assertEquals(0, late.join().results().size());
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+    }
+
+    @Test
+    void failsWhenAnItemCannotBePutDownWhereItWasAimed() {
+        for (ActStep[] steps : new ActStep[][] {{new ActStep.Wait(1), press(CLICK, 2, null, null)},
+                {down(CLICK), new ActStep.Wait(2), up(CLICK)}}) {
+            hands.events.clear();
+            hands.refuseRelease = null;
+            CompletableFuture<RunReport> result = start(steps);
+            ticks(2);
+            hands.refuseRelease = new Refusal(ClientError.TARGET_MISMATCH, "another screen");
+            ticks(2);
+            assertEquals("target_mismatch", refusal(result).code());
+            assertEquals(steps.length - 1, result.join().results().size());
+            assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+        }
+    }
+
+    private CompletableFuture<RunReport> clickedSlot() {
+        CompletableFuture<RunReport> result = start(new ActStep.Slot(13, CLICK, List.of()));
+        runner.tick();
+        hands.frames++;
+        runner.tick();
+        return result;
+    }
+
+    @Test
     void doesNotDoubleClickASlotByAccident() {
         hands.clickedJustNow = "13 " + CLICK;
         CompletableFuture<RunReport> result = start(new ActStep.Slot(13, CLICK, List.of()));
+        runner.tick();
+        hands.frames++;
+        ticks(4);
+        assertEquals(List.of(), hands.pressed());
+        hands.clickedJustNow = null;
+        ticks(2);
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+        done(result);
+    }
+
+    @Test
+    void doesNotDoubleClickAWidgetByAccident() {
+        hands.clickedJustNow = CLICK;
+        CompletableFuture<RunReport> result = start(new ActStep.Widget("Name", null));
         runner.tick();
         hands.frames++;
         ticks(4);

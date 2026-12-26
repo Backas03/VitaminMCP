@@ -11,12 +11,8 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerEquipment;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -28,7 +24,6 @@ class GameRulesTest {
     @BeforeAll
     static void loadTheGame() throws ReflectiveOperationException {
         FakeMinecraft.load();
-        GameObjects.set(BuiltInRegistries.ITEM.wrapAsHolder(Items.DIAMOND), "components", DataComponentMap.EMPTY);
     }
 
     @Test
@@ -40,7 +35,6 @@ class GameRulesTest {
             GameObjects.set(inventory, "items", NonNullList.withSize(36, held));
             GameObjects.set(player, "inventory", inventory);
             GameObjects.set(player, "equipment", new PlayerEquipment(player));
-            GameObjects.set(player, "attributes", new AttributeMap(Player.createAttributes().build()));
             assertNull(GameRules.attackRefusedByItem(fake.game, null));
             held.set(DataComponents.MINIMUM_ATTACK_CHARGE, 1.0F);
             assertTrue(GameRules.attackRefusedByItem(fake.game, null).contains("charged"));

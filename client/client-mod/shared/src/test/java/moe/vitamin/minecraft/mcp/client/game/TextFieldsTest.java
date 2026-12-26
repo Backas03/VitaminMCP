@@ -21,7 +21,7 @@ class TextFieldsTest {
     private FakeMinecraft fake;
 
     @BeforeAll
-    static void loadTheGame() {
+    static void loadTheGame() throws ReflectiveOperationException {
         FakeMinecraft.load();
     }
 

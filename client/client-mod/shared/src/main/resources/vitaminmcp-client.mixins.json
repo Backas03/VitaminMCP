@@ -33,6 +33,7 @@
     "MultiLineEditBoxAccessor",
     "MultilineTextFieldAccessor",
     "NativeImageInvoker",
+    "OutsideMixin",
     "PongMixin",
     "PredictedBlocksAccessor",
     "PredictionsAccessor",

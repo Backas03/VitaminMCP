@@ -195,7 +195,18 @@ class ClientControlTest {
             assertEquals("cancelled", stopped.get("error").getAsString());
             assertEquals(0, stopped.get("ticks").getAsInt());
             assertFalse(input.held());
-            assertTrue(send(handshake, "POST", ClientWire.ACT, act(HOLDER, 2)).body().contains("cancelled"));
+            for (String holder : List.of(HOLDER, ENDED)) {
+                String stillStopped = send(handshake, "POST", ClientWire.ACT, act(holder, 2)).body();
+                assertTrue(stillStopped.contains("cancelled"), stillStopped);
+                assertTrue(stillStopped.contains("more seconds"), stillStopped);
+            }
+
+            Place now = (Place) hidden(control, "place").get(control);
+            ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+            assertNull(control.barred(now, request));
+            Files.writeString(config, "allowed-servers=localhost\ncontrol=false\n");
+            send(handshake, "GET", ClientWire.HELLO, "");
+            assertEquals("control_disabled", control.barred(now, request).code());
         } finally {
             Files.writeString(config, kept);
         }
@@ -330,8 +341,9 @@ class ClientControlTest {
         InetSocketAddress server = new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
         InetSocketAddress proxy = new InetSocketAddress(InetAddresses.forString("127.0.0.1"), 1080);
         String unlisted = refusal(control, new Visit(server, server));
-        assertTrue(unlisted.startsWith("This server is not in allowed-servers. Add it in "), unlisted);
-        assertTrue(unlisted.endsWith(ModConfig.FILE_NAME + "; the game log names the address."), unlisted);
+        assertTrue(unlisted.startsWith("This server is not in allowed-servers. Only the person at the game may add it"),
+                unlisted);
+        assertTrue(unlisted.contains(ModConfig.FILE_NAME + "; the game log names the address."), unlisted);
 
         String relayed = refusal(control, new Visit(server, proxy));
         assertTrue(relayed.contains("relays the connection"), relayed);
@@ -353,7 +365,10 @@ class ClientControlTest {
             assertTrue(unreadable.contains("could not be read"), unreadable);
             assertFalse(unreadable.contains("not in allowed-servers"), unreadable);
             for (String message : List.of(relayed, waiting, unknown, unreadable)) {
-                assertFalse(message.contains("Add it"), message);
+                assertFalse(message.contains("may add it"), message);
+            }
+            for (String message : List.of(unlisted, unknown, unreadable)) {
+                assertTrue(message.contains("do not change it yourself"), message);
             }
         } finally {
             Files.delete(names);

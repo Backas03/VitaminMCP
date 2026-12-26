@@ -5,10 +5,8 @@ import com.google.gson.JsonElement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.client.input.KeyPlan;
-import moe.vitamin.minecraft.mcp.client.input.Modifiers;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
@@ -65,7 +63,7 @@ public final class ActBody {
             String where = "steps[" + steps.size() + "]";
             steps.add(valid(where + ": ", () -> step(JsonFields.of(element, where))));
         }
-        KeyPlan.check(steps, UnaryOperator.identity(), Modifiers::keyFor);
+        KeyPlan.check(steps);
         return steps;
     }
 

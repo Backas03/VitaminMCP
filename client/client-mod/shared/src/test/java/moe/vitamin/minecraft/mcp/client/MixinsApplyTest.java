@@ -58,12 +58,14 @@ class MixinsApplyTest {
     private static final String PREFIX = "vitaminmcp$";
 
     @Test
-    void everyInjectionLandsInTheRealClasses() {
+    void everyInjectionLandsInTheRealClasses() throws ClassNotFoundException {
         Set<String> found = new TreeSet<>();
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
-                Font.class, ModelManager.class, KeyboardHandler.class)) {
+                Font.class, ModelManager.class, KeyboardHandler.class,
+                Class.forName(System.getProperty("client.minecraft.version").equals("26.1.2")
+                        ? "net.minecraft.util.Util$OS" : "net.minecraft.Util$OS"))) {
             for (Method method : target.getDeclaredMethods()) {
                 String name = method.getName();
                 if (name.startsWith("handler$") && name.contains(PREFIX)) {
@@ -74,7 +76,8 @@ class MixinsApplyTest {
         Set<String> expected = new TreeSet<>(Set.of("connecting", "copyOwn", "dropForeignButton",
                 "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
                 "keepTheLook", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
-                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened",
+                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle",
+                "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
                 "staysActive", "takeOwnPong", "tick"));
         if (!System.getProperty("client.minecraft.version").equals("1.21.1")) {
