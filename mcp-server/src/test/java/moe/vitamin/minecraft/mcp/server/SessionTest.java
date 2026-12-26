@@ -98,6 +98,8 @@ class SessionTest {
             IllegalStateException refused = assertThrows(IllegalStateException.class, session::bots);
             assertTrue(refused.getMessage().contains("cannot speak protocol 777"), refused.getMessage());
             assertTrue(refused.getMessage().contains("logs_query"), refused.getMessage());
+            assertTrue(refused.getMessage().contains("bot_run_scenario that need no bot"),
+                    refused.getMessage());
         } finally {
             session.close();
         }

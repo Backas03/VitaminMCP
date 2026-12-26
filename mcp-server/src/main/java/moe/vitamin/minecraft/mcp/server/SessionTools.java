@@ -325,9 +325,10 @@ final class SessionTools {
             result.putNull("minecraftProtocol");
             bots.put("available", false);
             bots.put("reason", started.botsUnavailable());
-            bots.put("note", "The session is open for the agent tools only. bot_spawn, "
-                    + "bot_inspect, bot_view and bot_run_scenario refuse until session_reset "
-                    + "or session_start finds a runner that can join this server.");
+            bots.put("note", "The session is open without bots. bot_spawn, bot_inspect and "
+                    + "bot_view refuse until session_reset or session_start finds a runner that "
+                    + "can join this server. bot_run_scenario still runs, and fails only at a "
+                    + "step that needs a bot.");
         }
         result.set("server", started.serverInfo());
 

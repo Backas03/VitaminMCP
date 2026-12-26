@@ -83,7 +83,8 @@ final class Session {
         if (bots == null) {
             throw new IllegalStateException("Bots are unavailable in this session: "
                     + botsUnavailable + " The agent tools (server_info, logs_query, events_query, "
-                    + "exceptions_recent, state_query, wait_for, command_exec) still work.");
+                    + "exceptions_recent, state_query, wait_for, command_exec) still work, and "
+                    + "so do the steps of bot_run_scenario that need no bot.");
         }
         return bots;
     }
