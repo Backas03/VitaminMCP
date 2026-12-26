@@ -141,9 +141,20 @@ have them there too:
 VITAMINMCP_CLIENT_TOOLS=true npx -y vitaminmcp --http 25584
 ```
 
+In PowerShell:
+
+```powershell
+$env:VITAMINMCP_CLIENT_TOOLS = "true"
+npx -y vitaminmcp --http 25584
+```
+
 Only `true` counts. With `control=true` in the mod, every program and every account on this
-computer can then control your game as well. The Windows service does not take this variable, and
-it runs under an account of its own, so the client tools do not work there. Use stdio.
+computer can then control your game as well.
+
+**The Windows service cannot have the client tools.** `service install` has no option for this variable,
+and the service runs under an account of its own, which cannot read the folder where the mod leaves
+its port and token. Use stdio, or start the server yourself as above. The service uses port 25584
+already, so give yours another one.
 
 ## 2. Install the plugin on the server
 
