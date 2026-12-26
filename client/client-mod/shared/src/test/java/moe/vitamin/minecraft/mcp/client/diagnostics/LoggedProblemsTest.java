@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics.Problem;
 import net.minecraft.client.gui.font.FontManager;
 import net.minecraft.client.resources.model.ModelManager;
@@ -16,7 +17,6 @@ import org.junit.jupiter.api.Test;
 
 class LoggedProblemsTest {
 
-    private static final boolean OLDEST = System.getProperty("client.minecraft.version").equals("1.21.1");
     private static final String MODELS = ModelManager.class.getPackageName() + ".";
     private static final RuntimeException BROKEN = new RuntimeException("Expected ':' at line 3 column 5");
 
@@ -32,16 +32,21 @@ class LoggedProblemsTest {
         assertLogs(ModelManager.class.getName(), LoggedProblems.MODEL_FILE);
         assertLogs(FontManager.class.getName(), LoggedProblems.FONT_FILE);
         assertLogs("net.minecraft.client.renderer.texture.atlas.SpriteSourceList", LoggedProblems.ATLAS_FILE);
-        if (OLDEST) {
+        if (!GameVersion.atLeast("1.21.3")) {
             assertLogs(MODELS + "ModelBakery", LoggedProblems.MODEL_NOT_LOADED);
             assertLogs(ModelManager.class.getName(), LoggedProblems.BLOCK_STATE_FILE);
             assertLogs(MODELS + "BlockStateModelLoader", LoggedProblems.BLOCK_STATE_VARIANT);
             assertLogs(MODELS + "BlockStateModelLoader", LoggedProblems.BLOCK_STATE_FAILED);
-        } else {
+            return;
+        }
+        assertLogs(MODELS + "ModelDiscovery", GameVersion.atLeast("1.21.5")
+                ? LoggedProblems.MODEL_NOT_FOUND : LoggedProblems.QUOTED_MODEL_NOT_FOUND);
+        String blockStates = GameVersion.atLeast("1.21.4") ? MODELS + "BlockStateModelLoader"
+                : ModelManager.class.getName();
+        assertLogs(blockStates, LoggedProblems.BLOCK_STATE_IN_PACK);
+        assertLogs(blockStates, LoggedProblems.BLOCK_STATE);
+        if (GameVersion.atLeast("1.21.4")) {
             assertLogs(ModelManager.class.getName(), LoggedProblems.MISSING_REFERENCES);
-            assertLogs(MODELS + "ModelDiscovery", LoggedProblems.MODEL_NOT_FOUND);
-            assertLogs(MODELS + "BlockStateModelLoader", LoggedProblems.BLOCK_STATE_IN_PACK);
-            assertLogs(MODELS + "BlockStateModelLoader", LoggedProblems.BLOCK_STATE);
             assertLogs(MODELS + "ClientItemInfoLoader", LoggedProblems.ITEM_NOT_PARSED);
             assertLogs(MODELS + "ClientItemInfoLoader", LoggedProblems.ITEM_FILE);
         }
@@ -63,6 +68,8 @@ class LoggedProblemsTest {
     void namesMissingModels() {
         assertEquals(List.of(problem("missing_model", "marker:item/gem", null)),
                 find(LoggedProblems.MODEL_NOT_FOUND, "marker:item/gem"));
+        assertEquals(List.of(problem("missing_model", "marker:item/gem", null)),
+                find(LoggedProblems.QUOTED_MODEL_NOT_FOUND, "marker:item/gem"));
         assertEquals(List.of(problem("missing_model", "marker:item/gem",
                         "used by marker:item/bag: java.io.FileNotFoundException: marker:models/item/gem.json")),
                 find(LoggedProblems.MODEL_NOT_LOADED, "marker:item/gem", "marker:item/bag",

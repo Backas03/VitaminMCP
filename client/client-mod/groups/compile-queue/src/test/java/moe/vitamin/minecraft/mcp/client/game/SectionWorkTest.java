@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.SectionBufferBuilderPool;
 import net.minecraft.client.renderer.chunk.CompileTaskDynamicQueue;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +41,7 @@ class SectionWorkTest {
 
     @Test
     void aCancelledTaskTheGameStillCountsIsNotWaitedFor() throws ReflectiveOperationException {
-        Task task = new Task(sections.new RenderSection(0, 0));
+        Task task = new Task(section(0));
         queue.add(task);
         if (!GameVersion.atLeast("1.21.6")) {
             GameObjects.set(sections, "toBatchCount", 1);
@@ -57,9 +58,9 @@ class SectionWorkTest {
     }
 
     @Test
-    void aTaskBehindACancelledOneIsWaitedFor() {
-        Task cancelled = new Task(sections.new RenderSection(0, 0));
-        Task waiting = new Task(sections.new RenderSection(1, 1));
+    void aTaskBehindACancelledOneIsWaitedFor() throws ReflectiveOperationException {
+        Task cancelled = new Task(section(0));
+        Task waiting = new Task(section(1));
         queue.add(cancelled);
         queue.add(waiting);
         cancelled.cancel();
@@ -75,6 +76,16 @@ class SectionWorkTest {
         assertFalse(SectionWork.allUploaded(sections));
         uploads.clear();
         assertTrue(SectionWork.allUploaded(sections));
+    }
+
+    private SectionRenderDispatcher.RenderSection section(int index) throws ReflectiveOperationException {
+        if (GameVersion.atLeast("1.21.5")) {
+            return sections.new RenderSection(index, index);
+        }
+        SectionRenderDispatcher.RenderSection withoutBuffers =
+                GameObjects.withoutConstructor(SectionRenderDispatcher.RenderSection.class);
+        GameObjects.set(withoutBuffers, "origin", new BlockPos.MutableBlockPos());
+        return withoutBuffers;
     }
 
     private void takeTheNextTask() throws ReflectiveOperationException {

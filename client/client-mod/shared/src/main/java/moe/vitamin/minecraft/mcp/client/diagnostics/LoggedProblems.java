@@ -20,6 +20,7 @@ final class LoggedProblems {
     static final String MISSING_REFERENCES = "Missing texture references in model {}:\n{}";
     static final String MODEL_NOT_LOADED = "Unable to load model: '{}' referenced from: {}: {}";
     static final String MODEL_NOT_FOUND = "Missing block model: {}";
+    static final String QUOTED_MODEL_NOT_FOUND = "Missing block model: '{}'";
     static final String MODEL_FILE = "Failed to load model {}";
     static final String BLOCK_STATE_FILE = "Failed to load blockstate {} from pack {}";
     static final String BLOCK_STATE_VARIANT =
@@ -60,7 +61,7 @@ final class LoggedProblems {
             }
             case MODEL_NOT_LOADED -> one(sink, Problem.MISSING_MODEL, first(arguments),
                     "used by " + arguments[Math.min(1, arguments.length - 1)] + ": " + last(arguments));
-            case MODEL_NOT_FOUND -> one(sink, Problem.MISSING_MODEL, first(arguments), null);
+            case MODEL_NOT_FOUND, QUOTED_MODEL_NOT_FOUND -> one(sink, Problem.MISSING_MODEL, first(arguments), null);
             case MODEL_FILE, BLOCK_STATE_FILE, BLOCK_STATE_FAILED, ITEM_FILE, ATLAS_FILE ->
                     one(sink, Problem.INVALID_JSON, first(arguments), reason(arguments, thrown));
             case BLOCK_STATE_VARIANT -> one(sink, Problem.INVALID_JSON, first(arguments), last(arguments));
