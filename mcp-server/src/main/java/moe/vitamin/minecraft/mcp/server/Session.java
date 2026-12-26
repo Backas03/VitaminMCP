@@ -107,8 +107,7 @@ final class Session {
 
     String whyReadOnly() {
         try {
-            return ScenarioRunner.whyReadOnly(
-                    agent.call("server_info", AgentClient.arguments()));
+            return ScenarioRunner.whyReadOnly(agent.serverInfo());
         } catch (RuntimeException e) {
             return ScenarioRunner.whyReadOnly(e);
         }

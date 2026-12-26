@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -601,6 +602,33 @@ class ScenarioToolTest {
             assertTrue(text(run(server, "[{\"action\":\"assert_player\","
                     + "\"player\":\"Backas\",\"online\":true}]")).path("passed").asBoolean());
         }
+    }
+
+    @Test
+    void aSpawnOrScenarioSurvivesOneBrokenConnectionButNotTwo() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInAgent agent = agent();
+        start(server, agent, runner());
+        String scenario = "[{\"action\":\"console\",\"command\":\"say hi\"}]";
+        JsonNode bot = MAPPER.createObjectNode().put("name", "Tester1");
+
+        agent.drops.set(1);
+        assertFalse(call(server, "bot_spawn", bot).path("isError").asBoolean());
+        agent.drops.set(1);
+        assertTrue(text(run(server, scenario)).path("passed").asBoolean());
+
+        agent.calls.clear();
+        for (boolean spawns : new boolean[] {true, false}) {
+            agent.drops.set(2);
+            JsonNode refused = spawns ? call(server, "bot_spawn", bot) : run(server, scenario);
+            assertTrue(refused.path("isError").asBoolean(), refused.toString());
+            assertTrue(refused.toString().contains("asking it failed: Could not reach the agent"),
+                    refused.toString());
+        }
+        agent.readOnly = true;
+        agent.drops.set(1);
+        assertTrue(call(server, "bot_spawn", bot).toString().contains("running read-only"));
+        assertEquals(Collections.nCopies(6, "server_info {}"), agent.calls);
     }
 
     @Test

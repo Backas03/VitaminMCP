@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 final class StandInAgent implements AutoCloseable {
 
@@ -26,6 +27,7 @@ final class StandInAgent implements AutoCloseable {
     final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     volatile Boolean readOnly = false;
     volatile Set<String> broken = Set.of();
+    final AtomicInteger drops = new AtomicInteger();
     volatile boolean online = true;
     volatile boolean ticks = true;
     volatile boolean matches = true;
@@ -55,6 +57,10 @@ final class StandInAgent implements AutoCloseable {
                 JsonNode params = request.path("params");
                 String tool = params.path("name").asText();
                 calls.add(tool + " " + params.path("arguments"));
+                if ("server_info".equals(tool) && drops.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                    exchange.close();
+                    return;
+                }
                 if (broken.contains(tool)) {
                     exchange.sendResponseHeaders(500, -1);
                     exchange.close();

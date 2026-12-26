@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Objects;
 
@@ -16,6 +17,7 @@ public final class AgentClient {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Duration CALL_TIMEOUT = Duration.ofSeconds(90);
+    private static final Duration SECOND_TRY_TIMEOUT = Duration.ofSeconds(5);
 
     private final HttpClient http;
     private final URI endpoint;
@@ -163,6 +165,18 @@ public final class AgentClient {
         return parse(textContent(result));
     }
 
+    public JsonNode serverInfo() {
+        return serverInfo(CALL_TIMEOUT);
+    }
+
+    JsonNode serverInfo(Duration timeout) {
+        try {
+            return call("server_info", arguments(), timeout);
+        } catch (ConnectionLostException e) {
+            return call("server_info", arguments(), SECOND_TRY_TIMEOUT);
+        }
+    }
+
     /** The agent's own tool definitions, schemas and all. */
     public JsonNode listTools() {
         return rpc("tools/list", MAPPER.createObjectNode(), "tools/list", CALL_TIMEOUT)
@@ -191,8 +205,11 @@ public final class AgentClient {
 
             throw new AgentException(certificateProblem(e), e);
         } catch (IOException e) {
-            throw new AgentException("Could not reach the agent at " + endpoint
-                    + ". Is the plugin installed and the token correct?", e);
+            String message = "Could not reach the agent at " + endpoint
+                    + ". Is the plugin installed and the token correct?";
+            throw e instanceof HttpTimeoutException
+                    ? new AgentException(message, e)
+                    : new ConnectionLostException(message, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new AgentException("Interrupted calling " + label, e);
@@ -234,7 +251,7 @@ public final class AgentClient {
     }
 
     /** A failure talking to the agent, as opposed to a scenario step failing on its merits. */
-    public static final class AgentException extends RuntimeException {
+    public static class AgentException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
         AgentException(String message) {
@@ -242,6 +259,14 @@ public final class AgentClient {
         }
 
         AgentException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    private static final class ConnectionLostException extends AgentException {
+        private static final long serialVersionUID = 1L;
+
+        ConnectionLostException(String message, IOException cause) {
             super(message, cause);
         }
     }

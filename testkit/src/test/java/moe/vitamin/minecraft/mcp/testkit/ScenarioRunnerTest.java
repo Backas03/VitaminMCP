@@ -20,6 +20,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
@@ -42,6 +44,8 @@ class ScenarioRunnerTest {
     private volatile boolean matches = true;
     private volatile ObjectNode mode = MAPPER.createObjectNode().put("readOnly", false);
     private volatile ObjectNode modeAfterAWait = mode;
+    private final AtomicInteger infos = new AtomicInteger();
+    private volatile Set<Integer> dropped = Set.of();
     private HttpServer server;
     private AgentClient agent;
 
@@ -54,6 +58,10 @@ class ScenarioRunnerTest {
             String tool = params.path("name").asText();
             calls.add(tool + " " + params.path("arguments"));
             ObjectNode value = MAPPER.createObjectNode();
+            if (tool.equals("server_info") && dropped.contains(infos.incrementAndGet())) {
+                exchange.close();
+                return;
+            }
             if (tool.equals("server_info") && mode == null) {
                 exchange.sendResponseHeaders(500, -1);
                 exchange.close();
@@ -363,6 +371,64 @@ class ScenarioRunnerTest {
                     .filter(call -> call.startsWith("command_exec")).toList());
             assertEquals(5, calls.stream().filter("server_info {}"::equals).count(), why);
         });
+    }
+
+    @Test
+    void aConnectionThatBreaksOnceBeforeAStepIsAskedAgainAndTheStepRuns() {
+        dropped = Set.of(2);
+
+        assertTrue(runConsole().passed());
+
+        assertEquals(3, infos.get());
+        assertEquals("command_exec {\"command\":\"say hi\"}", only("command_exec"));
+    }
+
+    @Test
+    void aConnectionThatBreaksTwiceRefusesTheStepAndSaysWhy() {
+        dropped = Set.of(2, 3);
+
+        String said = runConsole().failure().detail();
+
+        assertTrue(said.contains("asking it failed: Could not reach the agent at "), said);
+        assertFalse(said.contains("running read-only"), said);
+        assertEquals(3, infos.get());
+        assertFalse(calls.stream().anyMatch(call -> call.startsWith("command_exec")));
+    }
+
+    @Test
+    void anAgentThatCameBackReadOnlyIsNotTakenForTheOneBefore() {
+        dropped = Set.of(3);
+        modeAfterAWait = MAPPER.createObjectNode().put("readOnly", true);
+
+        ScenarioResult result = runner(new RecordingClient(), false).run(
+                "[{\"action\":\"wait_for\"},{\"action\":\"console\",\"command\":\"stop\"}]");
+
+        assertTrue(result.failure().detail().contains("running read-only"), result.describe());
+        assertEquals(4, infos.get());
+        assertFalse(calls.stream().anyMatch(call -> call.startsWith("command_exec")));
+    }
+
+    @Test
+    void anAnswerThatIsAnErrorOrSaysNoModeIsNotAskedForAgain() {
+        Map<String, ObjectNode> answers = new LinkedHashMap<>();
+        answers.put("HTTP 500", null);
+        answers.put("has no 'readOnly'", MAPPER.createObjectNode());
+        answers.put("running read-only", MAPPER.createObjectNode().put("readOnly", true));
+
+        answers.forEach((why, answer) -> {
+            mode = answer;
+            infos.set(0);
+
+            String said = runConsole().failure().detail();
+
+            assertTrue(said.contains(why), said);
+            assertEquals(2, infos.get(), why);
+        });
+    }
+
+    private ScenarioResult runConsole() {
+        return runner(new RecordingClient(), false).run(
+                "[{\"action\":\"console\",\"command\":\"say hi\"}]");
     }
 
     @Test
