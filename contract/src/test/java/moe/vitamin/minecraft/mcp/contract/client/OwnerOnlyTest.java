@@ -10,6 +10,9 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -21,6 +24,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class OwnerOnlyTest {
@@ -68,6 +73,43 @@ class OwnerOnlyTest {
             assertPrivate(directory, "rwx------");
             assertPrivate(OwnerOnly.createTempFile(directory, "a", ".tmp"), "rw-------");
             assertEquals(List.of(directory), children(parent));
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aProbeFileThatCannotBeDeletedStillNamesTheOwner() throws IOException {
+        Path parent = Files.createDirectory(home.resolve("held"));
+        AclFileAttributeView view = Files.getFileAttributeView(parent, AclFileAttributeView.class);
+        List<AclEntry> before = view.getAcl();
+        UserPrincipal owner = Files.getOwner(parent);
+        List<AclEntry> held = new ArrayList<>();
+        held.add(AclEntry.newBuilder()
+                .setType(AclEntryType.DENY)
+                .setPrincipal(owner)
+                .setPermissions(AclEntryPermission.DELETE_CHILD)
+                .build());
+        held.add(AclEntry.newBuilder()
+                .setType(AclEntryType.DENY)
+                .setPrincipal(owner)
+                .setPermissions(AclEntryPermission.DELETE)
+                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.INHERIT_ONLY)
+                .build());
+        held.addAll(before);
+        view.setAcl(held);
+        try {
+            if (newFilesBelongToAGroup()) {
+                IOException refused = assertThrows(IOException.class,
+                        () -> OwnerOnly.createDirectory(parent.resolve("clients"), null));
+                assertTrue(refused.getMessage().startsWith("New files belong to the group"), refused.toString());
+            } else {
+                OwnerOnly.createDirectory(parent.resolve("clients"), null);
+                assertPrivate(parent.resolve("clients"), "rwx------");
+            }
+            assertTrue(children(parent).stream().anyMatch(child -> child.getFileName().toString().endsWith(".tmp")),
+                    "the probe file was deleted, so nothing was tested");
+        } finally {
+            view.setAcl(before);
         }
     }
 

@@ -117,7 +117,15 @@ public final class OwnerOnly {
         try {
             return Files.getOwner(file, LinkOption.NOFOLLOW_LINKS);
         } finally {
+            discard(file);
+        }
+    }
+
+    private static void discard(Path file) {
+        try {
             Files.delete(file);
+        } catch (IOException heldByAnother) {
+            file.toFile().deleteOnExit();
         }
     }
 
