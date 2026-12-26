@@ -55,7 +55,7 @@ from a reviewer:
 
 If a change needs either of these relaxed, open an issue first so the reason gets written down.
 
-## Two things to keep in mind
+## Three things to keep in mind
 
 - **Security defaults stay as they are.** The agent binds to `127.0.0.1`, never starts without a
   token, and is read-only until config says otherwise. The client mod binds to `127.0.0.1` with a new

@@ -717,6 +717,10 @@ in `pairedBy` how the two were matched:
 
 `couldNotAsk` lists the sessions whose agent did not answer.
 
+`shortened` appears when an answer was cut to stay small, and says what was left out: lines of
+tooltips, slots, packs, problems, log lines or long texts. Without it, the answer is complete. When log
+lines were left out, pass `nextCursor` as `cursor` to read on.
+
 ## The picture — `client_inspect`
 
 ```jsonc

@@ -153,8 +153,8 @@ computer can then control your game as well.
 
 **The Windows service cannot have the client tools.** `service install` has no option for this variable,
 and the service runs under an account of its own, which cannot read the folder where the mod leaves
-its port and token. Use stdio, or start the server yourself as above. The service uses port 25584
-already, so give yours another one.
+its port and token. Use stdio, or start the server yourself as above. If the service is installed, it
+has port 25584, so give yours another one.
 
 ## 2. Install the plugin on the server
 
@@ -373,8 +373,14 @@ Join your server in the game, then ask. A server on this computer is allowed alr
 
 The agent calls `session_start`, which lists the running games under `clients`, and then
 `client_inspect`, which returns the picture. The title of the game window shows `[VitaminMCP]`
-while it is being used and for 60 seconds after. What else can be read, and how to use it in a
-scenario, is in [docs/usage.md](docs/usage.md#b-3-looking-through-a-real-client).
+while it is being used and for 60 seconds after.
+
+**The pause menu no longer opens by itself when you switch to another window**, for as long as the game
+is on an allowed server. Otherwise the menu would be in the picture. Esc still opens it, and your game
+settings are not changed.
+
+What else can be read, and how to use it in a scenario, is in
+[docs/usage.md](docs/usage.md#b-3-looking-through-a-real-client).
 
 ### What it may do by default
 
