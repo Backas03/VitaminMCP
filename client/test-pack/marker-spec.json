@@ -525,7 +525,8 @@
         "terrainReady": "boolean; false while the world around the player is still being drawn",
         "pointingAtBlock": "\"x y z\" of the block under the crosshair, null when none",
         "frame": "number",
-        "renderer": "GL_RENDERER"
+        "renderer": "GL_RENDERER",
+        "hoveredSlot": "integer or null, the slot number the game itself points at"
       },
       "POST /harness/input": "{\"steps\":[...]} as InputScript reads it",
       "POST /harness/quit": "closes the client normally"
@@ -559,7 +560,7 @@
       "properties": [
         "mc",
         "shots",
-        "checks=capture|control|attach|refusals|pairing",
+        "checks=capture|control|attach|refusals|pairing|diagnose",
         "marker.server",
         "marker.out",
         "commands=stdin|agent",
@@ -571,9 +572,10 @@
         "client.java.home",
         "mcp.jar",
         "agent.jar",
-        "velocity.jar"
+        "velocity.jar",
+        "test.plugin.jar"
       ],
-      "behaviour": "setup, then alternate a and b, one capture each, then judge; checks=control does it with another window over the game and then walks, breaks a block and clicks slots there; checks=attach takes the pictures through the MCP server's client_inspect; checks=refusals and checks=pairing are described in the workflow"
+      "behaviour": "setup, then alternate a and b, one capture each, then judge; checks=control does it with another window over the game and then walks, breaks a block and clicks slots there; checks=attach takes the pictures through the MCP server's client_inspect; checks=refusals and checks=pairing are described in the workflow; checks=diagnose opens a chest menu and sends broken packs through client/test-plugin and reads them back through the MCP server"
     },
     "judge": {
       "build": "client/smoke",
