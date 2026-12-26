@@ -3,6 +3,7 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 import java.lang.ref.WeakReference;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -15,17 +16,21 @@ public final class ServerPacks {
 
     static final int MOST_PACKS = 64;
     static final int LONGEST_ADDRESS = 2_000;
+    static final int LONGEST_START = 200;
+
+    private static final int LONGEST_PROTOCOL = "https".length();
+    private static final Pattern WEB = Pattern.compile("https?://", Pattern.CASE_INSENSITIVE);
 
     private record Pack(String address, boolean required, PackStatus status) {
     }
 
-    private record Spaced(Pattern logged, String address) {
+    private record Spaced(String start, boolean goesOn, String address) {
     }
 
     private final Map<UUID, Pack> packs = new Newest<>(MOST_PACKS);
     private final Map<String, Spaced> spaced = new Newest<>(MOST_PACKS);
 
-    private volatile List<Spaced> longestFirst = List.of();
+    private volatile List<Spaced> sorted = List.of();
     private WeakReference<Object> from = new WeakReference<>(null);
 
     public synchronized void pushed(Object connection, UUID id, String url, boolean required) {
@@ -37,21 +42,19 @@ public final class ServerPacks {
         packs.remove(id);
         packs.put(id, new Pack(address, required, PackStatus.WAITING));
         String logged = url.trim();
-        if (logged.chars().anyMatch(Character::isWhitespace)) {
+        if (WEB.matcher(logged).lookingAt() && logged.chars().anyMatch(Character::isWhitespace)) {
             remember(logged, address.trim());
         }
     }
 
     private void remember(String logged, String address) {
-        String start = PlainText.cut(logged, LONGEST_ADDRESS);
-        String pattern = Pattern.quote(start) + (start.length() < logged.length() ? ".*" : "");
+        boolean goesOn = logged.length() >= LONGEST_START;
+        String compared = goesOn ? logged.substring(0, LONGEST_START) : logged;
+        int protocol = compared.indexOf(':');
+        String start = compared.substring(0, protocol).toLowerCase(Locale.ROOT) + compared.substring(protocol);
         spaced.remove(start);
-        spaced.put(start, new Spaced(
-                Pattern.compile(pattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.DOTALL), address));
-        longestFirst = spaced.entrySet().stream()
-                .sorted(Comparator.comparingInt((Map.Entry<String, Spaced> each) -> each.getKey().length()).reversed())
-                .map(Map.Entry::getValue)
-                .toList();
+        spaced.put(start, new Spaced(start, goesOn, address));
+        sorted = spaced.values().stream().sorted(Comparator.comparing(Spaced::start)).toList();
     }
 
     public synchronized void reported(Object connection, UUID id, PackStatus status) {
@@ -90,11 +93,40 @@ public final class ServerPacks {
     }
 
     String clean(String text) {
-        String cleaned = text;
-        for (Spaced each : longestFirst) {
-            cleaned = each.logged.matcher(cleaned).replaceAll(Matcher.quoteReplacement(each.address));
+        List<Spaced> known = sorted;
+        StringBuilder cleaned = new StringBuilder();
+        int done = 0;
+        Matcher web = WEB.matcher(text);
+        while (web.find()) {
+            Spaced found = web.start() < done ? null : longestAt(known, text, web.start());
+            if (found != null) {
+                cleaned.append(text, done, web.start()).append(found.address);
+                done = found.goesOn ? text.length() : web.start() + found.start.length();
+            }
         }
-        return cleaned;
+        return cleaned.append(text, done, text.length()).toString();
+    }
+
+    private static Spaced longestAt(List<Spaced> sorted, String text, int from) {
+        Spaced longest = null;
+        int low = 0;
+        int high = sorted.size();
+        for (int i = 0; low < high; i++) {
+            if (sorted.get(low).start.length() == i) {
+                longest = sorted.get(low++);
+            }
+            if (from + i == text.length()) {
+                break;
+            }
+            char next = i < LONGEST_PROTOCOL ? Character.toLowerCase(text.charAt(from + i)) : text.charAt(from + i);
+            while (low < high && sorted.get(low).start.charAt(i) < next) {
+                low++;
+            }
+            while (low < high && sorted.get(high - 1).start.charAt(i) > next) {
+                high--;
+            }
+        }
+        return longest;
     }
 
     private boolean sentBy(Object connection) {

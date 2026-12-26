@@ -86,6 +86,31 @@ class ServerPacksTest {
     }
 
     @Test
+    void remembersOnlyAddressesOnTheWeb() {
+        for (String other : List.of(
+                "aaa a?q", "ftp://127.0.0.1/a b?q", "level://a b?q", "see http://127.0.0.1/a?q b")) {
+            packs.pushed(connection, SHOP, other, true);
+            assertEquals("x " + other + " y", packs.clean("x " + other + " y"));
+        }
+        packs.pushed(connection, SHOP, "hTTps://127.0.0.1/a pack?b c", true);
+        assertEquals("x hTTps://127.0.0.1/a pack y", packs.clean("x httpS://127.0.0.1/a pack?b c y"));
+    }
+
+    @Test
+    void replacesTheLongestOfTheAddressesThatStartTheSame() {
+        for (String end : List.of("?1 2", "", "?1", "?2 1", "?1 2 3 4", "?1 2 4")) {
+            packs.pushed(connection, SHOP, "http://127.0.0.1/a b" + end, true);
+        }
+        String shown = "http://127.0.0.1/a b";
+        for (String[] line : new String[][] {{"?1 2 3 4", ""}, {"?1 2 4", ""}, {"?1 2", " 3"}, {"?1", " 3"},
+                {"?2 1", "?2"}, {"", "?3"}, {"", ""}}) {
+            assertEquals("x " + shown + line[1], packs.clean("x " + shown + line[0] + line[1]));
+        }
+        assertEquals("http://" + shown + shown + " y",
+                packs.clean("http://" + shown + "?1 2 3 4" + shown + "?1 y"));
+    }
+
+    @Test
     void cutsALongAddressWithoutLettingItsEndOut() {
         String address = "http://127.0.0.1/my pack" + "a".repeat(5_000) + "?token=secret";
         packs.pushed(connection, SHOP, address, true);

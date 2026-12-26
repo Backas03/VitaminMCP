@@ -3,8 +3,10 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -38,7 +40,7 @@ class DiagnosisTest {
     private final Stay allowed = Visits.on(3, Visit.Access.ALLOWED);
     private final Object connection = new Object();
     private final Diagnosis diagnosis = new Diagnosis("0b7f", () -> this.here,
-            new PrivateFolders(List.of("C:\\Users\\secret", "D:\\secret\\game")));
+            new PrivateFolders(List.of("C:\\Users\\secret", "D:\\secret\\game", "/home/secret")));
 
     private volatile Stay here = allowed;
 
@@ -244,6 +246,41 @@ class DiagnosisTest {
         diagnosis.packs().pushed(connection, new UUID(1, 1), "http://cdn.example/my pack.zip?token=secret", true);
         assertEquals("No http://cdn.example/my pack.zip",
                 read("No http://cdn.example/my pack.zip?token=secret").disconnect());
+    }
+
+    @Test
+    void letsNothingOutWhereALongTextIsCut() {
+        String spaced = "http://user:secret@cdn.example/my pack/x.zip?token=secret a/nd secret";
+        diagnosis.packs().pushed(connection, new UUID(1, 1), spaced, true);
+        String filler = "http://cdn.example/a?";
+        for (String hidden : List.of(spaced, "https://user:" + "secret".repeat(100) + "@cdn.example/a.zip?token=secret",
+                "C:\\Users\\secret\\a", "file:///home/secret/a")) {
+            for (int kept = 0; kept <= hidden.length(); kept++) {
+                String text = filler + "q".repeat(Diagnosis.LONGEST_RAW - filler.length() - 1 - kept) + " " + hidden;
+                String shown = read(text + " end").disconnect();
+                assertTrue(shown.startsWith("http://cdn.example/a"), shown);
+                assertFalse(shown.contains("sec"), shown);
+                assertFalse(shown.contains("end"), shown);
+            }
+        }
+        assertEquals("a".repeat(200), read("a".repeat(65_000)).disconnect());
+    }
+
+    @Test
+    void isNotHeldUpByTheWorstTextsAServerCanSend() {
+        List<String> texts = List.of("a".repeat(65_000), "http://".repeat(9_000),
+                ("http://" + "a".repeat(190)).repeat(330), "/".repeat(65_000), "/home".repeat(13_000),
+                "C:" + "\\".repeat(65_000), "C:\\Users".repeat(8_000), "http://" + "a:".repeat(32_000));
+        for (String start : List.of("a".repeat(1_990), "http://" + "a".repeat(190), "http://".repeat(28))) {
+            for (int i = 0; i < ServerPacks.MOST_PACKS; i++) {
+                diagnosis.packs().pushed(connection, new UUID(1, i), start + (char) (0x4E00 + i) + " a", true);
+            }
+            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
+                for (int round = 0; round < 20; round++) {
+                    texts.forEach(this::read);
+                }
+            });
+        }
     }
 
     @Test

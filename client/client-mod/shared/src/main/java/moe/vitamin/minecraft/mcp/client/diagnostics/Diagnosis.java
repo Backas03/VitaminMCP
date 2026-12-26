@@ -21,6 +21,7 @@ import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 public final class Diagnosis {
 
     static final int MOST_FONTS = 64;
+    static final int LONGEST_RAW = 40_000;
 
     private static final int LONGEST_TEXT = 2_000;
     private static final int MOST_TRACE_LINES = 20;
@@ -159,7 +160,10 @@ public final class Diagnosis {
     }
 
     private String clean(String text) {
-        return WebAddresses.clean(folders.clean(packs.clean(text)));
+        String start = PlainText.cut(text, LONGEST_RAW);
+        String cleaned = folders.clean(packs.clean(start));
+        return WebAddresses.clean(
+                start.length() == text.length() ? cleaned : WebAddresses.withoutTheCutEnd(cleaned));
     }
 
     private String reason(String shown) {
