@@ -79,9 +79,13 @@ final class ClientControl implements AutoCloseable {
             }
             throw refused;
         }
-        long drawnBefore = frame();
-        Await.until("the game to draw what the keys changed", NEXT_FRAME, () -> frame() > drawnBefore ? true : null);
+        awaitNextFrame();
         return true;
+    }
+
+    void awaitNextFrame() {
+        long drawnBefore = frame();
+        Await.until("the game to draw its next frame", NEXT_FRAME, () -> frame() > drawnBefore ? true : null);
     }
 
     private long frame() {

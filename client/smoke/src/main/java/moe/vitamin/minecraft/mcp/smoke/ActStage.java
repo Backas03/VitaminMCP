@@ -40,7 +40,7 @@ record ActStage(Scene scene, Mcp mcp, String session, ServerLog log, ModConfigFi
     }
 
     void closeScreens() {
-        scene.drawFrames(1);
+        control().awaitNextFrame();
         if (scene.screen() == null) {
             return;
         }
