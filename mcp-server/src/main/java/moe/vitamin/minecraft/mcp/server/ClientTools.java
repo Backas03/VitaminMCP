@@ -69,6 +69,7 @@ final class ClientTools {
     private static final String NO_TIME_LEFT =
             ClientError.TIMEOUT.wire() + ": there was no time left for it";
     private static final int EVIDENCE_LINES = 50;
+    private static final Duration BACK_IN_PLAY_POLL = Duration.ofMillis(100);
     static final String CLIENT_MOVED = "client_moved";
     private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
             + "there is nothing to capture. Check that the server is running and reachable, then "
@@ -488,33 +489,85 @@ final class ClientTools {
     }
 
     private String waitStep(Asked asked, WaitRequest request) {
+        Chosen before = choose(asked);
+        String skipped = catchUp(asked.sessions().get(asked.session()));
         long started = System.nanoTime();
-        for (int attempt = 1; ; attempt++) {
-            Chosen before = choose(asked);
-            String skipped = catchUp(asked.sessions().get(asked.session()));
-            int left = attempt == 1 ? request.timeoutMillis() : (int) Math.max(1,
-                    request.timeoutMillis()
-                            - Duration.ofNanos(System.nanoTime() - started).toMillis());
+        long end = started + Duration.ofMillis(request.timeoutMillis()).toNanos();
+        int left = request.timeoutMillis();
+        boolean askedBefore = false;
+        int mismatches = 0;
+        while (true) {
             WaitReply reply = link.waitFor(before.client(),
                     new WaitRequest(request.condition(), request.title(), left));
             Chosen after = again(asked, before, "answer");
-            if (reply.visit() == after.client().hello().visit()
-                    && asked.session().equals(after.session())) {
-                String seen = " after " + reply.waitedMillis() + " ms, screen="
-                        + onScreen(reply.screen())
-                        + (skipped == null ? "" : ", syncSkipped=" + skipped);
-                if (reply.matched()) {
-                    return "matched" + seen;
+            boolean fromPlay = before.client().hello().in(ClientPhase.PLAY);
+            if (!fromPlay || !ClientPhase.CONFIGURATION.wire().equals(reply.phase())) {
+                if (reply.visit() == after.client().hello().visit()
+                        && asked.session().equals(after.session())) {
+                    return waited(request, reply, after, askedBefore
+                            ? Duration.ofNanos(System.nanoTime() - started).toMillis()
+                            : reply.waitedMillis(), skipped);
                 }
-                throw new IllegalStateException("the client did not reach '"
-                        + request.condition() + "'" + seen + ", waitingFor="
-                        + reply.waitingFor());
+                mismatches++;
+                if (mismatches == ATTEMPTS) {
+                    throw new IllegalStateException(CLIENT_MOVED + ": the client changed "
+                            + "servers right after it answered, " + ATTEMPTS + " times in a "
+                            + "row, so the answer may be about another server. Wait until it "
+                            + "has arrived first." + notAsked(asked.failures()));
+                }
             }
-            if (attempt == ATTEMPTS) {
-                throw new IllegalStateException(CLIENT_MOVED + ": the client changed servers "
-                        + "right after it answered, " + ATTEMPTS + " times in a row, so the "
-                        + "answer may be about another server. Wait until it has arrived first."
+            before = fromPlay ? backInPlay(asked, before, request, end) : choose(asked);
+            skipped = catchUp(asked.sessions().get(asked.session()));
+            left = (int) Math.max(1, Duration.ofNanos(end - System.nanoTime()).toMillis());
+            askedBefore = true;
+        }
+    }
+
+    private static String waited(WaitRequest request, WaitReply reply, Chosen after,
+            long millis, String skipped) {
+        String seen = " after " + millis + " ms, " + whereabouts(reply.phase(), after)
+                + ", screen=" + onScreen(reply.screen())
+                + (skipped == null ? "" : ", syncSkipped=" + skipped);
+        if (reply.matched()) {
+            return "matched" + seen;
+        }
+        throw new IllegalStateException("the client did not reach '" + request.condition() + "'"
+                + seen + ", waitingFor=" + reply.waitingFor());
+    }
+
+    private static String whereabouts(String phase, Chosen chosen) {
+        return "phase=" + ClientReport.printable(phase, MAX_CODE_CHARS)
+                + ", pairedBy=" + chosen.pairedBy();
+    }
+
+    private Chosen backInPlay(Asked asked, Chosen before, WaitRequest request, long end) {
+        while (true) {
+            Chosen now = again(asked, before, "answer");
+            ClientHello hello = now.client().hello();
+            boolean back = hello.in(ClientPhase.PLAY) && asked.session().equals(now.session());
+            if (!back && !hello.in(ClientPhase.CONFIGURATION)
+                    && !hello.in(ClientPhase.CONNECTING)) {
+                throw new IllegalStateException(CLIENT_MOVED + ": the client moved while it was "
+                        + "waited for, and it is no longer known to be on session '"
+                        + asked.session() + "' (now " + whereabouts(hello.phase(), now)
+                        + ", session=" + now.session() + "), so its answer was not used."
                         + notAsked(asked.failures()));
+            }
+            if (System.nanoTime() >= end) {
+                throw new IllegalStateException("the client did not reach '"
+                        + request.condition() + "' within " + request.timeoutMillis()
+                        + " ms: it moved while it was waited for, so the answer it gave then "
+                        + "was not used, and there was no time left to ask again, "
+                        + whereabouts(hello.phase(), now));
+            }
+            if (back) {
+                return now;
+            }
+            try {
+                Thread.sleep(BACK_IN_PLAY_POLL.toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while waiting for the client", e);
             }
         }
     }

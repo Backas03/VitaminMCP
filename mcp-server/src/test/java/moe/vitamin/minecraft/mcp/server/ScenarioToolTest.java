@@ -108,7 +108,7 @@ class ScenarioToolTest {
                 """));
 
         assertTrue(answer.path("passed").asBoolean(), answer.toString());
-        assertEquals("matched after 412 ms, screen='Shop'",
+        assertEquals("matched after 412 ms, phase=play, pairedBy=uuid, screen='Shop'",
                 answer.path("steps").path(1).path("detail").asText());
         String[] shot = answer.path("steps").path(2).path("detail").asText().split("\n");
         assertEquals(StandInMod.WIDTH, ImageIO.read(Path.of(shot[0]).toFile()).getWidth());
@@ -282,9 +282,82 @@ class ScenarioToolTest {
         assertEquals(1, mod.asked("/v1/wait").size());
 
         mod.during = path -> { };
+        mod.hello.put("phase", "configuration");
+        assertTrue(text(run(server, scenario)).path("steps").path(0).path("detail").asText()
+                .startsWith("matched after 412 ms, phase=configuration, pairedBy="));
+        assertEquals(2, mod.asked("/v1/wait").size());
+
+        mod.hello.put("phase", "play");
         mod.visitsBehind = 1;
         assertTrue(failure(run(server, scenario)).startsWith("client_moved: "));
-        assertEquals(3, mod.asked("/v1/wait").size());
+        assertEquals(4, mod.asked("/v1/wait").size());
+    }
+
+    @Test
+    void aClientThatMovedToAnotherSessionDuringAWaitIsNotBelieved() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInAgent lobby = agent();
+        StandInAgent arena = agent();
+        arena.online = false;
+        start(server, "lobby", lobby, home.resolve("no-runner"));
+        start(server, "arena", arena, home.resolve("no-runner"));
+        StandInMod mod = mod(StandInMod.FIRST);
+        leavesPlayDuringItsFirstWait(mod, () -> {
+            lobby.online = false;
+            arena.online = true;
+        });
+
+        JsonNode answer = call(server, "bot_run_scenario", MAPPER.createObjectNode()
+                .put("session", "lobby")
+                .put("scenario", "[{\"action\":\"client_pack_loaded\"}]"));
+
+        String refused = failure(answer);
+        assertTrue(refused.startsWith("client_moved: "), refused);
+        assertTrue(refused.contains("session 'lobby' (now phase=play, "), refused);
+        assertEquals(1, mod.asked("/v1/wait").size());
+    }
+
+    @Test
+    void aClientThatCameBackToTheSameSessionIsAskedAgain() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInAgent agent = agent();
+        start(server, agent, home.resolve("no-runner"));
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.wait.put("screen", "From elsewhere");
+        leavesPlayDuringItsFirstWait(mod, () -> mod.wait.put("screen", "Shop"));
+        agent.calls.clear();
+
+        JsonNode answer = text(run(server, "[{\"action\":\"client_pack_loaded\"}]"));
+
+        assertTrue(answer.path("passed").asBoolean(), answer.toString());
+        String detail = answer.path("steps").path(0).path("detail").asText();
+        assertTrue(detail.matches("matched after [0-9]+ ms, phase=play, pairedBy=uuid, "
+                + "screen='Shop'"), detail);
+        List<String> waits = mod.asked("/v1/wait");
+        assertEquals(2, waits.size());
+        int left = Integer.parseInt(waits.get(1).replaceAll(".*timeoutMillis\":([0-9]+)}$", "$1"));
+        assertTrue(left > 0 && left < 15_000, waits.toString());
+        assertEquals(2, ticksWaited(agent));
+    }
+
+    @Test
+    void aClientThatDoesNotComeBackInTimeFailsTheWait() throws Exception {
+        VitaminMcpServer server = server(true);
+        start(server, agent(), home.resolve("no-runner"));
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.during = path -> {
+            if ("/v1/wait".equals(path)) {
+                mod.hello.put("phase", "configuration");
+            }
+        };
+
+        String refused = failure(run(server,
+                "[{\"action\":\"client_pack_loaded\",\"timeoutMillis\":300}]"));
+
+        assertTrue(refused.startsWith("the client did not reach 'pack_loaded' within 300 ms: "),
+                refused);
+        assertTrue(refused.endsWith("phase=configuration, pairedBy=last_pair"), refused);
+        assertEquals(1, mod.asked("/v1/wait").size());
     }
 
     @Test
@@ -295,8 +368,8 @@ class ScenarioToolTest {
         mod.wait.put("matched", false).put("waitedMillis", 230).putNull("screen")
                 .putArray("waitingFor").add("pack_failed_download");
 
-        assertEquals("the client did not reach 'pack_loaded' after 230 ms, screen=none, "
-                + "waitingFor=[pack_failed_download]",
+        assertEquals("the client did not reach 'pack_loaded' after 230 ms, phase=play, "
+                + "pairedBy=uuid, screen=none, waitingFor=[pack_failed_download]",
                 failure(run(server, "[{\"action\":\"client_pack_loaded\"}]")));
 
         mod.hello.putArray("features").add("screenshot");
@@ -476,6 +549,19 @@ class ScenarioToolTest {
         }
     }
 
+    private static void leavesPlayDuringItsFirstWait(StandInMod mod, Runnable arrives) {
+        int[] hellos = {0};
+        mod.during = path -> {
+            if ("/v1/wait".equals(path) && mod.asked(path).size() == 1) {
+                mod.hello.put("phase", "configuration");
+            } else if ("/v1/hello".equals(path) && !mod.asked("/v1/wait").isEmpty()
+                    && ++hellos[0] == 3) {
+                mod.hello.put("phase", "play").put("visit", mod.hello.path("visit").asLong() + 1);
+                arrives.run();
+            }
+        };
+    }
+
     private void waitUntilTheRunnerIsGone(VitaminMcpServer server) throws Exception {
         long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         String refused = "";
@@ -556,8 +642,13 @@ class ScenarioToolTest {
     }
 
     private static JsonNode start(VitaminMcpServer server, StandInAgent agent, Path runner) {
+        return start(server, "lobby", agent, runner);
+    }
+
+    private static JsonNode start(
+            VitaminMcpServer server, String name, StandInAgent agent, Path runner) {
         return call(server, "session_start", MAPPER.createObjectNode()
-                .put("session", "lobby")
+                .put("session", name)
                 .put("host", "127.0.0.1")
                 .put("port", 25565)
                 .put("mcpPort", agent.port())
