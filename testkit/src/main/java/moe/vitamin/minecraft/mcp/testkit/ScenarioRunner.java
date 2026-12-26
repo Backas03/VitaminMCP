@@ -725,7 +725,7 @@ public final class ScenarioRunner {
 
     private Moment moment() {
         try {
-            JsonNode info = agent.call("server_info", AgentClient.arguments());
+            JsonNode info = agent.serverInfo();
             return new Moment(
                     info.path("latestEventCursor").asText(""),
                     info.path("latestLogCursor").asText(""),
