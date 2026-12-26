@@ -93,6 +93,9 @@ class ServerPacksTest {
             assertEquals("x " + other + " y", packs.clean("x " + other + " y"));
         }
         packs.pushed(connection, SHOP, "hTTps://127.0.0.1/a pack?b c", true);
+        for (int i = 0; i < ServerPacks.MOST_PACKS; i++) {
+            packs.pushed(connection, SHOP, "level://" + i + " a", true);
+        }
         assertEquals("x hTTps://127.0.0.1/a pack y", packs.clean("x httpS://127.0.0.1/a pack?b c y"));
     }
 
