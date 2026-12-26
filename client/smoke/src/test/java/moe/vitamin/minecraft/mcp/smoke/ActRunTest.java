@@ -65,6 +65,15 @@ class ActRunTest {
     }
 
     @Test
+    void aGameThatDrawsSlowlyIsNotTakenForOneWithAScreenOpen() {
+        game.client.statesBehindAnInput = 3;
+
+        Checks checks = linux();
+
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+    }
+
+    @Test
     void namesEveryCheckItDidNotRunOutsideTheFullPlan() throws IOException {
         Checks full = linux();
         game.client.close();

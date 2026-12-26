@@ -29,6 +29,7 @@ final class FakeClient implements AutoCloseable {
     volatile boolean inWorld = true;
     volatile boolean terrainReady = true;
     volatile int framesPerState = 7;
+    volatile int statesBehindAnInput;
     final java.util.concurrent.atomic.AtomicInteger unreadyStates = new java.util.concurrent.atomic.AtomicInteger();
     volatile boolean focused;
     volatile boolean minimized;
@@ -59,6 +60,8 @@ final class FakeClient implements AutoCloseable {
     volatile java.util.function.Supplier<ClientControl.Response> inputRefusal = () -> null;
     private final HttpServer server;
     private long frame;
+    private int statesBehind;
+    private Map<String, Object> lastState;
 
     FakeClient(IntFunction<BufferedImage> screen) throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
@@ -84,6 +87,7 @@ final class FakeClient implements AutoCloseable {
                 ClientControl.Response acted = onAct.apply(exchange.getRequestMethod(), body);
                 status = acted.status();
                 reply = Json.parse(acted.body());
+                delayStates();
             } else if (path.equals("/harness/state")) {
                 reply = state();
             } else if (path.equals("/harness/input") && refusedInput() instanceof ClientControl.Response refused) {
@@ -93,6 +97,7 @@ final class FakeClient implements AutoCloseable {
                 inputs.add(body);
                 reply = input(body);
                 onInput.run();
+                delayStates();
             } else if (path.equals("/harness/quit")) {
                 quits++;
             } else if (path.equals("/v1/screenshot") && minimized) {
@@ -148,7 +153,15 @@ final class FakeClient implements AutoCloseable {
         return hello;
     }
 
-    private Map<String, Object> state() {
+    private synchronized void delayStates() {
+        statesBehind = statesBehindAnInput;
+    }
+
+    private synchronized Map<String, Object> state() {
+        if (statesBehind > 0 && lastState != null) {
+            statesBehind--;
+            return lastState;
+        }
         frame += framesPerState;
         Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
                 "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
@@ -158,6 +171,7 @@ final class FakeClient implements AutoCloseable {
         }
         state.put("terrainReady", unreadyStates.getAndDecrement() <= 0 && terrainReady);
         state.put("screen", phase.equals("configuration") ? PACK_PROMPT : screenTitle);
+        lastState = state;
         return state;
     }
 

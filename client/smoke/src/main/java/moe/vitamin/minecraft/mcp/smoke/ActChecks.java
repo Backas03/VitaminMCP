@@ -469,8 +469,10 @@ final class ActChecks {
 
     void scroll() {
         stage.reset();
-        stage.control().input(List.of(Map.of("type", "press", "key", "key.keyboard.1", "ticks", 1)));
         String player = "entity @a[name=" + stage.player() + ",nbt={SelectedItemSlot:";
+        stage.control().input(List.of(Map.of("type", "press", "key", "key.keyboard.2", "ticks", 1)));
+        stage.reaches(player + "1}]", "the second hotbar slot could not be selected");
+        stage.control().input(List.of(Map.of("type", "press", "key", "key.keyboard.1", "ticks", 1)));
         stage.reaches(player + "0}]", "the first hotbar slot could not be selected");
         stage.act(ActCalls.scroll(-1));
         stage.reaches(player + "1}]", "scrolling down did not select the second hotbar slot");

@@ -418,7 +418,7 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
                 int slot = has(Fault.CLICK_AT_MISSES) ? 14 : ActChecks.BUY;
                 logged("click MarkerClient slot=" + slot + " type=LEFT");
             }
-            case "scroll" -> hotbar += has(Fault.SCROLL_DOES_NOTHING) ? 0 : 1;
+            case "scroll" -> hotbar += has(Fault.SCROLL_DOES_NOTHING) || screen != null ? 0 : 1;
             case "wait_ticks" -> {
             }
             default -> throw new AssertionError(action);
@@ -581,13 +581,15 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     private synchronized void input() {
         String body = client.inputs.getLast();
         if (body.contains("key.keyboard.escape")) {
-            screen = "vmcp".equals(screen) ? "Confirm Command Execution"
+            screen = screen == null ? "Game Menu" : "vmcp".equals(screen) ? "Confirm Command Execution"
                     : dialogOpen && "Confirm Command Execution".equals(screen) ? "vmcp" : null;
             marked = false;
         } else if (body.contains("key.keyboard.keypad.1\"") && rebound) {
             screen = "Chat";
-        } else if (body.contains("key.keyboard.1\"")) {
+        } else if (body.contains("key.keyboard.1\"") && screen == null) {
             hotbar = 0;
+        } else if (body.contains("key.keyboard.2\"") && screen == null) {
+            hotbar = 1;
         } else if (body.contains("key.mouse.left")) {
             book = !book;
         }

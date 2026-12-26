@@ -17,6 +17,7 @@ final class ClientControl implements AutoCloseable {
     }
 
     static final int SCREENSHOT_TIMEOUT_MILLIS = 60_000;
+    private static final Duration NEXT_FRAME = Duration.ofSeconds(60);
 
     private final HttpClient http = HttpClient.newBuilder()
             .proxy(HttpClient.Builder.NO_PROXY)
@@ -72,13 +73,19 @@ final class ClientControl implements AutoCloseable {
     boolean inputUnlessLoading(List<Map<String, Object>> steps) {
         try {
             input(steps);
-            return true;
         } catch (Refused refused) {
             if (refused.code().equals(ActAnswers.INPUT_IGNORED) && refused.getMessage().contains(LOADING)) {
                 return false;
             }
             throw refused;
         }
+        long drawnBefore = frame();
+        Await.until("the game to draw what the keys changed", NEXT_FRAME, () -> frame() > drawnBefore ? true : null);
+        return true;
+    }
+
+    private long frame() {
+        return ((Number) state().get("frame")).longValue();
     }
 
     void inputOnceLoaded(Duration within, List<Map<String, Object>> steps) {

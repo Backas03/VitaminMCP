@@ -214,6 +214,7 @@ final class ActRun {
     private void requireRebound(ActStage stage) {
         stage.reset();
         stage.control().input(List.of(press(REBOUND_KEYS.get("key_key.chat")), Map.of("type", "wait", "ticks", 5)));
+        stage.scene().drawFrames(1);
         require(stage.scene().screen() != null, "the client was not started with the rebound keys: "
                 + "the new chat key opens nothing, so marker.options is not honoured");
         stage.closeScreens();
