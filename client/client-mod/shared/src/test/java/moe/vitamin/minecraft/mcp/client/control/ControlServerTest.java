@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.control;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.Test;
 class ControlServerTest {
 
     private static final String TOKEN = "correct-token";
+    private static final String RELEASE = "{\"holder\":\"f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20\"}";
     private static final Gson JSON = new Gson();
 
     private final FakeGame game = new FakeGame();
@@ -365,13 +367,65 @@ class ControlServerTest {
             waiting.add(screenshotInBackground());
         }
         assertTrue(game.screenshotAsked.await(5, TimeUnit.SECONDS));
-        try (Socket surplus = halfARequest()) {
-            assertTrue(closedByTheServer(surplus));
+        for (String path : List.of(ClientWire.SCREENSHOT, ClientWire.WAIT, ClientWire.ACT)) {
+            Response surplus = authorized("POST", path, "");
+            assertEquals(409, surplus.status);
+            assertEquals("busy", surplus.error());
         }
+        assertQuickRequestsAreAnswered();
         game.held.countDown();
         for (CompletableFuture<Response> answer : waiting) {
             assertEquals(200, answer.get(5, TimeUnit.SECONDS).status);
         }
+    }
+
+    @Test
+    void answersWhileConnectionsWithoutATokenNeverFinish() throws Exception {
+        String unfinished = "POST " + ClientWire.SCREENSHOT + " HTTP/1.1\r\nHost: " + host()
+                + "\r\nAuthorization: Bearer wrong\r\nContent-Length: 1000\r\n\r\n";
+        List<Socket> sockets = new ArrayList<>();
+        try {
+            for (String start : List.of("G", unfinished)) {
+                for (int i = 0; i < 3 * ControlServer.MOST_REQUESTS; i++) {
+                    sockets.add(started(start));
+                }
+                assertQuickRequestsAreAnswered();
+                assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, "").status);
+            }
+        } finally {
+            for (Socket socket : sockets) {
+                socket.close();
+            }
+        }
+    }
+
+    @Test
+    void finishesARequestWithATokenWhenConnectionsWithoutOneArrive() throws Exception {
+        game.releasing = new CountDownLatch(1);
+        game.releaseAsked = new CountDownLatch(1);
+        CompletableFuture<Response> releasing = inBackground("DELETE", ClientWire.ACT, RELEASE);
+        assertTrue(game.releaseAsked.await(5, TimeUnit.SECONDS));
+        List<Socket> sockets = new ArrayList<>();
+        try {
+            for (int i = 0; i < 3 * ControlServer.MOST_REQUESTS; i++) {
+                sockets.add(halfARequest());
+            }
+            assertEquals(200, authorized("GET", ClientWire.HELLO, "").status);
+            game.releasing.countDown();
+            assertEquals(200, releasing.get(5, TimeUnit.SECONDS).status);
+        } finally {
+            for (Socket socket : sockets) {
+                socket.close();
+            }
+        }
+    }
+
+    private void assertQuickRequestsAreAnswered() throws IOException {
+        game.released = null;
+        assertEquals(200, authorized("GET", ClientWire.HELLO, "").status);
+        assertEquals(200, authorized("DELETE", ClientWire.ACT, RELEASE).status);
+        assertNotNull(game.released);
+        assertEquals(401, send("POST", ClientWire.SCREENSHOT, host(), "Authorization: Bearer wrong\r\n", "").status);
     }
 
     @Test
@@ -478,10 +532,14 @@ class ControlServerTest {
     }
 
     private CompletableFuture<Response> screenshotInBackground() {
+        return inBackground("POST", ClientWire.SCREENSHOT, "");
+    }
+
+    private CompletableFuture<Response> inBackground(String method, String target, String body) {
         CompletableFuture<Response> answer = new CompletableFuture<>();
         Thread.ofVirtual().start(() -> {
             try {
-                answer.complete(authorized("POST", ClientWire.SCREENSHOT, ""));
+                answer.complete(authorized(method, target, body));
             } catch (IOException | RuntimeException failure) {
                 answer.completeExceptionally(failure);
             }
@@ -490,9 +548,13 @@ class ControlServerTest {
     }
 
     private Socket halfARequest() throws IOException {
+        return started("G");
+    }
+
+    private Socket started(String start) throws IOException {
         Socket socket = new Socket(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), server.port());
         socket.setSoTimeout(30_000);
-        socket.getOutputStream().write('G');
+        socket.getOutputStream().write(start.getBytes(StandardCharsets.UTF_8));
         return socket;
     }
 
@@ -551,6 +613,8 @@ class ControlServerTest {
         private final CountDownLatch quit = new CountDownLatch(1);
         private volatile CountDownLatch screenshotAsked = new CountDownLatch(1);
         private volatile CountDownLatch held = new CountDownLatch(0);
+        private volatile CountDownLatch releaseAsked = new CountDownLatch(1);
+        private volatile CountDownLatch releasing = new CountDownLatch(0);
         private volatile ClientHello hello =
                 new ClientHello(1, "id", "0", "0", List.of(), "title", 0, null, null, false);
         private volatile Screenshot screenshot =
@@ -626,6 +690,12 @@ class ControlServerTest {
 
         @Override
         public void release(ActRelease request) {
+            releaseAsked.countDown();
+            try {
+                assertTrue(releasing.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException interrupted) {
+                throw new IllegalStateException(interrupted);
+            }
             released = request;
         }
 

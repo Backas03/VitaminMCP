@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -35,6 +36,8 @@ public final class ControlServer {
     private static final int MILLIS_PER_TICK = 50;
     private static final String QUIT = "POST /harness/quit";
     private static final String ACT = "POST " + ClientWire.ACT;
+    private static final String HELLO = "GET " + ClientWire.HELLO;
+    private static final String RELEASE = "DELETE " + ClientWire.ACT;
     private static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
 
     private final String token;
@@ -44,6 +47,7 @@ public final class ControlServer {
     private final AtomicInteger threads = new AtomicInteger();
 
     private HttpServer server;
+    private Reception reception;
     private ExecutorService requests;
     private RequestGuard guard;
 
@@ -57,12 +61,10 @@ public final class ControlServer {
     public void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(LOOPBACK), 0), 0);
         guard = new RequestGuard(token, port());
-        requests = new ThreadPoolExecutor(0, MOST_REQUESTS, 1, TimeUnit.MINUTES, new SynchronousQueue<>(), task -> {
-            Thread thread = new Thread(task, "VitaminMCP-client-" + threads.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        });
-        server.setExecutor(requests);
+        requests = new ThreadPoolExecutor(
+                0, MOST_REQUESTS, 1, TimeUnit.MINUTES, new SynchronousQueue<>(), this::thread);
+        reception = new Reception(MOST_REQUESTS, this::thread);
+        server.setExecutor(reception);
         server.createContext("/", this::handle);
         server.start();
         LOGGER.info("Control server listening on 127.0.0.1:{}", port());
@@ -78,14 +80,57 @@ public final class ControlServer {
 
     public void stop() {
         server.stop(0);
+        reception.close();
         requests.shutdownNow();
     }
 
+    private Thread thread(Runnable task) {
+        Thread thread = new Thread(task, "VitaminMCP-client-" + threads.incrementAndGet());
+        thread.setDaemon(true);
+        return thread;
+    }
+
     private void handle(HttpExchange exchange) throws IOException {
+        String route = exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath();
+        try {
+            guard.check(exchange.getRequestHeaders());
+        } catch (Refusal refusal) {
+            refuse(route, exchange, refusal);
+            return;
+        }
+        if (!reception.letIn()) {
+            exchange.close();
+            return;
+        }
+        if (route.equals(HELLO) || route.equals(RELEASE)) {
+            serve(route, exchange);
+            return;
+        }
+        try {
+            requests.execute(() -> serveLong(route, exchange));
+        } catch (RejectedExecutionException full) {
+            refuse(route, exchange, new Refusal(ClientError.BUSY, "This client is already working on " + MOST_REQUESTS
+                    + " requests. Try again when one of them is done."));
+        }
+    }
+
+    private void serveLong(String route, HttpExchange exchange) {
+        try {
+            serve(route, exchange);
+        } catch (IOException gone) {
+            LOGGER.debug("{} could not be answered", route, gone);
+        }
+    }
+
+    private static void refuse(String route, HttpExchange exchange, Refusal refusal) throws IOException {
         try (exchange) {
-            String route = exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath();
+            reply(exchange, refusal.status(), error(route, refusal));
+        }
+    }
+
+    private void serve(String route, HttpExchange exchange) throws IOException {
+        try (exchange) {
             try {
-                guard.check(exchange.getRequestHeaders());
                 game.authenticated();
                 reply(exchange, 200, encoded(harness && route.startsWith("/harness/", route.indexOf('/'))
                         ? harness(route, exchange)
@@ -107,7 +152,7 @@ public final class ControlServer {
 
     private Object answer(String route, HttpExchange exchange) throws IOException {
         return switch (route) {
-            case "GET " + ClientWire.HELLO -> game.hello();
+            case HELLO -> game.hello();
             case "POST " + ClientWire.SCREENSHOT -> game.screenshot(ScreenshotBody.parse(body(exchange)));
             case "GET " + ClientWire.STATE -> {
                 QueryParameters.none(exchange.getRequestURI().getRawQuery());
@@ -117,7 +162,7 @@ public final class ControlServer {
                     game.diagnose(QueryParameters.diagnostics(exchange.getRequestURI().getRawQuery()));
             case "POST " + ClientWire.WAIT -> game.await(WaitBody.parse(body(exchange)));
             case ACT -> game.act(ActBody.request(body(exchange)));
-            case "DELETE " + ClientWire.ACT -> {
+            case RELEASE -> {
                 game.release(ActBody.release(body(exchange)));
                 yield new JsonObject();
             }
