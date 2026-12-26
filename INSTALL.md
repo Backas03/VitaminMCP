@@ -447,7 +447,7 @@ The answer starts with one of these words, followed by the reason:
 | `no_client: The game could not connect to a server` | Check that the server is running, and join again |
 | `ambiguous_client` | Several games or sessions fit. Name one: `clients` in the answer lists them |
 | `server_not_allowed` | Add the server to `allowed-servers`. `logs/latest.log` names the address to add. On the title screen and in singleplayer, join a server first |
-| `wire_mismatch` | The mod and the MCP server are too far apart. The answer says which one to update |
+| `wire_mismatch` | The mod and the MCP server are too far apart, or the mod is too old for what was asked. The answer says which one to update |
 | `not_rendering` | The window is minimized. Restore it; it may stay behind other windows |
 | `control_disabled` | Set `control=true`, after reading the list above |
 | `read_only` | Set `read-only: false` in the agent's config and restart the server |
@@ -460,9 +460,14 @@ If the client tools are missing altogether, the MCP server is older than 4.0.0 o
 ### Update and remove
 
 Take the mod and the MCP server from the same release. `npx -y vitaminmcp` always runs the newest
-release, but the mod stays as you installed it: after a release, download the jar again and
-replace the old one in `mods/`. When the game moves to another Minecraft version, take the jar for
-that version.
+release, but the mod stays as you installed it: after a release, download the jar again, replace the
+old one in `mods/` and restart the game. When the game moves to another Minecraft version, take the
+jar for that version.
+
+When the two are of different releases, `session_start` says so: the game's entry in `clients` has a
+`modWarning` with both releases and what to update. An older mod keeps working for everything it
+knows. A tool or an option it does not know is refused with `wire_mismatch`, never left out without a
+word. A game on a server that is not allowed gets no warning.
 
 To remove it, delete the jar from `mods/`. `config/vitaminmcp-client.properties` in the game folder
 and the screenshots in `~/.vitaminmcp/shots/` can be deleted as well.
