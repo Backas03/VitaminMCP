@@ -708,7 +708,7 @@ public final class ScenarioRunner {
     /** Where the event stream stands right now, so assertions can be scoped to this run. */
     private long currentEventSequence() {
         try {
-            String cursor = agent.call("server_info", AgentClient.arguments())
+            String cursor = agent.serverInfo()
                     .path("latestEventCursor").asText("");
             return cursor.contains(":")
                     ? Long.parseLong(cursor.substring(cursor.indexOf(':') + 1))
