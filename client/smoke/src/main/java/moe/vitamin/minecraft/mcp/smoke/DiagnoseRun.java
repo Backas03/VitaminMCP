@@ -71,6 +71,7 @@ final class DiagnoseRun {
                 packs(packs, closedPort);
                 checks.run("failedScenarioKeepsAPictureAndTheClientLog", scenarios::failureKeepsEvidence);
                 checks.run("logPagesFollowTheCursor", scenarios::logPagesInOrder);
+                checks.run("failedReloadIsReportedAndRecoveredFrom", packs::failedReload);
                 checks.run("readOnlyServer", () -> readOnly.during(site -> readOnly(first, site, client, mcp)));
                 checks.run("packTicketStaysOutOfEveryAnswer", () -> {
                     packs.asked(PackChecks.WORKING);
@@ -113,7 +114,6 @@ final class DiagnoseRun {
         checks.run("brokenJsonIsReported", packs::invalidJson);
         checks.run("unreachablePackIsReported", () -> packs.unreachable(closedPort));
         checks.run("drawnProblemsEndWithThePackThatHadThem", packs::drawnProblemsEndWithThePack);
-        checks.run("failedReloadIsReportedAndRecoveredFrom", packs::failedReload);
     }
 
     private void readOnly(Site first, Site site, RunningClient client, Mcp mcp) {
