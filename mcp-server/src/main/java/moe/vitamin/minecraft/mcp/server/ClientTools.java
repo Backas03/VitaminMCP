@@ -1006,10 +1006,10 @@ final class ClientTools {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | TimeoutException e) {
             System.err.println("VitaminMCP could not capture the client after a failed step: " + e);
-        } finally {
-            work.cancel(true);
         }
-        return evidence.joined();
+        String gathered = evidence.joined();
+        work.cancel(true);
+        return gathered;
     }
 
     private void gather(Asked asked, long since, Evidence evidence) {
