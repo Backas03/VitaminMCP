@@ -48,7 +48,7 @@ class ActRequestTest {
 
     @Test
     void untilBrokenNeedsTheBlockItBreaks() {
-        ActExpect block = ActExpect.ofBlock("0 -61 2");
+        ActExpect block = ActExpect.ofBlock("0 -61 2", null);
         assertDoesNotThrow(() -> new ActStep.Press("key.attack", 600, null, ActStep.BROKEN, block));
         refused(() -> new ActStep.Press("key.attack", 600, null, ActStep.BROKEN, null));
         refused(() -> new ActStep.Press(
@@ -57,13 +57,29 @@ class ActRequestTest {
     }
 
     @Test
+    void untilClosedNeedsAScreenToClose() {
+        assertDoesNotThrow(() -> new ActStep.Press(
+                "key.keyboard.escape", 5, null, ActStep.CLOSED, ActExpect.ofScreenOpen(true)));
+        assertDoesNotThrow(() -> new ActStep.Press(
+                "key.keyboard.enter", 5, null, ActStep.CLOSED, ActExpect.ofScreen("Chat")));
+        refused(() -> new ActStep.Press("key.keyboard.escape", 5, null, ActStep.CLOSED, null));
+        refused(() -> new ActStep.Press(
+                "key.keyboard.escape", 5, null, ActStep.CLOSED, ActExpect.ofScreenOpen(false)));
+        refused(() -> new ActStep.Press(
+                "key.keyboard.escape", 5, null, ActStep.CLOSED, ActExpect.ofBlock("0 1 2", null)));
+    }
+
+    @Test
     void anExpectationIsExactlyOneThing() {
-        refused(() -> new ActExpect(null, null, null, null));
-        refused(() -> new ActExpect("0 1 2", null, "Shop", null));
+        refused(() -> new ActExpect(null, null, null, null, null));
+        refused(() -> new ActExpect("0 1 2", null, null, "Shop", null));
         refused(() -> ActExpect.ofScreen(" "));
-        refused(() -> ActExpect.ofBlock("0 151"));
-        refused(() -> ActExpect.ofBlock("0.5 151 2"));
-        refused(() -> new ActExpect(null, "villager", null, null));
+        refused(() -> ActExpect.ofBlock("0 151", null));
+        refused(() -> ActExpect.ofBlock("0.5 151 2", null));
+        refused(() -> new ActExpect(null, null, "villager", null, null));
+        refused(() -> new ActExpect(null, "up", null, "Shop", null));
+        refused(() -> ActExpect.ofBlock("0 1 2", "top"));
+        assertDoesNotThrow(() -> ActExpect.ofBlock("0 1 2", "up"));
         assertEquals("looked", ActExpect.lookedEntity().entity());
     }
 
@@ -78,6 +94,8 @@ class ActRequestTest {
         refused(() -> new ActStep.Slot(0, ActStep.LEFT_CLICK, List.of("super")));
         refused(() -> new ActStep.Slot(0, ActStep.LEFT_CLICK, List.of("shift", "shift")));
         refused(() -> new ActStep.LookBlock("0 1 2", "top"));
+        refused(() -> new ActStep.LookEntity(0, 0, 0, 2, "PLAYER"));
+        refused(() -> new ActStep.LookEntity(0, 0, 0, 2, "villager"));
         refused(() -> new ActStep.LookEntity(0, 0, 0, 0, null));
         refused(() -> new ActStep.LookEntity(0, 0, 0, Double.NaN, null));
         refused(() -> new ActStep.Look(0, Double.POSITIVE_INFINITY, 0));

@@ -18,6 +18,7 @@
       "until": "broken",
       "expect": {
         "block": "0 151 2",
+        "face": null,
         "entity": null,
         "screen": null,
         "screenOpen": null

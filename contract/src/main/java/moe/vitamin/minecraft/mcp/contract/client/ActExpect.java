@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-public record ActExpect(String block, String entity, String screen, Boolean screenOpen) {
+public record ActExpect(String block, String face, String entity, String screen, Boolean screenOpen) {
 
     public static final String LOOKED = "looked";
 
@@ -15,6 +15,10 @@ public record ActExpect(String block, String entity, String screen, Boolean scre
         if (block != null) {
             ActStep.requireBlock(block);
         }
+        if (face != null && block == null) {
+            throw new IllegalArgumentException("expect.face belongs to expect.block.");
+        }
+        ActStep.requireFace(face);
         if (entity != null && !entity.equals(LOOKED)) {
             requireUuid(entity);
         }
@@ -24,20 +28,20 @@ public record ActExpect(String block, String entity, String screen, Boolean scre
         }
     }
 
-    public static ActExpect ofBlock(String block) {
-        return new ActExpect(block, null, null, null);
+    public static ActExpect ofBlock(String block, String face) {
+        return new ActExpect(block, face, null, null, null);
     }
 
     public static ActExpect lookedEntity() {
-        return new ActExpect(null, LOOKED, null, null);
+        return new ActExpect(null, null, LOOKED, null, null);
     }
 
     public static ActExpect ofScreen(String title) {
-        return new ActExpect(null, null, title, null);
+        return new ActExpect(null, null, null, title, null);
     }
 
     public static ActExpect ofScreenOpen(boolean open) {
-        return new ActExpect(null, null, null, open);
+        return new ActExpect(null, null, null, null, open);
     }
 
     private static void requireUuid(String entity) {

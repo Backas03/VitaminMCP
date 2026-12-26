@@ -7,9 +7,11 @@ import java.util.regex.Pattern;
 public sealed interface ActStep {
 
     String BROKEN = "broken";
+    String CLOSED = "closed";
     String LEFT_CLICK = "key.mouse.left";
     List<String> MODIFIERS = List.of("shift", "control", "alt");
     List<String> FACES = List.of("down", "up", "north", "south", "west", "east");
+    Pattern ENTITY_TYPE = Pattern.compile("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}");
     Pattern BLOCK = Pattern.compile("-?\\d{1,8} -?\\d{1,8} -?\\d{1,8}");
     int MAX_TEXT = 1_024;
     double MAX_SCROLL = 100;
@@ -30,11 +32,8 @@ public sealed interface ActStep {
             requireText(key, "key");
             requireTicks(ticks);
             modifiers = eachOnce(modifiers);
-            if (until != null && !until.equals(BROKEN)) {
-                throw new IllegalArgumentException("until must be " + BROKEN + " but was: " + until);
-            }
-            if (until != null && (expect == null || expect.block() == null)) {
-                throw new IllegalArgumentException("until " + BROKEN + " needs expect.block, the block to break.");
+            if (until != null) {
+                requireEnd(until, expect);
             }
         }
 
@@ -198,9 +197,7 @@ public sealed interface ActStep {
 
         public LookBlock {
             requireBlock(block);
-            if (face != null && !FACES.contains(face)) {
-                throw new IllegalArgumentException("face must be one of " + FACES + " but was: " + face);
-            }
+            requireFace(face);
         }
 
         @Override
@@ -221,8 +218,9 @@ public sealed interface ActStep {
                 throw new IllegalArgumentException(
                         "radius must be above 0 and at most " + MAX_RADIUS + " but was: " + radius);
             }
-            if (entityType != null) {
-                requireText(entityType, "entityType");
+            if (entityType != null && !ENTITY_TYPE.matcher(entityType).matches()) {
+                throw new IllegalArgumentException(
+                        "entityType must be an id such as minecraft:villager but was: " + entityType);
             }
         }
 
@@ -237,6 +235,31 @@ public sealed interface ActStep {
         if (!BLOCK.matcher(block).matches()) {
             throw new IllegalArgumentException(
                     "block must be three whole numbers such as \"0 151 2\" but was: " + block);
+        }
+    }
+
+    static void requireFace(String face) {
+        if (face != null && !FACES.contains(face)) {
+            throw new IllegalArgumentException("face must be one of " + FACES + " but was: " + face);
+        }
+    }
+
+    private static void requireEnd(String until, ActExpect expect) {
+        switch (until) {
+            case BROKEN -> {
+                if (expect == null || expect.block() == null) {
+                    throw new IllegalArgumentException(
+                            "until " + BROKEN + " needs expect.block, the block to break.");
+                }
+            }
+            case CLOSED -> {
+                if (expect == null || expect.screen() == null && !Boolean.TRUE.equals(expect.screenOpen())) {
+                    throw new IllegalArgumentException("until " + CLOSED
+                            + " needs expect.screen or expect.screenOpen true, the screen to close.");
+                }
+            }
+            default -> throw new IllegalArgumentException(
+                    "until must be " + BROKEN + " or " + CLOSED + " but was: " + until);
         }
     }
 

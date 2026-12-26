@@ -10,6 +10,7 @@
       "type": "look_entity",
       "at": {
         "block": null,
+        "face": null,
         "entity": "0b9a3f52-7a35-4b7e-9f41-6b0f2f8d4c11",
         "entityType": "minecraft:villager",
         "slot": null,
@@ -24,6 +25,7 @@
       "type": "press",
       "at": {
         "block": null,
+        "face": null,
         "entity": "0b9a3f52-7a35-4b7e-9f41-6b0f2f8d4c11",
         "entityType": "minecraft:villager",
         "slot": null,
@@ -38,6 +40,7 @@
       "type": "slot",
       "at": {
         "block": null,
+        "face": null,
         "entity": null,
         "entityType": null,
         "slot": 13,
@@ -52,6 +55,7 @@
       "type": "widget",
       "at": {
         "block": null,
+        "face": null,
         "entity": null,
         "entityType": null,
         "slot": null,

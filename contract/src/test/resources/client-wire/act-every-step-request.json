@@ -20,6 +20,33 @@
       "entityType": "minecraft:villager"
     },
     {
+      "type": "look_block",
+      "block": "-3 -61 2",
+      "face": "up"
+    },
+    {
+      "type": "press",
+      "key": "key.use",
+      "ticks": 1,
+      "modifiers": [],
+      "until": null,
+      "expect": {
+        "block": "-3 -61 2",
+        "face": "up",
+        "entity": null,
+        "screen": null,
+        "screenOpen": null
+      }
+    },
+    {
+      "type": "look_entity",
+      "x": 4.5,
+      "y": 150.0,
+      "z": 0.5,
+      "radius": 2.0,
+      "entityType": null
+    },
+    {
       "type": "down",
       "key": "key.sneak"
     },
@@ -35,6 +62,7 @@
       "until": null,
       "expect": {
         "block": null,
+        "face": null,
         "entity": "looked",
         "screen": null,
         "screenOpen": null
@@ -65,6 +93,7 @@
       "until": null,
       "expect": {
         "block": null,
+        "face": null,
         "entity": null,
         "screen": null,
         "screenOpen": true
@@ -86,14 +115,15 @@
     {
       "type": "press",
       "key": "key.keyboard.enter",
-      "ticks": 1,
+      "ticks": 5,
       "modifiers": [
         "shift",
         "control"
       ],
-      "until": null,
+      "until": "closed",
       "expect": {
         "block": null,
+        "face": null,
         "entity": null,
         "screen": "Shop",
         "screenOpen": null

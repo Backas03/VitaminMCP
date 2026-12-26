@@ -10,6 +10,7 @@
       "type": "look_block",
       "at": {
         "block": "0 151 2",
+        "face": "north",
         "entity": null,
         "entityType": null,
         "slot": null,
@@ -24,6 +25,7 @@
       "type": "press",
       "at": {
         "block": "0 151 2",
+        "face": "north",
         "entity": null,
         "entityType": null,
         "slot": null,
