@@ -44,6 +44,7 @@ class PairingRunTest {
     private String behindProxyPrompt = "last_pair";
     private boolean claimsTheFirstServerAfterATransfer;
     private String unaskedAfterATransfer = "pack";
+    private String unaskedPairedBy = "address";
 
     @AfterEach
     void stop() {
@@ -84,7 +85,7 @@ class PairingRunTest {
 
     private FakeMcp.Seen seen(String session) {
         if (neverAnswersAfterArriving && switches > 1
-                && session.equals(where.get(PairingRun.BEHIND_PROXY))) {
+                && where.get(PairingRun.BEHIND_PROXY).equals(session)) {
             return null;
         }
         String wrong = wrongFirst;
@@ -112,8 +113,12 @@ class PairingRunTest {
             if ("a".equals(session) && claimsTheFirstServerAfterATransfer) {
                 return new FakeMcp.Seen(moved.instanceId, "last_pair", "configuration", Screens.titleScreen());
             }
-            String answered = session == null ? unaskedAfterATransfer : session;
-            return answered.equals("pack") || session == null
+            if (session == null) {
+                return unaskedAfterATransfer == null
+                        ? null
+                        : new FakeMcp.Seen(moved.instanceId, unaskedPairedBy, "configuration", Screens.titleScreen());
+            }
+            return session.equals("pack")
                     ? new FakeMcp.Seen(moved.instanceId, "address", "configuration", Screens.titleScreen())
                     : null;
         }
@@ -359,6 +364,22 @@ class PairingRunTest {
     @Test
     void failsWhenAskingWithoutASessionAnswersAsTheFirstServer() {
         unaskedAfterATransfer = "a";
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
+                checks.results().toString());
+    }
+
+    @Test
+    void failsWhenAskingWithoutASessionIsRefusedAfterATransfer() {
+        unaskedAfterATransfer = null;
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
+                checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheFirstQuestionAfterATransferIsNotPairedByAddress() {
+        unaskedPairedBy = "last_pair";
         Checks checks = pairing();
         assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
                 checks.results().toString());

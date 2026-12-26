@@ -185,14 +185,25 @@ final class PairingRun {
             paired(mcp, home, client, "uuid", "play", null);
             home.transport().run(List.of("transfer localhost " + packed.gamePort() + " " + TRANSFERRED));
             awaitPackPrompt(client);
+            pairedUnasked(mcp, packed, client);
             noClient(mcp, home);
             packPrompt(paired(mcp, packed, client, "address", "configuration", null), "pack-after-transfer");
-            Mcp.Reply unasked = mcp.call("client_inspect", Map.of("what", "screenshot"));
-            require(unasked.error()
-                            || !home.session().equals(Json.object(Json.parse(unasked.text())).get("session")),
-                    "without a session the answer is for " + home.session() + ": " + unasked.text());
             awaitPackPrompt(client);
         }
+    }
+
+    private void pairedUnasked(Mcp mcp, Backend expected, RunningClient client) {
+        Mcp.Reply reply = mcp.call("client_inspect", Map.of("what", "screenshot",
+                "timeoutMillis", ClientControl.SCREENSHOT_TIMEOUT_MILLIS));
+        require(!reply.error(), "client_inspect without a session failed: " + reply.text());
+        Inspection inspection = new Inspection(Json.object(Json.parse(reply.text())), reply);
+        Map<String, Object> facts = inspection.facts();
+        require(client.instanceId().equals(facts.get("client"))
+                        && expected.session().equals(facts.get("session"))
+                        && "address".equals(facts.get("pairedBy")),
+                "without a session expected " + expected.session() + " by address, got session "
+                        + facts.get("session") + " by " + facts.get("pairedBy") + " for " + facts.get("client"));
+        packPrompt(inspection, "pack-after-transfer-unasked");
     }
 
     private void awaitPackPrompt(RunningClient client) {
