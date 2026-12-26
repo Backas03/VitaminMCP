@@ -491,6 +491,8 @@ final class ClientTools {
         return save(taken, request, asked) + "\nsettled=" + shot.settled()
                 + (shot.settled() ? "" : " waitingFor=" + shot.waitingFor())
                 + " synced=" + (shot.synced() && taken.skipped() == null)
+                + " phase=" + ClientReport.printable(shot.phase(), MAX_CODE_CHARS)
+                + " pairedBy=" + taken.chosen().pairedBy()
                 + " screen=" + onScreen(shot.screen())
                 + (ScreenshotRequest.ANNOTATE_SLOTS.equals(request.annotate())
                         ? " slots are in the .json beside it" : "");

@@ -114,7 +114,8 @@ class ScenarioToolTest {
                 answer.path("steps").path(1).path("detail").asText());
         String[] shot = answer.path("steps").path(2).path("detail").asText().split("\n");
         assertEquals(StandInMod.WIDTH, ImageIO.read(Path.of(shot[0]).toFile()).getWidth());
-        assertEquals("settled=true synced=true screen='Shop' slots are in the .json beside it",
+        assertEquals("settled=true synced=true phase=play pairedBy=uuid screen='Shop' "
+                        + "slots are in the .json beside it",
                 shot[1]);
         assertEquals(mod.screenshot.path("slots"), MAPPER.readTree(Path.of(
                 shot[0].replaceAll("png$", "json")).toFile()).path("slots"));
