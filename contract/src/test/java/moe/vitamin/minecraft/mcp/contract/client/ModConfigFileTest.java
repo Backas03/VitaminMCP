@@ -34,11 +34,21 @@ class ModConfigFileTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"control=false", "control = no", "control=", "control", "control=\\u00zz"})
+    @ValueSource(strings = {"control=false", "control = no", "control=", "control", "control=\\u00zz",
+        "Control=false", "CONTROL=true\ncontrol=false", "control=TRUE"})
     void whateverThePersonWroteOtherThanTrueRefusesControl(String line) throws IOException {
         Files.writeString(folder.resolve(ModConfigFile.NAME), "allowed-servers=localhost\n" + line + "\n");
 
         assertTrue(ModConfigFile.refusesControl(folder));
+    }
+
+    @Test
+    void aFileSavedWithAByteOrderMarkIsReadAsWell() throws IOException {
+        Files.writeString(folder.resolve(ModConfigFile.NAME), "\uFEFFcontrol=false\n");
+        assertTrue(ModConfigFile.refusesControl(folder));
+
+        Files.writeString(folder.resolve(ModConfigFile.NAME), "\uFEFFcontrol=true\n");
+        assertFalse(ModConfigFile.refusesControl(folder));
     }
 
     @Test

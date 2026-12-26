@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.contract.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
@@ -55,6 +56,7 @@ class LifelineLineTest {
                 new ByteArrayInputStream((text + "\n").getBytes(StandardCharsets.UTF_8))));
 
         assertEquals("The other side of the lifeline sent something else", refused.getMessage());
+        assertNull(refused.getCause());
     }
 
     @Test

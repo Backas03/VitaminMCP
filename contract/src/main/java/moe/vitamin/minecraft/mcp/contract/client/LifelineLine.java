@@ -129,7 +129,7 @@ public sealed interface LifelineLine {
         try {
             return parse(bytes.toString(StandardCharsets.UTF_8));
         } catch (IllegalArgumentException unusable) {
-            throw new IOException("The other side of the lifeline sent something else", unusable);
+            throw new IOException("The other side of the lifeline sent something else");
         }
     }
 

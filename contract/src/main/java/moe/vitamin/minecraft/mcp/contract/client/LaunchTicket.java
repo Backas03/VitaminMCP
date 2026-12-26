@@ -52,7 +52,11 @@ public record LaunchTicket(
     }
 
     public static Path directory() {
-        return Path.of(System.getProperty("user.home"), ".vitaminmcp", "client-launch").toAbsolutePath();
+        Path home = Path.of(System.getProperty("user.home", ""));
+        if (!home.isAbsolute()) {
+            throw new IllegalStateException("user.home must be a full path but was: " + home);
+        }
+        return home.resolve(".vitaminmcp").resolve("client-launch");
     }
 
     public static Path fileFor(UUID launchId) {
@@ -72,7 +76,7 @@ public record LaunchTicket(
         properties.setProperty("control", Boolean.toString(control));
         properties.setProperty("home", home.toString());
 
-        Path unfinished = OwnerOnly.createTempFile(file.getParent(), launchId.toString(), ".tmp");
+        Path unfinished = OwnerOnly.createTempFile(file.getParent(), PREFIX + launchId, ".tmp");
         try {
             try (OutputStream out = Files.newOutputStream(unfinished)) {
                 properties.store(out, "One start of a VitaminMCP client. Contains secrets; do not share.");
@@ -113,7 +117,7 @@ public record LaunchTicket(
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        try (DirectoryStream<Path> tickets = Files.newDirectoryStream(directory, PREFIX + "*" + SUFFIX)) {
+        try (DirectoryStream<Path> tickets = Files.newDirectoryStream(directory, PREFIX + "*")) {
             for (Path ticket : tickets) {
                 Files.deleteIfExists(ticket);
             }

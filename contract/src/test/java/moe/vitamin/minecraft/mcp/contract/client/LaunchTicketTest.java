@@ -94,6 +94,7 @@ class LaunchTicketTest {
         LaunchTicket.removeAll();
         ticket().write();
         ticket().write();
+        Files.writeString(LaunchTicket.directory().resolve("ticket-" + UUID.randomUUID() + "1.tmp"), "cut off");
         PersonStop.write(Instant.now());
 
         LaunchTicket.removeAll();
@@ -101,6 +102,15 @@ class LaunchTicketTest {
         try (Stream<Path> left = Files.list(LaunchTicket.directory())) {
             assertEquals(List.of(PersonStop.file()), left.toList());
         }
+    }
+
+    @Test
+    void hasNoPlaceWithoutAFullHomePath() {
+        System.setProperty("user.home", "here");
+        assertThrows(IllegalStateException.class, LaunchTicket::directory);
+
+        System.clearProperty("user.home");
+        assertThrows(IllegalStateException.class, LaunchTicket::directory);
     }
 
     @Test
