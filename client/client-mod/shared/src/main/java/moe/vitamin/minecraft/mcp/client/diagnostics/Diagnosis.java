@@ -22,7 +22,7 @@ import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
 public final class Diagnosis {
 
     static final int MOST_FONTS = 64;
-    static final int LONGEST_RAW = 40_000;
+    static final int LONGEST_RAW = 8_000;
 
     private static final int LONGEST_TEXT = 2_000;
     private static final int LONGEST_LINE = 500;

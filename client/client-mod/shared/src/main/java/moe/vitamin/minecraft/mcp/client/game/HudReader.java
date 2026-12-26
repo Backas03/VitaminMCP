@@ -26,35 +26,35 @@ final class HudReader {
     private HudReader() {
     }
 
-    static ClientState.Hud read(Minecraft minecraft) {
+    static ClientState.Hud read(Minecraft minecraft, boolean[] cut) {
         if (minecraft.options.hideGui || GameWindow.loadingTerrain(minecraft.screen)) {
             return HIDDEN;
         }
         return read(minecraft.gui, minecraft.getWindow().getGuiScaledHeight(),
-                minecraft.level.getScoreboard(), minecraft.player.getScoreboardName());
+                minecraft.level.getScoreboard(), minecraft.player.getScoreboardName(), cut);
     }
 
-    static ClientState.Hud read(Gui gui, int height, Scoreboard scoreboard, String player) {
+    static ClientState.Hud read(Gui gui, int height, Scoreboard scoreboard, String player, boolean[] cut) {
         HudAccessor hud = (HudAccessor) gui;
         boolean title = hud.vitaminmcp$title() != null && hud.vitaminmcp$titleTime() > 0;
         return new ClientState.Hud(
-                bossBars(gui, height),
-                hud.vitaminmcp$actionBarTime() > 0 ? shown(hud.vitaminmcp$actionBar()) : null,
-                title ? shown(hud.vitaminmcp$title()) : null,
-                title ? shown(hud.vitaminmcp$subtitle()) : null,
-                sidebar(scoreboard, player));
+                bossBars(gui, height, cut),
+                hud.vitaminmcp$actionBarTime() > 0 ? shown(hud.vitaminmcp$actionBar(), cut) : null,
+                title ? shown(hud.vitaminmcp$title(), cut) : null,
+                title ? shown(hud.vitaminmcp$subtitle(), cut) : null,
+                sidebar(scoreboard, player, cut));
     }
 
-    private static String shown(Component text) {
-        String line = text == null ? "" : ScreenReader.line(text);
+    private static String shown(Component text, boolean[] cut) {
+        String line = text == null ? "" : ScreenReader.line(text, cut);
         return line.isEmpty() ? null : line;
     }
 
-    private static List<ClientState.BossBar> bossBars(Gui gui, int height) {
+    private static List<ClientState.BossBar> bossBars(Gui gui, int height, boolean[] cut) {
         List<ClientState.BossBar> bars = new ArrayList<>();
         int y = FIRST_BOSS_BAR;
         for (LerpingBossEvent bar : ((BossBarsAccessor) gui.getBossOverlay()).vitaminmcp$bars().values()) {
-            bars.add(new ClientState.BossBar(ScreenReader.line(bar.getName()), bar.getProgress()));
+            bars.add(new ClientState.BossBar(ScreenReader.line(bar.getName(), cut), bar.getProgress()));
             y += BOSS_BAR_HEIGHT;
             if (y >= height / 3) {
                 break;
@@ -63,7 +63,7 @@ final class HudReader {
         return bars;
     }
 
-    private static ClientState.Sidebar sidebar(Scoreboard scoreboard, String player) {
+    private static ClientState.Sidebar sidebar(Scoreboard scoreboard, String player, boolean[] cut) {
         PlayerTeam team = scoreboard.getPlayersTeam(player);
         DisplaySlot teamSlot = team == null ? null : DisplaySlot.teamColorToSlot(team.getColor());
         Objective ofTeam = teamSlot == null ? null : scoreboard.getDisplayObjective(teamSlot);
@@ -73,15 +73,15 @@ final class HudReader {
         }
         NumberFormat numbers = shown.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
         return new ClientState.Sidebar(
-                ScreenReader.line(shown.getDisplayName()),
+                ScreenReader.line(shown.getDisplayName(), cut),
                 scoreboard.listPlayerScores(shown).stream()
                         .filter(score -> !score.isHidden())
                         .sorted(HudAccessor.vitaminmcp$scoreOrder())
                         .limit(MOST_SIDEBAR_LINES)
                         .map(score -> new ClientState.Line(
                                 ScreenReader.line(PlayerTeam.formatNameForTeam(
-                                        scoreboard.getPlayersTeam(score.owner()), score.ownerName())),
-                                ScreenReader.line(score.formatValue(numbers))))
+                                        scoreboard.getPlayersTeam(score.owner()), score.ownerName()), cut),
+                                ScreenReader.line(score.formatValue(numbers), cut)))
                         .toList());
     }
 }

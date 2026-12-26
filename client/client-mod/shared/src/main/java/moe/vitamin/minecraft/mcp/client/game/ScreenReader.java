@@ -3,7 +3,9 @@ package moe.vitamin.minecraft.mcp.client.game;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
@@ -62,6 +64,8 @@ import net.minecraft.world.item.TooltipFlag;
 public final class ScreenReader {
 
     static final int SLOT_SIZE = 16;
+
+    static final long TOOLTIP_NANOS = 200_000_000;
 
     private static final int LONGEST_REASON = 100_000;
     private static final String RENAMED = "class_";
@@ -122,7 +126,16 @@ public final class ScreenReader {
     }
 
     static String line(Component text) {
-        return PlainText.line(text.getString(PlainText.LONGEST_READ));
+        return PlainText.line(UnfoldedText.read(text, PlainText.LONGEST_READ));
+    }
+
+    static String line(Component text, boolean[] cut) {
+        cut[0] |= !UnfoldedText.fits(text);
+        return line(text);
+    }
+
+    public static String title(Screen screen) {
+        return screen == null ? null : UnfoldedText.read(screen.getTitle(), PlainText.LONGEST_READ);
     }
 
     public static Integer hoveredSlot(Screen screen) {
@@ -153,7 +166,7 @@ public final class ScreenReader {
 
     public static String disconnect(Screen screen) {
         return screen instanceof DisconnectedScreenAccessor disconnected
-                ? disconnected.vitaminmcp$details().reason().getString(LONGEST_REASON)
+                ? UnfoldedText.read(disconnected.vitaminmcp$details().reason(), LONGEST_REASON)
                 : null;
     }
 
@@ -166,12 +179,20 @@ public final class ScreenReader {
 
     static ClientState.Screen read(
             Screen screen, double scale, Function<ItemStack, List<Component>> tooltips, boolean hudTruncated) {
+        return read(screen, scale, tooltips, hudTruncated, System::nanoTime);
+    }
+
+    static ClientState.Screen read(
+            Screen screen, double scale, Function<ItemStack, List<Component>> tooltips, boolean hudTruncated,
+            LongSupplier nanos) {
         boolean[] cut = {hudTruncated};
+        long started = nanos.getAsLong();
+        BooleanSupplier late = () -> nanos.getAsLong() - started > TOOLTIP_NANOS;
         List<ClientState.Slot> slots =
-                visibleSlots(screen, scale, slot -> item(slot.getItem(), tooltips, cut));
+                visibleSlots(screen, scale, slot -> item(slot.getItem(), tooltips, late, cut));
         return new ClientState.Screen(
                 type(screen.getClass()),
-                line(screen.getTitle()),
+                line(screen.getTitle(), cut),
                 screen instanceof AbstractContainerScreen<?>,
                 slots.stream().limit(ClientState.MOST_SLOTS).toList(),
                 cut[0] || slots.size() > ClientState.MOST_SLOTS);
@@ -207,19 +228,20 @@ public final class ScreenReader {
     }
 
     private static ClientState.Item item(
-            ItemStack stack, Function<ItemStack, List<Component>> tooltips, boolean[] cut) {
+            ItemStack stack, Function<ItemStack, List<Component>> tooltips, BooleanSupplier late, boolean[] cut) {
         if (stack.isEmpty()) {
             return null;
         }
-        List<Component> tooltip = tooltips.apply(stack);
-        cut[0] |= tooltip.size() > ClientState.MOST_TOOLTIP_LINES;
+        boolean unread = late.getAsBoolean();
+        List<Component> tooltip = unread ? List.of() : tooltips.apply(stack);
+        cut[0] |= unread || tooltip.size() > ClientState.MOST_TOOLTIP_LINES;
         return new ClientState.Item(
                 BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
                 stack.getCount(),
-                line(stack.getHoverName()),
+                line(stack.getHoverName(), cut),
                 tooltip.stream()
                         .limit(ClientState.MOST_TOOLTIP_LINES)
-                        .map(ScreenReader::line)
+                        .map(line -> line(line, cut))
                         .toList());
     }
 }

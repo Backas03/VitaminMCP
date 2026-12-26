@@ -17,6 +17,7 @@ public final class Terrain {
         return compiled
                 && idle
                 && SectionWork.allUploaded(sections)
+                && SectionFade.over(minecraft.levelRenderer)
                 && minecraft.level != null
                 && minecraft.player != null
                 && !GameWindow.loadingTerrain(minecraft.screen)
