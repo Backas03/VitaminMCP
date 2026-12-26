@@ -438,6 +438,48 @@ class InputRunnerTest {
     }
 
     @Test
+    void aBlockPutBackBeforeTheNextLookWasRefused() {
+        hands.blocks.put(BLOCK, "stone");
+        for (int again = 0; again < 2; again++) {
+            hands.events.clear();
+            CompletableFuture<RunReport> result = start(breaking(10));
+            ticks(3);
+            hands.breaks(BLOCK, "air");
+            hands.blocks.put(BLOCK, "stone");
+            assertEquals(List.of("+" + CLICK + " 0"), hands.pressed());
+            runner.tick();
+            assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+            ticks(InputSteps.CONFIRM_TICKS - 1);
+            assertFalse(result.isDone());
+            runner.tick();
+            assertEquals("target_mismatch", refusal(result).code());
+            assertTrue(refusal(result).getMessage().contains("put block " + BLOCK + " back"));
+        }
+    }
+
+    @Test
+    void aBlockBrokenInTheLastTickStillCounts() {
+        hands.blocks.put(BLOCK, "stone");
+        CompletableFuture<RunReport> result = start(breaking(3));
+        ticks(3);
+        hands.breaks(BLOCK, "air");
+        runner.tick();
+        assertEquals(true, done(result).results().getFirst().verified());
+    }
+
+    @Test
+    void breakingAnotherBlockDoesNotCount() {
+        hands.blocks.put(BLOCK, "stone");
+        CompletableFuture<RunReport> result = start(breaking(10));
+        ticks(3);
+        hands.breaks("0 152 2", "air");
+        ticks(3);
+        assertEquals(List.of("+" + CLICK + " 0"), hands.pressed());
+        ticks(5);
+        assertEquals("timeout", refusal(result).code());
+    }
+
+    @Test
     void aBreakTheServerNeverAnswersTimesOut() {
         hands.confirmed = false;
         CompletableFuture<RunReport> result = breakAndPutBack();

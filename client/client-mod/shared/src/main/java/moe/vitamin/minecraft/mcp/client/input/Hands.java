@@ -65,6 +65,10 @@ public interface Hands {
 
     Object blockKind(String block);
 
+    void watch(String block);
+
+    boolean brokeWatched();
+
     boolean confirmed(String block);
 
     void look(double x, double y, double z);

@@ -26,6 +26,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.phys.Vec3;
@@ -53,6 +54,8 @@ public final class GameHands implements Hands {
     private Pointing.Widget widget;
     private String puttingDown;
     private ClientLevel world;
+    private BlockPos watched;
+    private boolean brokeWatched;
 
     public GameHands(IntPredicate humanHolds, IntConsumer heldByHuman) {
         this.humanHolds = humanHolds;
@@ -65,6 +68,10 @@ public final class GameHands implements Hands {
 
     public void frameDrawn() {
         frames++;
+    }
+
+    public void blockBroken(BlockPos position) {
+        brokeWatched |= position.equals(watched);
     }
 
     public boolean taken() {
@@ -450,7 +457,13 @@ public final class GameHands implements Hands {
         AbstractContainerScreen<?> container = container();
         Slot slot = slot(container, number);
         Integer hovered = ScreenReader.hoveredSlot(container);
-        if (hovered == null || hovered != number) {
+        boolean pointed = hovered != null && hovered == number;
+        String over = Pointing.over(container, guiX(), guiY());
+        if (over != null && (!pointed || GameInput.mouse(key))) {
+            throw Crosshair.mismatch(
+                    "Slot " + number + " is covered by " + over + ", which takes the click first.");
+        }
+        if (!pointed) {
             throw Crosshair.mismatch("The cursor is on slot " + number + ", but the game points at "
                     + (hovered == null ? "no slot" : "slot " + hovered) + " there.");
         }
@@ -461,11 +474,6 @@ public final class GameHands implements Hands {
         boolean swaps = bound(minecraft.options.keySwapOffhand, key)
                 || List.of(minecraft.options.keyHotbarSlots).stream().anyMatch(hotbar -> bound(hotbar, key));
         if (GameInput.mouse(key)) {
-            String over = Pointing.over(container, guiX(), guiY());
-            if (over != null) {
-                throw Crosshair.mismatch(
-                        "Slot " + number + " is covered by " + over + ", which takes the click first.");
-            }
             boolean plain = key.equals(LEFT_CLICK) || key.equals(RIGHT_CLICK);
             if (plain ? !name.equals(key) : !swaps && !clones) {
                 throw ignored("The game does nothing with " + key + " on a slot"
@@ -550,6 +558,17 @@ public final class GameHands implements Hands {
             throw Crosshair.mismatch("The player left the world that block " + block + " is in.");
         }
         return Worlds.state(Crosshair.position(block)).getBlock();
+    }
+
+    @Override
+    public void watch(String block) {
+        watched = Crosshair.position(block);
+        brokeWatched = false;
+    }
+
+    @Override
+    public boolean brokeWatched() {
+        return brokeWatched;
     }
 
     @Override

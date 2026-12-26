@@ -27,6 +27,8 @@ final class FakeHands implements Hands {
     boolean overlay;
     boolean taken;
     boolean confirmed = true;
+    String watched;
+    boolean brokeWatched;
     boolean lookSent = true;
     long frames;
     Object screen;
@@ -261,6 +263,22 @@ final class FakeHands implements Hands {
     @Override
     public Object blockKind(String block) {
         return blocks.get(block);
+    }
+
+    void breaks(String block, Object left) {
+        blocks.put(block, left);
+        brokeWatched |= block.equals(watched);
+    }
+
+    @Override
+    public void watch(String block) {
+        watched = block;
+        brokeWatched = false;
+    }
+
+    @Override
+    public boolean brokeWatched() {
+        return brokeWatched;
     }
 
     @Override

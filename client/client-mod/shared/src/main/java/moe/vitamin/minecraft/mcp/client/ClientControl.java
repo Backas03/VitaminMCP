@@ -75,6 +75,7 @@ import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
 import org.slf4j.Logger;
@@ -261,6 +262,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public void tick() {
         input.tick();
+    }
+
+    public void blockBroken(BlockPos position) {
+        hands.blockBroken(position);
     }
 
     public boolean answersKeys() {
