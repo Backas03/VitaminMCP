@@ -25,6 +25,8 @@ lifecycle. That also means it works on plugins you did not write — anything in
 - Wait for events and conditions instead of sleeping
 - Read the player's whole screen: menus, chat, action bar, titles, boss bars, scoreboard
 - Read live server state: events, logs, exceptions, permissions
+- See what a player sees: attach to your own Minecraft client, take screenshots, find out why a
+  resource pack looks wrong and, if you allow it, press keys and click
 - Drive several servers at once — one session per backend of a BungeeCord network
 
 ## MCP tools
@@ -45,6 +47,8 @@ lifecycle. That also means it works on plugins you did not write — anything in
 | `bot_inspect` | Everything the bot's client was sent: chat, action bar, titles, boss bars, scoreboard, health, effects, open menu |
 | `bot_run_scenario` | Run a whole scripted test in one call; a failure reports the failing step and what the server was doing at that moment |
 | `bot_view` | Live localhost viewer for one bot — the world, or the menu it has open |
+| `client_inspect` | Look through your own Minecraft client: a screenshot, the open screen and HUD as text, or why something looks wrong. Needs the [client mod](#your-own-minecraft-client) |
+| `client_act` | Press keys, click and type in that client. Off until you allow it |
 
 ### Scenario steps
 
@@ -79,8 +83,16 @@ what the server was doing at that moment:
 | | `assert_inventory` | Assert the slots of the open GUI or an inventory |
 | | `assert_message` | Assert what the bot's client was told — chat, action bar, title |
 | | `assert_reachable` | Assert a position can actually be walked to |
+| **Real client** | `screenshot` | Take a picture of your own Minecraft client |
+| | `client_settled` | Wait until its screen stops changing |
+| | `client_pack_loaded` | Wait until it has loaded every resource pack the server sent |
+| | `client_screen_open` | Wait until it has a screen open, optionally with a title |
+| | `press_key`, `type_text`, `click_widget`, `click_at`, `scroll` | Keyboard and mouse input |
 
-How the three pieces fit together, what every tool and step accepts, and an example scenario are in
+With `"client": "paired"` in place of `bot`, most player steps run in your own client too. `assert_player`
+and `assert_inventory` take `player` in place of `bot`, to check a player who is not a bot.
+
+How the pieces fit together, what every tool and step accepts, and an example scenario are in
 [docs/reference.md](docs/reference.md).
 
 ## Version support
@@ -103,6 +115,9 @@ How the three pieces fit together, what every tool and step accepts, and an exam
 | **macOS Intel / Apple Silicon** | 🟢 | 🟢 | Published since 3.0.0, ad-hoc signed |
 
 **Legend:** 🟢 supported · 🟡 planned or requires the stated runtime · 🔴 unsupported.
+
+The [client mod](#your-own-minecraft-client) has a
+[version table of its own](docs/reference.md#real-client-versions).
 
 Requirements, where each claim comes from, and how the version matrix is run are in
 [docs/reference.md](docs/reference.md#requirements).
@@ -147,6 +162,19 @@ Clients that keep one stdio process per loaded project can instead connect all p
 That is enough for a server on this machine. The Claude Code plugin (which also brings the testing
 skill), other clients, installing from the jars, `config.yml` defaults, bot setup, and reaching a
 server behind SSH or TLS are all in [INSTALL.md](INSTALL.md).
+
+### Your own Minecraft client
+
+Optional, for screenshots of what a player really sees. Install Fabric Loader 0.20.1 or later, put
+`vitaminmcp-client-mod-<minecraft version>.jar` from the
+[latest release](https://github.com/Backas03/VitaminMCP/releases/latest) into the game's `mods/`
+folder, start the game and join your server. Then ask for a screenshot.
+
+The mod shows only servers on this computer until you add others, and nothing can press a key until
+you set `control=true`. **Read
+[the warnings](INSTALL.md#let-it-control-the-game) before you do.** The whole way, and what to do when
+attaching is refused, is in
+[INSTALL.md](INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots).
 
 Full installation and usage docs: **[backas03.github.io/VitaminMCP](https://backas03.github.io/VitaminMCP/)**
 — every tool, scenario runs, multi-server sessions, and remote-server setup are covered in
