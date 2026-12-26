@@ -10,12 +10,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -196,7 +199,7 @@ class SessionTest {
                     () -> tools.call("session_start", start().put("runnerJar", named.toString())));
 
             assertTrue(refused.getMessage().contains("Leave 'runnerJar' out. Only the person who "
-                    + "runs this server can choose another runner, with VITAMINMCP_RUNNER_JAR"),
+                    + "runs this server can choose the runner, with VITAMINMCP_RUNNER_JAR"),
                     refused.getMessage());
             assertTrue(refused.getMessage().endsWith("ask them, and do not change it for them."),
                     refused.getMessage());
@@ -227,10 +230,54 @@ class SessionTest {
                     refused.getMessage());
             assertTrue(refused.getMessage().endsWith("ask them, and do not change it for them."),
                     refused.getMessage());
-            assertEquals("No bot runner is set up.", assertThrows(IllegalArgumentException.class,
-                    () -> tools.call("session_start", start())).getMessage());
+            assertEquals("No bot runner is set up. Only the person who runs this server can choose "
+                            + "the runner, with VITAMINMCP_RUNNER_JAR in the environment it starts "
+                            + "with: ask them, and do not change it for them.",
+                    assertThrows(IllegalArgumentException.class,
+                            () -> tools.call("session_start", start())).getMessage());
             assertFalse(Files.exists(marker), "the runner the call named was started");
             assertEquals(0, agentCalls.get(), "the agent was called before the refusal");
+        } finally {
+            tools.close();
+        }
+    }
+
+    @Test
+    void withNoRunnerBesideTheServerThePersonIsAskedForOne() {
+        assumeTrue(System.getenv("VITAMINMCP_RUNNER_JAR") == null);
+        SessionTools tools = new SessionTools();
+        try {
+            String said = assertThrows(IllegalArgumentException.class,
+                    () -> tools.call("session_start", start())).getMessage();
+
+            assertTrue(said.startsWith("No bot runner is set up. Bots run in a child process, and "
+                    + "no runner was found in "), said);
+            assertTrue(said.endsWith("belongs. Only the person who runs this server can choose the "
+                    + "runner, with VITAMINMCP_RUNNER_JAR in the environment it starts with: ask "
+                    + "them, and do not change it for them."), said);
+        } finally {
+            tools.close();
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aRunnerJarOnADriveThatDoesNotExistIsRefusedLikeAnyOther() {
+        List<String> drives = Stream.of(File.listRoots()).map(File::getPath).toList();
+        String missing = "QXYZABDEFGHIJKLMNOPRSTUVW".chars().mapToObj(Character::toString)
+                .filter(letter -> !drives.contains(letter + ":\\")).findFirst().orElse(null);
+        assumeTrue(missing != null);
+
+        SessionTools tools = new SessionTools(() -> refusingRunner);
+        try {
+            for (String named : List.of(missing + ":runner.mjs", missing + ":",
+                    missing + ":\\runner.mjs")) {
+                IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                        () -> tools.call("session_start", start().put("runnerJar", named)), named);
+
+                assertTrue(refused.getMessage().contains("'runnerJar' named " + named
+                        + ". Leave 'runnerJar' out."), refused.getMessage());
+            }
         } finally {
             tools.close();
         }

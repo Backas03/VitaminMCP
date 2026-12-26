@@ -399,7 +399,7 @@ final class SessionTools {
     }
 
     private static final String RUNNER_IS_THE_PERSONS_CHOICE = "Only the person who runs this "
-            + "server can choose another runner, with VITAMINMCP_RUNNER_JAR in the environment it "
+            + "server can choose the runner, with VITAMINMCP_RUNNER_JAR in the environment it "
             + "starts with: ask them, and do not change it for them.";
 
     private java.nio.file.Path runner(String requested) {
@@ -407,11 +407,9 @@ final class SessionTools {
         try {
             configured = configuredRunner.get();
         } catch (IllegalArgumentException noRunner) {
-            if (requested.isBlank()) {
-                throw noRunner;
-            }
-            throw new IllegalArgumentException(noRunner.getMessage() + " 'runnerJar' named "
-                    + requested + ", but session_start no longer takes the runner from it. "
+            String unused = requested.isBlank() ? "" : " 'runnerJar' named " + requested
+                    + ", but session_start no longer takes the runner from it.";
+            throw new IllegalArgumentException(noRunner.getMessage() + unused + " "
                     + RUNNER_IS_THE_PERSONS_CHOICE, noRunner);
         }
         if (requested.isBlank() || sameFile(requested, configured)) {
@@ -428,7 +426,8 @@ final class SessionTools {
             java.nio.file.Path named = java.nio.file.Path.of(requested);
             return sameRoot(named, configured)
                     && java.nio.file.Files.isSameFile(named, configured);
-        } catch (java.io.IOException | java.nio.file.InvalidPathException e) {
+        } catch (java.io.IOException | java.io.IOError
+                | java.nio.file.InvalidPathException e) {
             return false;
         }
     }
@@ -882,8 +881,7 @@ final class SessionTools {
         } catch (RuntimeException | java.net.URISyntaxException e) {
             throw new IllegalArgumentException(
                     "No bot runner is set up: this server could not work out where its own jar "
-                            + "is, so it cannot find the runner beside it. Set "
-                            + "VITAMINMCP_RUNNER_JAR in the environment this server starts with.");
+                            + "is, so it cannot find the runner beside it.");
         }
 
         List<java.nio.file.Path> found = new java.util.ArrayList<>();
@@ -891,23 +889,20 @@ final class SessionTools {
             entries.filter(path -> isRunnerFile(path.getFileName().toString())).forEach(found::add);
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException(
-                    "No bot runner is set up: could not look in " + here + " (" + e + "). Set "
-                            + "VITAMINMCP_RUNNER_JAR in the environment this server starts with.");
+                    "No bot runner is set up: could not look in " + here + " (" + e + ").");
         }
 
         if (found.isEmpty()) {
             throw new IllegalArgumentException(
                     "No bot runner is set up. Bots run in a child process, and no runner was "
-                            + "found in " + here + ". Put the runner that ships with this "
-                            + "version there, or set VITAMINMCP_RUNNER_JAR in the environment "
-                            + "this server starts with.");
+                            + "found in " + here + ", where the one that ships with this "
+                            + "version belongs.");
         }
         if (found.size() > 1) {
             throw new IllegalArgumentException(
                     "No bot runner is set up: " + here + " holds more than one runner "
                             + found.stream().map(p -> p.getFileName().toString()).toList()
-                            + ". Set VITAMINMCP_RUNNER_JAR in the environment this server starts "
-                            + "with to the one that speaks this server's protocol.");
+                            + ", and only one of them speaks this server's protocol.");
         }
         return found.get(0);
     }
@@ -970,8 +965,9 @@ final class SessionTools {
         }
         throw new IllegalStateException(
                 "The bot runner was still downloading after " + RUNNER_DOWNLOAD_WAIT.toMinutes()
-                        + " minutes (" + partial + "). Delete that file and start again, or set "
-                        + "VITAMINMCP_RUNNER_JAR to a copy you already have.");
+                        + " minutes (" + partial + "). Ask the person who runs this server to "
+                        + "delete that file and start the server again, or to choose the runner "
+                        + "with VITAMINMCP_RUNNER_JAR.");
     }
 
     /** The session a call is about. */
