@@ -58,6 +58,7 @@ class ScenarioRunnerChatTest {
                       '','','','','','','','','',sent ? '2' : '1','test-stream'].join('\\t'));
                   } else console.log('ok\\t' + verb);
                 }
+                process.exit(0);
                 """);
 
         AtomicReference<JsonNode> waitArguments = new AtomicReference<>();
