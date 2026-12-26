@@ -50,9 +50,17 @@ jobs:
   changes:
     name: Look for client changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       client: ${{ steps.diff.outputs.client }}
     steps:
+      - name: Refuse a repeat count that would run nothing
+        run: |
+          if ! [[ "$REPEAT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::repeat must be a positive whole number, not '$REPEAT'"
+            exit 1
+          fi
+
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -66,7 +74,7 @@ jobs:
           client=true
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git diff --name-only "${BASE}...HEAD" > changed.txt
-            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|build-logic)/|^\.github/workflows/client\.yml$' changed.txt; then
+            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^\.github/workflows/client\.yml$' changed.txt; then
               client=false
             fi
           fi
@@ -77,6 +85,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
@@ -98,24 +107,25 @@ jobs:
         run: |
           set -euo pipefail
           build() {
-            ./gradlew dist --no-daemon &&
-              ./gradlew -p client/test-plugin jar --no-daemon &&
-              cp client/test-plugin/build/libs/vitaminmcp-test-plugin.jar build/dist/
+            ./gradlew dist --no-daemon 2>&1 | tee build.log &&
+              ./gradlew -p client/test-plugin jar --no-daemon 2>&1 | tee build.log
           }
-          for wait in 60 180 480; do
-            if build; then exit 0; fi
-            echo "::warning::the build failed, trying again in ${wait}s"
+          unreachable='Could not (resolve|download|GET|HEAD)|Received status code|Server returned HTTP response code|timed out|Connection reset|java\.net\.'
+          for wait in 60 180 480 0; do
+            if build; then break; fi
+            if [ "$wait" = 0 ] || ! grep -qE "$unreachable" build.log; then exit 1; fi
+            echo "::warning::a download failed, trying again in ${wait}s"
             sleep "$wait"
           done
-          build
+          mkdir -p build/client-jars
+          cp build/dist/mcp-server.jar build/dist/VitaminMCP.jar \
+            client/test-plugin/build/libs/vitaminmcp-test-plugin.jar build/client-jars/
 
       - uses: actions/upload-artifact@v5
         with:
           name: client-jars
-          path: |
-            build/dist/mcp-server.jar
-            build/dist/VitaminMCP.jar
-            build/dist/vitaminmcp-test-plugin.jar
+          path: build/client-jars
+          retention-days: 3
           if-no-files-found: error
 
   unit:
@@ -123,6 +133,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
 
@@ -572,6 +583,8 @@ jobs:
                 cat "smoke-out/run-${run}/smoke.json"
                 echo
                 echo '```'
+                jq -r '.skipped // {} | to_entries[] | "- not run: \(.key): \(.value)"' "smoke-out/run-${run}/smoke.json" ||
+                  echo "::warning::cannot list what run ${run} did not run"
               } >> "$GITHUB_STEP_SUMMARY"
             fi
           done
@@ -592,6 +605,7 @@ jobs:
     needs: [changes, jars, unit, contract-windows, mod, smoke]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail when a required job did not pass
         env:
