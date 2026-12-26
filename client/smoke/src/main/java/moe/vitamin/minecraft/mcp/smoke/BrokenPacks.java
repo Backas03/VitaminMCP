@@ -8,26 +8,37 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
-record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] working) {
+record BrokenPacks(byte[] missingTexture, byte[] invalidJson, byte[] missingItemAndFont, byte[] working) {
 
     static final String TEXTURE = "vitaminmcp:item/coin";
     static final String TEXTURE_FILE = "assets/vitaminmcp/textures/item/coin.png";
     static final String BROKEN_JSON = "vitaminmcp:models/item/gem.json";
     static final String BROKEN_JSON_FILE = "assets/vitaminmcp/models/item/gem.json";
+    static final String ITEM = "vitaminmcp:badge";
+    static final String ITEM_FILE = "assets/vitaminmcp/items/badge.json";
+    static final String FONT = "vitaminmcp:runes";
+    static final String FONT_FILE = "assets/vitaminmcp/font/runes.json";
 
     static BrokenPacks read(Path directory) throws IOException {
         Map<String, byte[]> missingTexture = files(directory.resolve("missing-texture"));
         Map<String, byte[]> invalidJson = files(directory.resolve("invalid-json"));
+        Map<String, byte[]> missingItemAndFont = files(directory.resolve("missing-item-and-font"));
         Map<String, byte[]> working = new TreeMap<>(missingTexture);
         working.putAll(invalidJson);
+        working.putAll(missingItemAndFont);
         working.put(TEXTURE_FILE, Png.opaque(16, 16, (x, y) -> 0xE0C830));
         working.put(BROKEN_JSON_FILE, Pack.json(Map.of(
                 "parent", "minecraft:item/generated", "textures", Map.of("layer0", TEXTURE))));
-        return new BrokenPacks(Pack.zip(missingTexture), Pack.zip(invalidJson), Pack.zip(working));
+        working.put(ITEM_FILE, Pack.json(Map.of(
+                "model", Map.of("type", "minecraft:model", "model", "vitaminmcp:item/badge"))));
+        working.put(FONT_FILE, Pack.json(Map.of("providers", List.of(
+                Map.of("type", "reference", "id", "minecraft:include/default")))));
+        return new BrokenPacks(Pack.zip(missingTexture), Pack.zip(invalidJson), Pack.zip(missingItemAndFont),
+                Pack.zip(working));
     }
 
     static boolean concerns(String subject) {
-        return Stream.of("item/coin", "item/gem").anyMatch(subject::contains);
+        return Stream.of("item/coin", "item/gem", ITEM, "vitaminmcp:item/badge", FONT).anyMatch(subject::contains);
     }
 
     private static Map<String, byte[]> files(Path directory) throws IOException {

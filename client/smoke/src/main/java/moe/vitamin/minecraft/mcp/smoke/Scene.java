@@ -27,6 +27,17 @@ record Scene(
         require(client.alive(), "the client process exited");
     }
 
+    void drawFrames(int frames) {
+        long start = frame();
+        Await.until("the game to draw " + frames + " frames", patience.draws(),
+                () -> frame() >= start + frames ? true : null);
+    }
+
+    private long frame() {
+        alive();
+        return ((Number) client.control().state().get("frame")).longValue();
+    }
+
     void say(String text) {
         server.run(List.of("tellraw " + player() + " " + Json.write(text)));
     }

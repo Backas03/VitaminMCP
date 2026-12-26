@@ -14,6 +14,7 @@ final class PackChecks {
     static final String WORKING = "/working.zip";
     static final String MISSING_TEXTURE = "/missing-texture.zip";
     static final String INVALID_JSON = "/invalid-json.zip";
+    static final String MISSING_ITEM_AND_FONT = "/missing-item-and-font.zip";
 
     private static final String LOADED = "successfully_loaded";
     private static final String FAILED = "failed_download";
@@ -21,6 +22,8 @@ final class PackChecks {
     private static final Set<String> FINISHED =
             Set.of(LOADED, "declined", FAILED, "invalid_url", "failed_reload", "discarded");
     private static final long LONGEST_WAIT_MILLIS = 60_000;
+    private static final int FRAMES = 5;
+    private static final String BADGE = "minecraft:paper[minecraft:item_model=\"" + BrokenPacks.ITEM + "\"]";
 
     private final Scene scene;
     private final PackHost host;
@@ -36,7 +39,8 @@ final class PackChecks {
         return Map.of(
                 WORKING, packs.working(),
                 MISSING_TEXTURE, packs.missingTexture(),
-                INVALID_JSON, packs.invalidJson());
+                INVALID_JSON, packs.invalidJson(),
+                MISSING_ITEM_AND_FONT, packs.missingItemAndFont());
     }
 
     void working() {
@@ -91,6 +95,38 @@ final class PackChecks {
         require(scene.inspector().pages(start, Inspector.MOST_LINES).stream()
                         .anyMatch(page -> Json.write(page.lines()).contains(address)),
                 "the game's log does not name " + address + ", so nothing shows the query was taken out of it");
+    }
+
+    void drawnProblemsEndWithThePack() {
+        String player = scene.player();
+        scene.server().run(List.of(
+                "clear " + player,
+                "gamemode creative " + player,
+                "item replace entity " + player + " hotbar.0 with " + BADGE,
+                "scoreboard objectives add drawn dummy {\"text\":\"Badge\",\"font\":\"" + BrokenPacks.FONT + "\"}",
+                "scoreboard players set Worn drawn 1",
+                "scoreboard objectives setdisplay sidebar drawn"));
+        try {
+            on("the hotbar to be drawn", "entity @a[name=" + player + ",gamemode=creative]");
+            on("the item in the hotbar", "items entity " + player + " hotbar.0 " + BADGE);
+            loaded(MISSING_ITEM_AND_FONT);
+            scene.drawFrames(FRAMES);
+            requireEqual("the problems of the item and the sidebar on screen without their model and font",
+                    Set.of("missing_model " + BrokenPacks.ITEM, "missing_font " + BrokenPacks.FONT), problems());
+            loaded(WORKING);
+            scene.drawFrames(FRAMES);
+            requireEqual("the problems left once a pack with that model and font was applied", Set.of(), problems());
+        } finally {
+            scene.server().run(List.of(
+                    "scoreboard objectives remove drawn",
+                    "clear " + player,
+                    "gamemode spectator " + player));
+        }
+    }
+
+    private void on(String what, String condition) {
+        require(scene.server().reaches(condition, scene.patience().answers()),
+                "the server never had " + what + ": " + condition);
     }
 
     void asked(String path) {

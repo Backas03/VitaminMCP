@@ -31,11 +31,16 @@ final class MenuChecks {
     private static final int FRAMES = 5;
     private static final int[] OUTSIDE = {4, 4};
     private static final Pattern COLOUR = Pattern.compile("§.");
-    private static final Map<String, Integer> CARRIED = Map.of(
-            "hotbar.0 with minecraft:stone 5", 0,
-            "hotbar.8 with minecraft:torch 7", 8,
-            "inventory.0 with minecraft:apple 2", 9,
-            "inventory.26 with minecraft:bread 3", 35);
+    private static final int LORE_LINES = 20;
+    private static final int LORE_LENGTH = 100;
+    private static final List<Carried> CARRIED = List.of(
+            new Carried("hotbar.0 with minecraft:stone 5", 0, "Stone"),
+            new Carried("hotbar.8 with minecraft:torch 7", 8, "Torch"),
+            new Carried("inventory.0 with minecraft:apple 2", 9, "Apple"),
+            new Carried("inventory.26 with minecraft:bread 3", 35, "Bread"));
+
+    private record Carried(String item, int index, String name) {
+    }
 
     private final Scene scene;
     private final MenuPlan plan;
@@ -89,13 +94,12 @@ final class MenuChecks {
     void itemsMatch() {
         String player = scene.player();
         List<String> commands = new ArrayList<>(List.of("clear " + player));
-        new TreeSet<>(CARRIED.keySet()).forEach(
-                item -> commands.add("item replace entity " + player + " " + item));
+        CARRIED.forEach(carried -> commands.add("item replace entity " + player + " " + carried.item()));
         scene.server().run(commands);
         open();
         List<Map<String, Object>> slots = slots();
         compare("menu", slots, plan.items().stream().map(MenuPlan.Item::slot).collect(Collectors.toSet()));
-        compare("player", slots, Set.copyOf(CARRIED.values()));
+        compare("player", slots, CARRIED.stream().map(Carried::index).collect(Collectors.toSet()));
     }
 
     private void compare(String inventory, List<Map<String, Object>> slots, Set<Integer> occupied) {
@@ -119,7 +123,8 @@ final class MenuChecks {
                 problems.add(inventory + " " + index + ": the server holds " + Json.write(there)
                         + ", the client " + Json.write(here));
             } else if (there != null) {
-                differences(there, here).forEach(problem -> problems.add(inventory + " " + index + ": " + problem));
+                differences(there, here, index).forEach(
+                        problem -> problems.add(inventory + " " + index + ": " + problem));
             }
         }
         onServer.forEach((index, item) -> problems.add(
@@ -127,7 +132,7 @@ final class MenuChecks {
         requireNone("the client's items are not the server's", problems);
     }
 
-    private static List<String> differences(Map<String, Object> there, Map<String, Object> here) {
+    private static List<String> differences(Map<String, Object> there, Map<String, Object> here, int index) {
         List<String> problems = new ArrayList<>();
         String id = "minecraft:" + String.valueOf(there.get("material")).toLowerCase(Locale.ROOT);
         if (!id.equals(here.get("id"))) {
@@ -136,18 +141,20 @@ final class MenuChecks {
         if (!Objects.equals(there.get("amount"), here.get("count"))) {
             problems.add("the server holds " + there.get("amount") + " of them, the client " + here.get("count"));
         }
-        List<Object> tooltip = Json.array(here.get("tooltip"));
+        List<Object> expected = new ArrayList<>();
         if (there.get("displayName") != null) {
-            List<Object> expected = new ArrayList<>(List.of(plain(there.get("displayName"))));
+            expected.add(plain(there.get("displayName")));
             Json.array(there.get("lore")).forEach(line -> expected.add(plain(line)));
-            if (!expected.getFirst().equals(here.get("name"))) {
-                problems.add("the server names it " + expected.getFirst() + ", the client " + here.get("name"));
-            }
-            if (tooltip.size() < expected.size() || !tooltip.subList(0, expected.size()).equals(expected)) {
-                problems.add("the server describes it as " + expected + ", the client " + tooltip);
-            }
-        } else if (tooltip.isEmpty() || !tooltip.getFirst().equals(here.get("name"))) {
-            problems.add("the client names it " + here.get("name") + " but its tooltip is " + tooltip);
+        } else {
+            CARRIED.stream().filter(carried -> carried.index() == index).map(Carried::name).forEach(expected::add);
+        }
+        List<Object> tooltip = Json.array(here.get("tooltip"));
+        if (expected.isEmpty() || !expected.getFirst().equals(here.get("name"))) {
+            problems.add("it is named " + expected.stream().findFirst().orElse(null)
+                    + ", but by the client " + here.get("name"));
+        }
+        if (tooltip.size() < expected.size() || !tooltip.subList(0, expected.size()).equals(expected)) {
+            problems.add("it is described as " + expected + ", but by the client " + tooltip);
         }
         return problems;
     }
@@ -206,7 +213,41 @@ final class MenuChecks {
                 "expected one image, got " + annotated.reply().images().size());
         BufferedImage sent = ImageIO.read(new ByteArrayInputStream(annotated.reply().images().getFirst().data()));
         require(sent != null, "the image sent is not an image");
+        ImageIO.write(sent, "png", extra.resolve("menu-numbered.png").toFile());
         requireNone("the numbers are not drawn on the slots", MenuPicture.marks(original, sent, areas));
+        requireNone("the numbers drawn are not those of the slots", MenuPicture.numbers(sent, areas));
+    }
+
+    void longTooltipsAreShortened() {
+        String player = scene.player();
+        open();
+        List<Object> whole = new ArrayList<>(List.of("Paper"));
+        for (int line = 0; line < LORE_LINES; line++) {
+            whole.add(String.format("%02d", line) + "x".repeat(LORE_LENGTH - 2));
+        }
+        String paper = "minecraft:paper[minecraft:lore=" + Json.write(whole.subList(1, whole.size())) + "]";
+        scene.server().run(IntStream.range(0, PLAYER_SLOTS)
+                .mapToObj(index -> "item replace entity " + player + " "
+                        + (index < 9 ? "hotbar." + index : "inventory." + (index - 9)) + " with " + paper)
+                .toList());
+        try {
+            Map<String, Object> state = scene.state();
+            List<String> problems = new ArrayList<>();
+            for (Map<String, Object> slot : slots(state, true)) {
+                if ("player".equals(slot.get("inventory"))) {
+                    List<Object> tooltip = Json.array(Json.at(slot, "item", "tooltip"));
+                    if (tooltip.size() >= whole.size() || !whole.subList(0, tooltip.size()).equals(tooltip)) {
+                        problems.add("player " + slot.get("index") + " has " + tooltip.size() + " of "
+                                + whole.size() + " lines: " + tooltip);
+                    }
+                }
+            }
+            requireNone("the tooltips are not the first lines of the real ones", problems);
+            require(state.get("shortened") instanceof List<?> said && !said.isEmpty(),
+                    "the state does not say what was left out: 'shortened' is " + state.get("shortened"));
+        } finally {
+            scene.server().run(List.of("clear " + player));
+        }
     }
 
     private static Map<String, Object> byNumber(List<Area> areas) {
@@ -222,12 +263,15 @@ final class MenuChecks {
     }
 
     private List<Map<String, Object>> slots() {
-        Map<String, Object> state = scene.state();
+        return slots(scene.state(), false);
+    }
+
+    private List<Map<String, Object>> slots(Map<String, Object> state, boolean truncated) {
         require(state.get("screen") != null, "the state has no screen while the menu is open");
         Map<String, Object> screen = Json.object(state.get("screen"));
         requireEqual("the menu's title in the state", title, screen.get("title"));
         requireEqual("the menu's 'container' in the state", true, screen.get("container"));
-        requireEqual("the menu's 'truncated' in the state", false, screen.get("truncated"));
+        requireEqual("the menu's 'truncated' in the state", truncated, screen.get("truncated"));
         List<Map<String, Object>> slots = Json.array(screen.get("slots")).stream().map(Json::object).toList();
         requireEqual("the slot numbers", IntStream.range(0, plan.size() + PLAYER_SLOTS).boxed().toList(),
                 slots.stream().map(slot -> number(slot, "slot")).sorted().toList());

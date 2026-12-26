@@ -40,7 +40,8 @@ class BrokenPacksTest {
     void everyPackDeclaresTheFormatsOfTheMarkerPack() throws IOException {
         Map<String, Object> marker = Json.object(Json.object(Pack.metadata(Screens.spec(), Json.object(Json.parse(
                 Files.readString(Path.of(System.getProperty("smoke.formats"))))))).get("pack"));
-        for (byte[] zip : List.of(packs().missingTexture(), packs().invalidJson(), packs().working())) {
+        for (byte[] zip : List.of(packs().missingTexture(), packs().invalidJson(),
+                packs().missingItemAndFont(), packs().working())) {
             Map<String, Object> declared = Json.object(
                     Json.at(Json.parse(files(zip).get(Pack.METADATA)), "pack"));
             for (String field : List.of("pack_format", "min_format", "max_format", "supported_formats")) {
@@ -67,7 +68,15 @@ class BrokenPacksTest {
     }
 
     @Test
-    void theWorkingPackMendsBothFaults() throws IOException {
+    void onlyTheWorkingPackHasTheItemAndTheFont() throws IOException {
+        for (String file : List.of(BrokenPacks.ITEM_FILE, BrokenPacks.FONT_FILE)) {
+            assertFalse(files(packs().missingItemAndFont()).containsKey(file), file);
+            assertNotNull(files(packs().working()).get(file), file);
+        }
+    }
+
+    @Test
+    void theWorkingPackMendsTheFaultsOfTheOthers() throws IOException {
         Map<String, String> files = files(packs().working());
         for (Map.Entry<String, String> file : files.entrySet()) {
             if (file.getKey().endsWith(".json")) {

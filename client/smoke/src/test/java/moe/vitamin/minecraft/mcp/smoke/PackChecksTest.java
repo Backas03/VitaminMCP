@@ -141,4 +141,38 @@ class PackChecksTest {
         fails(Fault.LOG_DOES_NOT_NAME_THE_ADDRESS, () -> packs.unreachable(closedPort()),
                 "the game's log does not name");
     }
+
+    @Test
+    void passesWhenAMissingItemModelAndFontEndWithThePack() {
+        world.acceptsPacks = true;
+        assertDoesNotThrow(packs::drawnProblemsEndWithThePack);
+    }
+
+    @Test
+    void failsWhenDrawnProblemsOutliveTheReload() {
+        world.acceptsPacks = true;
+        fails(Fault.DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD, packs::drawnProblemsEndWithThePack,
+                "expected [] but got [missing_font vitaminmcp:runes, missing_model vitaminmcp:badge]");
+    }
+
+    @Test
+    void failsWhenAMissingItemModelIsNotReported() {
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED, packs::drawnProblemsEndWithThePack,
+                "but got [missing_font vitaminmcp:runes]");
+    }
+
+    @Test
+    void failsWhenAMissingFontIsReportedAsAMissingGlyph() {
+        world.acceptsPacks = true;
+        fails(Fault.MISSING_FONT_IS_A_MISSING_GLYPH, packs::drawnProblemsEndWithThePack,
+                "missing_glyph vitaminmcp:runes");
+    }
+
+    @Test
+    void failsWhenTheHotbarCannotBeDrawn() {
+        world.acceptsPacks = true;
+        fails(Fault.GAME_MODE_DOES_NOT_CHANGE, packs::drawnProblemsEndWithThePack,
+                "the server never had the hotbar to be drawn");
+    }
 }

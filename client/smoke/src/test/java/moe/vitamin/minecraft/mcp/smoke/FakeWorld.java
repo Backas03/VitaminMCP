@@ -42,6 +42,7 @@ final class FakeWorld implements Mcp, Launcher {
         MENU_HAS_ANOTHER_ITEM,
         COUNT_IS_ALWAYS_ONE,
         LORE_IS_MISSING,
+        PLAIN_ITEMS_ARE_NAMED_BY_THEIR_ID,
         HOTBAR_COMES_LAST,
         PLAYER_SLOTS_ARE_MISSING,
         SLOTS_ARE_A_ROW_TOO_LOW,
@@ -50,6 +51,8 @@ final class FakeWorld implements Mcp, Launcher {
         HOVERED_SLOT_IS_STUCK,
         ANNOTATED_SLOTS_DIFFER,
         ONE_SLOT_IS_NOT_NUMBERED,
+        TWO_DRAWN_NUMBERS_ARE_SWAPPED,
+        DRAWN_NUMBERS_START_AT_ONE,
         SOMETHING_ELSE_IS_DRAWN,
         ORIGINAL_IS_DRAWN_ON,
         WORKING_PACK_HAS_A_PROBLEM,
@@ -61,6 +64,10 @@ final class FakeWorld implements Mcp, Launcher {
         TAKEN_BACK_PACK_STAYS_LISTED,
         PACK_ADDRESS_KEEPS_ITS_QUERY,
         LOG_KEEPS_THE_QUERY,
+        DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD,
+        MISSING_ITEM_MODEL_IS_NOT_REPORTED,
+        MISSING_FONT_IS_A_MISSING_GLYPH,
+        GAME_MODE_DOES_NOT_CHANGE,
         LOG_DOES_NOT_NAME_THE_ADDRESS,
         EVIDENCE_HAS_NO_PICTURE,
         EVIDENCE_SHOWS_ANOTHER_MOMENT,
@@ -74,7 +81,12 @@ final class FakeWorld implements Mcp, Launcher {
         READ_ONLY_RUNS_THE_CONSOLE_STEP,
         REFUSAL_NAMES_NO_STEP,
         KICK_HAS_NO_REASON,
-        ANSWERS_ARE_HUGE
+        ANSWERS_ARE_HUGE,
+        LONG_LORE_NEVER_ARRIVES,
+        SHORTENED_STATE_SAYS_IT_IS_WHOLE,
+        SHORTENED_STATE_DOES_NOT_SAY_HOW,
+        SHORTENED_TOOLTIPS_KEEP_THE_END,
+        SLOTS_ARE_LEFT_OUT_INSTEAD
     }
 
     static final int READ_ONLY_PORT = 25566;
@@ -84,7 +96,13 @@ final class FakeWorld implements Mcp, Launcher {
 
     private static final String PROMPT =
             "This server requires the use of a custom resource pack. Rejecting it will disconnect you.";
+    private static final String[] DIGITS = {
+        "### #.# #.# #.# ###", ".#. ##. .#. .#. ###", "### ..# ### #.. ###", "### ..# ### ..# ###",
+        "#.# #.# ### ..# ..#", "### #.. ### ..# ###", "### #.. ### #.# ###", "### ..# ..# ..# ..#",
+        "### #.# ### #.# ###", "### #.# ### ..# ###"};
+    private static final int DOT = 2;
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"$");
+    private static final Pattern COMPONENT = Pattern.compile("\\[minecraft:(\\w+)=(.*)]$");
     private static final Set<String> READING = Set.of("wait_for", "assert_block", "assert_player",
             "assert_inventory", "assert_event", "screenshot", "client_settled", "client_pack_loaded",
             "client_screen_open");
@@ -105,6 +123,10 @@ final class FakeWorld implements Mcp, Launcher {
     private final Map<Integer, Map<String, Object>> carried = new TreeMap<>();
     private final List<Map<String, Object>> packs = new ArrayList<>();
     private final List<Map<String, Object>> problems = new ArrayList<>();
+    private final Map<String, Map<String, Object>> drawn = new TreeMap<>();
+    private Map<String, byte[]> resources = Map.of();
+    private String font;
+    private boolean creative;
     private Runnable arriving = () -> {
     };
     private String asked;
@@ -121,7 +143,7 @@ final class FakeWorld implements Mcp, Launcher {
         client.onInput = this::input;
         first.shown = "b";
         first.onCommand = command -> command(first, command);
-        first.reaches = condition -> true;
+        first.reaches = condition -> !has(Fault.GAME_MODE_DOES_NOT_CHANGE) || !condition.contains("creative");
         readOnly.onCommand = command -> command(readOnly, command);
         readOnly.reaches = condition -> !readOnly.log.contains("setblock 0 100 0 minecraft:gold_block");
         clearHud();
@@ -233,6 +255,7 @@ final class FakeWorld implements Mcp, Launcher {
             case "title" -> title(words, said);
             case "clear" -> carried.clear();
             case "item" -> carry(words);
+            case "gamemode" -> creative = words[1].equals("creative") && !has(Fault.GAME_MODE_DOES_NOT_CHANGE);
             case "transfer" -> transfer(Integer.parseInt(words[2]));
             case "kick" -> {
                 client.phase = "disconnected";
@@ -288,8 +311,12 @@ final class FakeWorld implements Mcp, Launcher {
             Map<String, Object> line = Map.of("text", words[3], "score", words[5]);
             scores.add(has(Fault.SIDEBAR_IS_UPSIDE_DOWN) ? 0 : scores.size(), line);
         } else if (words[2].equals("add")) {
-            hud.put("sidebar", new LinkedHashMap<>(Map.of("title", said, "lines", new ArrayList<>())));
+            Object title = Json.parse(words[5]);
+            font = title instanceof Map<?, ?> styled ? (String) styled.get("font") : null;
+            hud.put("sidebar", new LinkedHashMap<>(Map.of(
+                    "title", font == null ? said : Json.at(title, "text"), "lines", new ArrayList<>())));
         } else if (words[2].equals("remove")) {
+            font = null;
             hud.put("sidebar", null);
         }
     }
@@ -313,7 +340,32 @@ final class FakeWorld implements Mcp, Launcher {
     private void carry(String[] words) {
         String[] place = words[4].split("\\.");
         int slot = Integer.parseInt(place[1]) + (place[0].equals("hotbar") ? 0 : 9);
-        carried.put(slot, Map.of("id", words[6], "count", Integer.parseInt(words[7])));
+        Matcher component = COMPONENT.matcher(words[6]);
+        Map<String, Object> item = new HashMap<>(Map.of("id", component.replaceFirst(""),
+                "count", words.length > 7 ? Integer.parseInt(words[7]) : 1, "lore", List.of()));
+        if (component.reset().find()) {
+            Object value = Json.parse(component.group(2));
+            if (!component.group(1).equals("lore") || !has(Fault.LONG_LORE_NEVER_ARRIVES)) {
+                item.put(component.group(1), value);
+            }
+        }
+        carried.put(slot, item);
+    }
+
+    private void draw() {
+        Map<String, Object> held = creative ? carried.get(0) : null;
+        if (held != null && held.get("item_model") instanceof String model
+                && !resources.containsKey("assets/" + model.replace(":", "/items/") + ".json")
+                && !has(Fault.MISSING_ITEM_MODEL_IS_NOT_REPORTED)) {
+            drawn("missing_model", model);
+        }
+        if (font != null && !resources.containsKey("assets/" + font.replace(":", "/font/") + ".json")) {
+            drawn(has(Fault.MISSING_FONT_IS_A_MISSING_GLYPH) ? "missing_glyph" : "missing_font", font);
+        }
+    }
+
+    private void drawn(String kind, String subject) {
+        drawn.put(kind + subject, problemOf(kind, subject));
     }
 
     private synchronized void input() {
@@ -412,10 +464,36 @@ final class FakeWorld implements Mcp, Launcher {
                 "title", client.screenTitle,
                 "container", menuIsOpen(),
                 "slots", menuIsOpen() ? slots(Json.array(Json.object(screen).get("slots")).getFirst()) : List.of()));
+        shorten(facts);
         if (has(Fault.ANSWERS_ARE_HUGE)) {
             facts.put("renderer", "x".repeat(DiagnoseRun.MOST_BYTES));
         }
         return facts;
+    }
+
+    private void shorten(Map<String, Object> facts) {
+        int kept = 40;
+        while (Json.write(facts).length() > DiagnoseRun.MOST_BYTES - 200) {
+            kept--;
+            Map<String, Object> screen = Json.object(facts.get("screen"));
+            List<Object> slots = Json.array(screen.get("slots"));
+            if (has(Fault.SLOTS_ARE_LEFT_OUT_INSTEAD)) {
+                slots.removeLast();
+            } else {
+                for (Object slot : slots) {
+                    if (Json.object(slot).get("item") != null) {
+                        List<Object> lines = Json.array(Json.at(slot, "item", "tooltip"));
+                        while (lines.size() > kept) {
+                            lines.remove(has(Fault.SHORTENED_TOOLTIPS_KEEP_THE_END) ? 0 : lines.size() - 1);
+                        }
+                    }
+                }
+            }
+            screen.put("truncated", !has(Fault.SHORTENED_STATE_SAYS_IT_IS_WHOLE));
+            if (!has(Fault.SHORTENED_STATE_DOES_NOT_SAY_HOW)) {
+                facts.put("shortened", List.of("tooltips to " + kept + " lines each"));
+            }
+        }
     }
 
     private List<Object> slots(Object example) {
@@ -463,8 +541,17 @@ final class FakeWorld implements Mcp, Launcher {
 
     private Map<String, Object> playerItem(int index) {
         Map<String, Object> item = carried.get(index);
-        return item == null ? null : Map.of("id", item.get("id"), "count", item.get("count"),
-                "name", "A name", "tooltip", List.of("A name"));
+        if (item == null) {
+            return null;
+        }
+        String id = item.get("id").toString();
+        int letter = id.indexOf(':') + 1;
+        String name = has(Fault.PLAIN_ITEMS_ARE_NAMED_BY_THEIR_ID)
+                ? id
+                : Character.toUpperCase(id.charAt(letter)) + id.substring(letter + 1);
+        List<Object> tooltip = new ArrayList<>(List.of(name));
+        tooltip.addAll(Json.array(item.get("lore")));
+        return Map.of("id", id, "count", item.get("count"), "name", name, "tooltip", tooltip);
     }
 
     private Map<String, Object> inventory(String which) {
@@ -503,7 +590,9 @@ final class FakeWorld implements Mcp, Launcher {
             int x = (Integer) slot.get("x");
             int y = (Integer) slot.get("y");
             if (!has(Fault.ONE_SLOT_IS_NOT_NUMBERED) || number != 17) {
-                Screens.fill(sent, new Spec.Rect(x, y, 14, 14), Color.BLACK);
+                label(sent, x, y, has(Fault.DRAWN_NUMBERS_START_AT_ONE) ? number + 1
+                        : has(Fault.TWO_DRAWN_NUMBERS_ARE_SWAPPED) && (number == 45 || number == 54) ? 99 - number
+                        : number);
             }
             listed.add(like(Json.array(facts.get("slots")).getFirst(), "slot", number,
                     "x", has(Fault.ANNOTATED_SLOTS_DIFFER) && number == 89 ? x + 36 : x,
@@ -515,6 +604,22 @@ final class FakeWorld implements Mcp, Launcher {
         facts.put("slots", listed);
         facts.put("file", save(has(Fault.ORIGINAL_IS_DRAWN_ON) ? overFrames(sent) : original));
         return new Reply(false, Json.write(facts), List.of(new Image("image/png", Screens.png(sent))));
+    }
+
+    private static void label(BufferedImage image, int x, int y, int number) {
+        String digits = Integer.toString(number);
+        Screens.fill(image, new Spec.Rect(x, y, (4 * digits.length() + 1) * DOT, 7 * DOT), Color.BLACK);
+        for (int i = 0; i < digits.length(); i++) {
+            String[] rows = DIGITS[digits.charAt(i) - '0'].split(" ");
+            for (int row = 0; row < rows.length; row++) {
+                for (int column = 0; column < rows[row].length(); column++) {
+                    if (rows[row].charAt(column) == '#') {
+                        Screens.fill(image, new Spec.Rect(x + (1 + 4 * i + column) * DOT, y + (1 + row) * DOT,
+                                DOT, DOT), Color.WHITE);
+                    }
+                }
+            }
+        }
     }
 
     private static BufferedImage overFrames(BufferedImage image) {
@@ -552,6 +657,9 @@ final class FakeWorld implements Mcp, Launcher {
     private void arrived(String url) {
         List<Map<String, Object>> old = List.copyOf(problems);
         problems.clear();
+        drawn.clear();
+        draw();
+        resources = Map.of();
         String status = "successfully_loaded";
         try {
             HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
@@ -564,6 +672,10 @@ final class FakeWorld implements Mcp, Launcher {
             log("Failed to download " + (has(Fault.LOG_DOES_NOT_NAME_THE_ADDRESS) ? "a pack"
                     : has(Fault.LOG_KEEPS_THE_QUERY) ? url : bare(url)));
         }
+        if (!has(Fault.DRAWN_PROBLEMS_OUTLIVE_THE_RELOAD)) {
+            drawn.clear();
+        }
+        draw();
         packs.getLast().put("status", status);
     }
 
@@ -574,6 +686,7 @@ final class FakeWorld implements Mcp, Launcher {
                 files.put(entry.getName(), entries.readAllBytes());
             }
         }
+        resources = files;
         for (Map.Entry<String, byte[]> file : files.entrySet()) {
             Matcher model = Pattern.compile("assets/([^/]+)/(models/(.+)\\.json)").matcher(file.getKey());
             if (!model.matches()) {
@@ -592,7 +705,8 @@ final class FakeWorld implements Mcp, Launcher {
             }
             if (read.get("textures") != null) {
                 String[] texture = Json.at(read, "textures", "layer0").toString().split(":");
-                if (!files.containsKey("assets/" + texture[0] + "/textures/" + texture[1] + ".png")) {
+                if (!texture[0].equals("minecraft")
+                        && !files.containsKey("assets/" + texture[0] + "/textures/" + texture[1] + ".png")) {
                     problem("missing_texture", texture[0] + ":" + texture[1]);
                 }
             }
@@ -604,8 +718,12 @@ final class FakeWorld implements Mcp, Launcher {
     }
 
     private void problem(String kind, String subject) {
-        problems.add(like(Json.array(Fixtures.read("diagnostics-broken-packs").get("problems")).getFirst(),
-                "kind", kind, "subject", subject));
+        problems.add(problemOf(kind, subject));
+    }
+
+    private static Map<String, Object> problemOf(String kind, String subject) {
+        return like(Json.array(Fixtures.read("diagnostics-broken-packs").get("problems")).getFirst(),
+                "kind", kind, "subject", subject);
     }
 
     private Map<String, Object> diagnostics(String cursor, Integer limit) {
@@ -624,7 +742,7 @@ final class FakeWorld implements Mcp, Launcher {
             items.add(like(line, "sequence", i, "message", lines.get(i)));
         }
         facts.put("packs", List.copyOf(packs));
-        facts.put("problems", List.copyOf(problems));
+        facts.put("problems", Stream.concat(problems.stream(), drawn.values().stream()).toList());
         facts.put("disconnect", disconnected ? disconnect : null);
         facts.put("log", like(facts.get("log"), "items", items, "nextCursor", stream + to,
                 "truncated", to < lines.size()));

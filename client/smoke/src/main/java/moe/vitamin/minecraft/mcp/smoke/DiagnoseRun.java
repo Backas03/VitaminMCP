@@ -76,6 +76,7 @@ final class DiagnoseRun {
                     packs.asked(PackChecks.WORKING);
                     packs.asked(PackChecks.MISSING_TEXTURE);
                     packs.asked(PackChecks.INVALID_JSON);
+                    packs.asked(PackChecks.MISSING_ITEM_AND_FONT);
                     requireNone("an answer holds the ticket in the pack's address", mcp.answersWith(secret));
                 });
                 checks.run("clientAnswersFitTheBudget", () -> {
@@ -83,6 +84,8 @@ final class DiagnoseRun {
                     checks.note("largestClientAnswer", largest);
                     require(largest <= MOST_BYTES, "a client_inspect answer took " + largest
                             + " bytes, more than " + MOST_BYTES);
+                    require(largest > MOST_BYTES / 2, "the largest client_inspect answer took only " + largest
+                            + " bytes, so nothing came near the limit of " + MOST_BYTES);
                 });
             }
         });
@@ -99,6 +102,7 @@ final class DiagnoseRun {
         checks.run("itemsMatchTheServer", menu::itemsMatch);
         checks.run("cursorPointsAtEverySlot", menu::cursorFindsEverySlot);
         checks.run("annotatedSlotsMatchTheState", () -> menu.annotationsMatch(out.resolve("extra")));
+        checks.run("longTooltipsAreShortenedAndSaidToBe", menu::longTooltipsAreShortened);
         checks.run("menuCloses", menu::close);
     }
 
@@ -107,6 +111,7 @@ final class DiagnoseRun {
         checks.run("missingTextureIsReported", packs::missingTexture);
         checks.run("brokenJsonIsReported", packs::invalidJson);
         checks.run("unreachablePackIsReported", () -> packs.unreachable(closedPort));
+        checks.run("drawnProblemsEndWithThePackThatHadThem", packs::drawnProblemsEndWithThePack);
     }
 
     private void readOnly(Site first, Site site, RunningClient client, Mcp mcp) {
