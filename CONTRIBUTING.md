@@ -28,6 +28,16 @@ the JDK that starts the server must differ from the one running the tests. A pro
 the test if it is listed in the module's `build.gradle.kts`; add a new one there too, or the live
 test silently skips and the run looks green without having tested anything.
 
+The Fabric mod for the player's own client has a Gradle build of its own, so that the main build
+does not have to download Minecraft. It needs JDK 21 and JDK 25, with `JAVA_HOME` on JDK 25:
+
+```bash
+cd client/client-mod && ./gradlew build
+```
+
+It compiles classes of `contract` in as source, so a change to `contract` can break the mod while
+`./gradlew build` stays green. Build both.
+
 `./gradlew dist` assembles the three distributable artifacts into `build/dist/`.
 
 ## What the build checks for you
@@ -48,11 +58,15 @@ If a change needs either of these relaxed, open an issue first so the reason get
 ## Two things to keep in mind
 
 - **Security defaults stay as they are.** The agent binds to `127.0.0.1`, never starts without a
-  token, and is read-only until config says otherwise. Do not weaken any of those for the
-  convenience of a test.
+  token, and is read-only until config says otherwise. The client mod binds to `127.0.0.1` with a new
+  token for every start, shows only the servers in `allowed-servers`, and refuses input until
+  `control=true`. Do not weaken any of those for the convenience of a test.
 - **The version matrix is [versions.yaml](versions.yaml).** Adding a version means starting a
   server on it and confirming it works, not only editing the file. `CompatibilityLiveTest` is the
   gate. The protocol number is never written there; the runner asks the server.
+- **The client mod has a list of its own**: the folders in `client/client-mod/versions/`. All of them
+  share `client/client-mod/shared/`; a version folder holds only the files that differ, at the same
+  path. A new version counts as supported once the real game has passed on it.
 
 ## Where the reasons are
 
