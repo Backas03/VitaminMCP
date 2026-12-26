@@ -329,6 +329,67 @@ class DiagnosisTest {
     }
 
     @Test
+    void isNotHeldUpByTheWorstPackAServerCanSend() {
+        String name = "marker:" + "/home".repeat(8_000);
+        String many = "    a\n".repeat(100_000);
+        String large = ("    " + name + "\n").repeat(LoggedProblems.MOST_LINES);
+        for (Stay on : List.of(Visits.on(4, Visit.Access.NOT_LISTED), allowed)) {
+            here = on;
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+                diagnosis.reloadStarted(true);
+                logged(LoggedProblems.MISSING_REFERENCES, name, many);
+                logged(LoggedProblems.MISSING_TEXTURES, name, many);
+                assertEquals(on == allowed ? 200_000 : 0, count());
+                diagnosis.reloadStarted(true);
+                for (int i = 0; i < 20; i++) {
+                    logged(LoggedProblems.MISSING_TEXTURES, name, large);
+                }
+                diagnosis.reloadStarted(true);
+                for (int i = 0; i < 20_000; i++) {
+                    logged(LoggedProblems.MODEL_NOT_FOUND, name + i);
+                }
+            });
+        }
+        diagnosis.reloadStarted(true);
+        logged(LoggedProblems.MODEL_NOT_FOUND, "marker:gem");
+        assertEquals(List.of("marker:gem"), subjects());
+    }
+
+    private void logged(String format, Object... arguments) {
+        diagnosis.logged(1, "WARN", "game", format, arguments, () -> "", null);
+    }
+
+    private long count() {
+        ClientDiagnostics seen = read();
+        return seen.problemsDropped() + seen.problems().stream().mapToLong(Problem::count).sum();
+    }
+
+    @Test
+    void isNotHeldUpWhileItDrawsByNamesWithOneHash() {
+        List<String> fonts = ProblemsTest.namesWithOneHash().subList(0, Problems.MOST_KEPT - 1);
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            for (int frame = 0; frame < 3_000; frame++) {
+                fonts.forEach(font -> diagnosis.glyphMissing(font, 'A'));
+            }
+        });
+        assertEquals(fonts.size(), count());
+    }
+
+    @Test
+    void keepsOnlySoManyLettersOfTheNamesItHasDrawn() {
+        int length = 40_000;
+        for (int i = 0; i < 3 * Drawn.MOST_LETTERS / length; i++) {
+            diagnosis.itemModelMissing((char) ('A' + i) + "a".repeat(length - 1));
+        }
+        assertEquals(Drawn.MOST_LETTERS / length, count());
+        diagnosis.fontMissing("marker:lost");
+        assertEquals("marker:lost", subjects().getLast());
+        diagnosis.modelsReplaced();
+        diagnosis.itemModelMissing("marker:gem");
+        assertEquals(List.of("marker:lost", "marker:gem"), subjects());
+    }
+
+    @Test
     void remembersOnlyTheNewestMissingFonts() {
         for (int i = 0; i <= Diagnosis.MOST_FONTS; i++) {
             diagnosis.fontMissing("marker:lost" + i);

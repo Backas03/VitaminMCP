@@ -3,8 +3,9 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.EnumMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -29,20 +30,18 @@ public final class Diagnosis {
     private static final int MOST_REASON_LINES = 20;
     private static final int NO_CHARACTER = -1;
 
-    private record Sight(Source source, String kind, Object id, int character) {
-    }
-
     private final Problems problems = new Problems();
     private final ServerPacks packs = new ServerPacks();
     private final Set<Object> missingFonts =
             Collections.synchronizedSet(Collections.newSetFromMap(new Newest<>(MOST_FONTS)));
-    private final Set<Sight> seen = new HashSet<>();
+    private final Map<Source, Drawn> drawn = new EnumMap<>(Source.class);
+    private final LoggedProblems logged = new LoggedProblems(this::text);
     private final Supplier<Stay> here;
     private final PrivateFolders folders;
     private final GameLog log;
 
     private volatile Stay reloadedOn = Stay.LOCAL;
-    private Stay seenOn = Stay.LOCAL;
+    private Stay drawnOn = Stay.LOCAL;
 
     public Diagnosis(String instanceId, Supplier<Stay> here, PrivateFolders folders) {
         this.log = new GameLog(instanceId);
@@ -62,8 +61,9 @@ public final class Diagnosis {
         Stay now = here.get();
         reloadedOn = withPacksOfThisPlace ? new Stay(now.number(), now.visit(), false) : Stay.LOCAL;
         problems.clear();
-        synchronized (seen) {
-            seen.clear();
+        logged.reloadStarted();
+        synchronized (drawn) {
+            drawn.clear();
         }
     }
 
@@ -78,8 +78,8 @@ public final class Diagnosis {
 
     private void forget(Source source) {
         problems.clear(source);
-        synchronized (seen) {
-            seen.removeIf(sight -> sight.source == source);
+        synchronized (drawn) {
+            drawn.remove(source);
         }
     }
 
@@ -112,28 +112,29 @@ public final class Diagnosis {
 
     private void drawn(Source source, String kind, Object id, int character, String detail) {
         Stay now = here.get();
-        if (firstSeen(now, new Sight(source, kind, id, character))) {
-            String subject = character == NO_CHARACTER ? id.toString() : id + String.format(" U+%04X", character);
-            problems.addOnce(source, kind, text(subject), detail, now);
-        }
-    }
-
-    private boolean firstSeen(Stay now, Sight sight) {
-        synchronized (seen) {
-            if (now.visit() != seenOn.visit() || now.local() != seenOn.local()) {
-                seen.clear();
-                seenOn = now;
+        String subject;
+        synchronized (drawn) {
+            if (now.visit() != drawnOn.visit() || now.local() != drawnOn.local()) {
+                drawn.clear();
+                drawnOn = now;
             }
-            return seen.size() < Problems.MOST_KEPT && seen.add(sight);
+            Drawn before = drawn.computeIfAbsent(source, first -> new Drawn());
+            if (!before.isNew(id, character)) {
+                return;
+            }
+            subject = character == NO_CHARACTER ? id.toString() : id + String.format(" U+%04X", character);
+            before.add(id, character, subject.length());
         }
+        problems.addOnce(source, kind, text(subject), detail, now);
     }
 
     void logged(
             long epochMillis, String level, String logger, String format, Object[] arguments,
             Supplier<String> message, Throwable thrown) {
         Stay reload = reloadedOn;
-        LoggedProblems.find(format, arguments, thrown, (kind, subject, detail) ->
-                problems.add(Source.RELOAD, kind, text(subject), text(detail), reload));
+        long passedOver = logged.find(format, arguments, thrown, (kind, subject, detail) -> problems.add(
+                Source.RELOAD, kind, PlainText.cut(subject, LONGEST_TEXT), shortened(detail), reload));
+        problems.passedOver(Source.RELOAD, passedOver, reload);
         Stay now = here.get();
         if (now.allowed() || now.undecided()) {
             log.add(now, epochMillis, level.toLowerCase(Locale.ROOT), logger, text(message.get()),
@@ -163,6 +164,10 @@ public final class Diagnosis {
 
     private String text(String text) {
         return text == null ? null : PlainText.cut(clean(text), LONGEST_TEXT);
+    }
+
+    private static String shortened(String text) {
+        return text == null ? null : PlainText.cut(text, LONGEST_TEXT);
     }
 
     private String clean(String text) {

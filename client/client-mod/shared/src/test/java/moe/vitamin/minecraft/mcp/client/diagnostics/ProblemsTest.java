@@ -2,8 +2,12 @@ package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import moe.vitamin.minecraft.mcp.client.access.Stay;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.access.Visits;
@@ -52,6 +56,48 @@ class ProblemsTest {
         Problem coin = new Problem("missing_texture", "marker:item/coin", null, 1);
         problems.add(Source.RELOAD, coin.kind(), coin.subject(), null, Visits.on(3, Visit.Access.ALLOWED));
         assertEquals(new Problems.Listing(List.of(coin), 0, null), problems.visible());
+    }
+
+    @Test
+    void doesNotLookForRoomAgainForEveryProblemItHasNoRoomFor() {
+        Stay hostile = Visits.on(1, Visit.Access.NOT_LISTED);
+        int more = 3_000_000;
+        assertTimeoutPreemptively(Duration.ofSeconds(8), () -> {
+            for (int i = 0; i < Problems.MOST_KEPT + more; i++) {
+                problems.add(Source.RELOAD, "missing_model", "a:" + i, null, i == 0 ? hostile : Stay.LOCAL);
+            }
+        });
+        assertEquals(more - 1 + Problems.MOST_KEPT - 200, problems.visible().dropped());
+    }
+
+    @Test
+    void isNotSlowedDownByNamesWithOneHash() {
+        List<String> names = namesWithOneHash().subList(0, Problems.MOST_KEPT);
+        int times = 1_000;
+        assertTimeoutPreemptively(Duration.ofSeconds(12), () -> {
+            for (int i = 0; i < times; i++) {
+                names.forEach(name -> problems.add(Source.RELOAD, "missing_model", name, null, Stay.LOCAL));
+            }
+        });
+        assertEquals(new Problem("missing_model", names.getFirst(), null, times),
+                problems.visible().problems().getFirst());
+    }
+
+    static List<String> namesWithOneHash() {
+        List<String> names = IntStream.range(0, 1 << 12).mapToObj(number -> IntStream.range(0, 12)
+                .mapToObj(bit -> (number >> bit & 1) == 0 ? "ak" : "c-")
+                .collect(Collectors.joining())).toList();
+        assertEquals(1, names.stream().mapToInt(String::hashCode).distinct().count());
+        return names;
+    }
+
+    @Test
+    void countsWhatWasPassedOverOnlyWhereItMayBeSeen() {
+        problems.passedOver(Source.RELOAD, 7, Visits.on(1, Visit.Access.NOT_LISTED));
+        problems.passedOver(Source.RELOAD, 0, Stay.LOCAL);
+        assertEquals(0, problems.visible().dropped());
+        problems.passedOver(Source.RELOAD, 7, Stay.LOCAL);
+        assertEquals(7, problems.visible().dropped());
     }
 
     @Test

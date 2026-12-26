@@ -1,6 +1,10 @@
 package moe.vitamin.minecraft.mcp.client.diagnostics;
 
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics.Problem;
 
 final class LoggedProblems {
@@ -8,6 +12,9 @@ final class LoggedProblems {
     interface Sink {
         void found(String kind, String subject, String detail);
     }
+
+    static final int MOST_LINES = 2_000;
+    static final int MOST_LETTERS = 4_000_000;
 
     static final String MISSING_TEXTURES = "Missing textures in model {}:\n{}";
     static final String MISSING_REFERENCES = "Missing texture references in model {}:\n{}";
@@ -25,37 +32,76 @@ final class LoggedProblems {
     static final String FONT_FILE = "Unable to load font '{}' in {} in resourcepack: '{}'";
     static final String ATLAS_FILE = "Failed to parse atlas definition {} in pack {}";
 
-    private LoggedProblems() {
+    private final UnaryOperator<String> clean;
+    private final AtomicLong letters = new AtomicLong();
+
+    LoggedProblems(UnaryOperator<String> clean) {
+        this.clean = clean;
     }
 
-    static void find(String format, Object[] arguments, Throwable thrown, Sink sink) {
+    void reloadStarted() {
+        letters.set(0);
+    }
+
+    long find(String format, Object[] arguments, Throwable thrown, Sink sink) {
         if (format == null || arguments == null || arguments.length == 0) {
-            return;
+            return 0;
         }
-        switch (format) {
+        return switch (format) {
             case MISSING_TEXTURES -> {
-                String model = first(arguments);
-                last(arguments).lines().forEach(line ->
-                        sink.found(Problem.MISSING_TEXTURE, textureId(line.strip()), "used by " + model));
+                String model = full() ? "" : read(first(arguments));
+                yield eachLine(last(arguments), model, line ->
+                        sink.found(Problem.MISSING_TEXTURE, textureId(line), "used by " + model));
             }
             case MISSING_REFERENCES -> {
-                String model = first(arguments);
-                last(arguments).lines().forEach(line -> sink.found(Problem.MISSING_TEXTURE,
-                        model + "#" + line.strip(), model + " names no texture for #" + line.strip()));
+                String model = full() ? "" : read(first(arguments));
+                yield eachLine(last(arguments), model, line -> sink.found(Problem.MISSING_TEXTURE,
+                        model + "#" + line, model + " names no texture for #" + line));
             }
-            case MODEL_NOT_LOADED -> sink.found(Problem.MISSING_MODEL, first(arguments),
+            case MODEL_NOT_LOADED -> one(sink, Problem.MISSING_MODEL, first(arguments),
                     "used by " + arguments[Math.min(1, arguments.length - 1)] + ": " + last(arguments));
-            case MODEL_NOT_FOUND -> sink.found(Problem.MISSING_MODEL, first(arguments), null);
+            case MODEL_NOT_FOUND -> one(sink, Problem.MISSING_MODEL, first(arguments), null);
             case MODEL_FILE, BLOCK_STATE_FILE, BLOCK_STATE_FAILED, ITEM_FILE, ATLAS_FILE ->
-                    sink.found(Problem.INVALID_JSON, first(arguments), reason(arguments, thrown));
-            case BLOCK_STATE_VARIANT -> sink.found(Problem.INVALID_JSON, first(arguments), last(arguments));
+                    one(sink, Problem.INVALID_JSON, first(arguments), reason(arguments, thrown));
+            case BLOCK_STATE_VARIANT -> one(sink, Problem.INVALID_JSON, first(arguments), last(arguments));
             case BLOCK_STATE_IN_PACK, BLOCK_STATE ->
-                    sink.found(Problem.INVALID_JSON, file("blockstates", arguments), reason(arguments, thrown));
-            case ITEM_NOT_PARSED -> sink.found(Problem.INVALID_JSON, file("items", arguments), last(arguments));
+                    one(sink, Problem.INVALID_JSON, file("blockstates", arguments), reason(arguments, thrown));
+            case ITEM_NOT_PARSED -> one(sink, Problem.INVALID_JSON, file("items", arguments), last(arguments));
             case FONT_FILE ->
-                    sink.found(Problem.INVALID_JSON, file("font", arguments), reason(arguments, thrown));
-            default -> { }
+                    one(sink, Problem.INVALID_JSON, file("font", arguments), reason(arguments, thrown));
+            default -> 0;
+        };
+    }
+
+    private long one(Sink sink, String kind, String subject, String detail) {
+        if (full()) {
+            return 1;
         }
+        sink.found(kind, read(subject), read(detail));
+        return 0;
+    }
+
+    private long eachLine(String list, String model, Consumer<String> found) {
+        Iterator<String> lines = list.lines().limit(MOST_LINES).iterator();
+        long done = 0;
+        while (!full() && lines.hasNext()) {
+            found.accept(read(lines.next().strip()));
+            letters.addAndGet(model.length());
+            done++;
+        }
+        return list.lines().count() - done;
+    }
+
+    private boolean full() {
+        return letters.get() >= MOST_LETTERS;
+    }
+
+    private String read(String text) {
+        if (text == null) {
+            return null;
+        }
+        letters.addAndGet(Math.min(text.length(), Diagnosis.LONGEST_RAW));
+        return clean.apply(text);
     }
 
     static String reason(Throwable failure) {

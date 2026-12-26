@@ -18,7 +18,12 @@ final class Problems {
     record Listing(List<Problem> problems, long dropped, String failure) {
     }
 
-    private record Key(Source source, String kind, String subject, Visit visit, boolean local) {
+    private record Key(Source source, String kind, String subject, Visit visit, boolean local)
+            implements Comparable<Key> {
+        @Override
+        public int compareTo(Key other) {
+            return subject.compareTo(other.subject);
+        }
     }
 
     private record Same(String kind, String subject) {
@@ -32,12 +37,14 @@ final class Problems {
 
     private String failure;
     private Stay failedOn;
+    private Stay roomMadeOn;
 
     synchronized void clear() {
         found.clear();
         dropped.clear();
         failure = null;
         failedOn = null;
+        roomMadeOn = null;
     }
 
     synchronized void clear(Source source) {
@@ -53,15 +60,22 @@ final class Problems {
     synchronized void add(Source source, String kind, String subject, String detail, Stay on) {
         Key key = key(source, kind, subject, on);
         Found before = found.get(key);
-        if (before == null && found.size() == MOST_KEPT && on.visible()) {
+        if (before == null && found.size() == MOST_KEPT && on.visible() && !on.equals(roomMadeOn)) {
             found.values().removeIf(each -> !each.on.visible());
+            roomMadeOn = on;
         }
         if (before != null) {
             found.put(key, new Found(on, more(before.problem, 1)));
         } else if (found.size() < MOST_KEPT) {
             found.put(key, new Found(on, new Problem(kind, subject, detail, 1)));
-        } else if (on.visible()) {
-            dropped.merge(source, 1L, Long::sum);
+        } else {
+            passedOver(source, 1, on);
+        }
+    }
+
+    synchronized void passedOver(Source source, long problems, Stay on) {
+        if (problems > 0 && on.visible()) {
+            dropped.merge(source, problems, Long::sum);
         }
     }
 
