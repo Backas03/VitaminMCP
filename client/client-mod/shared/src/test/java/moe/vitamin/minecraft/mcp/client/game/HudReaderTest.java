@@ -58,7 +58,7 @@ class HudReaderTest {
 
     @Test
     void anEmptyScreenShowsNothing() {
-        assertEquals(new ClientState.Hud(List.of(), null, null, null, null), read());
+        assertEquals(new ClientState.Hud(List.of(), null, null, null, null, false), read());
     }
 
     @Test
@@ -82,7 +82,7 @@ class HudReaderTest {
     void readsOnlyTheStartOfALongText() throws ReflectiveOperationException {
         String shown = "a".repeat(200);
         assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar(shown, 0.5F)), shown, shown, shown,
-                new ClientState.Sidebar(shown, List.of(new ClientState.Line(shown, shown)))),
+                new ClientState.Sidebar(shown, List.of(new ClientState.Line(shown, shown))), false),
                 readWithEveryTextBeing(GameObjects.longText()));
         assertFalse(cut[0]);
     }
@@ -90,7 +90,7 @@ class HudReaderTest {
     @Test
     void doesNotReadATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
         assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar("", 0.5F)), null, null, null,
-                new ClientState.Sidebar("", List.of(new ClientState.Line("", "")))),
+                new ClientState.Sidebar("", List.of(new ClientState.Line("", ""))), false),
                 readWithEveryTextBeing(GameObjects.endlessText()));
         assertTrue(cut[0]);
     }

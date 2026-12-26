@@ -79,6 +79,7 @@ class ClientLinkTest {
     private volatile int status = 200;
     private volatile byte[] hello;
     private volatile byte[] screenshot;
+    private volatile byte[] state;
     private volatile byte[] waited;
     private volatile byte[] acted;
     private volatile CountDownLatch heldBack = new CountDownLatch(0);
@@ -91,14 +92,14 @@ class ClientLinkTest {
 
         hello = fixture("hello-play.json");
         screenshot = fixture("screenshot-settled.json");
+        state = fixture("state-container.json");
         waited = fixture("wait-matched.json");
         acted = fixture("act-break.json");
         mod = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         mod.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
         mod.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
-        mod.createContext(ClientWire.STATE,
-                exchange -> answer(exchange, fixture("state-container.json")));
+        mod.createContext(ClientWire.STATE, exchange -> answer(exchange, state));
         mod.createContext(ClientWire.DIAGNOSTICS,
                 exchange -> answer(exchange, fixture("diagnostics-broken-packs.json")));
         mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited));
@@ -376,6 +377,20 @@ class ClientLinkTest {
         assertEquals(List.of("GET /v1/hello Bearer secret null ",
                 "POST /v1/screenshot Bearer secret null "
                         + "{\"timeoutMillis\":10000,\"annotate\":\"none\"}"), seen);
+    }
+
+    @Test
+    void aModThatDoesNotSayWhetherItCutTheHudIsTakenToHaveShownAll() throws IOException {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+        ObjectNode told = (ObjectNode) MAPPER.readTree(state);
+        ((ObjectNode) told.get("hud")).put("truncated", true).put("alsoNew", 1);
+        state = MAPPER.writeValueAsBytes(told);
+        assertTrue(link.state(client).hud().truncated());
+
+        ((ObjectNode) told.get("hud")).remove("truncated");
+        state = MAPPER.writeValueAsBytes(told);
+        assertFalse(link.state(client).hud().truncated());
+        assertEquals("Ready", link.state(client).hud().actionBar());
     }
 
     @Test

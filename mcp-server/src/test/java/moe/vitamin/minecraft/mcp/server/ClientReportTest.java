@@ -368,7 +368,7 @@ class ClientReportTest {
                 new ClientState.Screen("ContainerScreen", text, true, listed, false),
                 new ClientState.Hud(Collections.nCopies(20, new ClientState.BossBar(text, 0.5f)),
                         text, text, text, new ClientState.Sidebar(text, Collections.nCopies(15,
-                                new ClientState.Line(text, text)))));
+                                new ClientState.Line(text, text))), false));
     }
 
     private static ClientDiagnostics log(List<ClientDiagnostics.LogLine> lines, long next) {
