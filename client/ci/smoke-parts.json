@@ -1,0 +1,35 @@
+{
+  "act guards": [
+    "ActRunGuardTest"
+  ],
+  "act human guards": [
+    "ActRunHumanGuardTest"
+  ],
+  "act plan": [
+    "ActRunTest"
+  ],
+  "pairing and terrain": [
+    "PairingRunTest",
+    "TerrainChurnTest"
+  ],
+  "the rest": [
+    "AttachRunTest",
+    "BrokenPacksTest",
+    "ControlRunTest",
+    "DiagnoseRunTest",
+    "HandshakesTest",
+    "HudChecksTest",
+    "JudgeTest",
+    "McpClientTest",
+    "MenuChecksTest",
+    "PackChecksTest",
+    "PackTest",
+    "RefusalsRunTest",
+    "ScenarioChecksTest",
+    "SmokeMainTest",
+    "SmokeRunTest",
+    "TimingsTest",
+    "TransportTest",
+    "WalkerTest"
+  ]
+}

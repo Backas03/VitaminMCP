@@ -37,7 +37,7 @@ fun forwarded(name: String): String? =
 
 tasks.test {
     useJUnitPlatform()
-    maxParallelForks = 2
+    maxParallelForks = forwarded("test.forks")?.toInt() ?: 2
     systemProperty("smoke.spec", specFile.absolutePath)
     systemProperty("smoke.formats", formatsFile.absolutePath)
     systemProperty("smoke.fixtures", fixtures.absolutePath)

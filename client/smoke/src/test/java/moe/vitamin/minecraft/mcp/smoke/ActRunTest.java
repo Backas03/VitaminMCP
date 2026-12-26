@@ -18,43 +18,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.smoke.FakeGame.Fault;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-class ActRunTest {
-
-    @TempDir
-    Path out;
-
-    private FakeGame game;
-
-    @BeforeEach
-    void start() throws IOException {
-        game = new FakeGame(out);
-    }
-
-    @AfterEach
-    void stop() {
-        game.client.close();
-    }
-
-    private Checks act(ActRun.Plan plan) {
-        ActRun run = new ActRun(Screens.spec(), game, () -> game, out, Path.of("pack.zip"), game.configs(),
-                client -> game.desktop, plan.linux() ? game : null, plan.linux() ? game.trap() : null, plan, 2,
-                new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)),
-                new Scene.Patience(Duration.ofSeconds(2), Duration.ofMillis(700), Duration.ofSeconds(1)));
-        run.run(new DiagnoseRun.Site("act", game, 25565, 25595), game.log(),
-                visit -> visit.accept(new DiagnoseRun.Site("read-only", game, 25566, 25596)));
-        return run.checks();
-    }
-
-    private Checks linux() {
-        return act(new ActRun.Plan(true, true, "1.21.8"));
-    }
+class ActRunTest extends ActRunFixture {
 
     @Test
     void passesEveryCheckAgainstAGameThatBehaves() {
@@ -149,65 +117,6 @@ class ActRunTest {
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(34, checks.results().size(), checks.results().toString());
         assertEquals(false, checks.notes().get("humanInput"));
-    }
-
-    @ParameterizedTest
-    @CsvSource({
-        "ACT_IS_NOT_OFFERED, helloAndToolsOfferAct",
-        "CONTROL_OFF_STILL_ACTS, controlOffRefusesAndNamesTheModConfig",
-        "READ_ONLY_STILL_ACTS, readOnlyServerRefusesAndSaysReadOnly",
-        "ONLY_THE_FIRST_BLOCK_IS_NAMED, bothBlocksAreNamedAtOnce",
-        "SECOND_CALLER_ACTS, secondCallerGetsBusy",
-        "THE_MENU_PICTURE_DOES_NOT_CHANGE, menuScenarioReachesTheServerAndChangesThePicture",
-        "PACKET_MENU_STAYS_SILENT, packetMenuScenarioGetsThePluginsAnswer",
-        "SHIFT_IS_LOST, shiftClickIsRecordedAsShiftLeft",
-        "AN_ITEM_STAYS_ON_THE_CURSOR, clicksOfACancelledMenuReachTheirOwnSlots",
-        "A_CANCELLED_MENU_LOSES_ITS_ITEM, clicksOfACancelledMenuReachTheirOwnSlots",
-        "SIGN_DROPS_TEXT, signTextReachesTheServer",
-        "DIALOG_BUTTON_DOES_NOTHING, dialogButtonReachesTheServer",
-        "PROTECTED_BLOCK_IS_REPORTED_BROKEN, protectedBlockIsNotReportedBroken",
-        "FAR_BLOCK_IS_USED, blockOutOfReachFails",
-        "ENTITY_IS_USED_THROUGH_THE_WALL, entityBehindAWallFails",
-        "TEXT_GOES_NOWHERE_SILENTLY, textWithoutAScreenIsIgnored",
-        "CHEST_SWALLOWS_TEXT, textWithAChestOpenIsIgnored",
-        "SAME_TICK_ATTACK_IS_ACCEPTED, attackInTheSameTickAsAMissIsIgnored",
-        "LATER_ATTACK_IS_IGNORED, attackThreeTicksAfterAMissLands",
-        "SCROLL_DOES_NOTHING, scrollReachesTheServer",
-        "LOOK_DOES_NOT_TURN, lookReachesTheServer",
-        "FAILURE_LEAVES_THE_WALK_KEY, failedActionLeavesNoKeyDown",
-        "FAILURE_LEAVES_SNEAK, failedActionLeavesNoKeyDown",
-        "FAILURE_LEAVES_THE_ATTACK_KEY, failedActionLeavesNoKeyDown",
-        "NOTHING_WALKS_BEFORE_THE_FAILURE, failedActionLeavesNoKeyDown",
-        "THE_HUMANS_SHIFT_NEVER_ARRIVES, heldShiftLeavesAPlainClickPlain",
-        "A_SHIFT_LET_GO_COMES_BACK, heldShiftLeavesAPlainClickPlain",
-        "A_WALK_KEY_LET_GO_COMES_BACK, heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter",
-        "THE_LOCKOUT_IS_TOO_SHORT, humanEscapeStopsTheActionAndLocksOutEveryHolder",
-        "CURSOR_JUMPS, actingWithoutFocusLeavesTheCursorAlone",
-        "OFF_SCREEN_SLOT_IS_CLICKED, slotOffTheScreenFails",
-        "COVERED_SLOT_IS_CLICKED, slotUnderTheRecipeBookFails",
-        "CLICK_AT_MISSES, clickOnADownscaledNumberedPictureHitsTheSlot",
-        "NUMBERS_ARE_WRONG, clickOnADownscaledNumberedPictureHitsTheSlot",
-        "HUMAN_SHIFT_LEAKS, heldShiftLeavesAPlainClickPlain",
-        "HUMAN_WALK_LEAKS, heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter",
-        "ESCAPE_IS_IGNORED, humanEscapeStopsTheActionAndLocksOutEveryHolder",
-        "DELETE_LEAVES_THE_KEY, deleteStopsTheActionAndReleasesKeys",
-        "CANCEL_IS_IGNORED, cancelledToolCallStopsTheAction",
-        "KEYS_ARE_NOT_REBOUND, reboundKeysRunTheSameScenario",
-        "ONLY_THE_STOPPED_HOLDER_IS_LOCKED_OUT, humanEscapeStopsTheActionAndLocksOutEveryHolder",
-        "THE_LOCKOUT_NEVER_ENDS, humanEscapeStopsTheActionAndLocksOutEveryHolder",
-        "CONTROL_OFF_LEAVES_THE_WALK_GOING, controlTurnedOffStopsTheWalk",
-        "THE_STACK_STAYS_IN_ITS_SLOT, stackPickedUpByOneCallLandsInAnotherSlot",
-        "A_CARRIED_ITEM_DOES_NOT_STOP_THE_DROP, dropKeyWithAnItemOnTheCursorIsIgnored",
-        "THE_LINK_OPENS, linkDoesNotLeaveTheGame",
-        "THE_LINK_OPENS_THOUGH_REFUSED, linkDoesNotLeaveTheGame",
-        "THE_STAND_IN_IS_NOT_ON_THE_PATH, linkDoesNotLeaveTheGame",
-        "REBOUND_KEYS_SHARE_ONE, reboundKeysRunTheSameScenario",
-    })
-    void failsTheCheckThatGuardsWhatIsBroken(Fault fault, String check) {
-        game.with(fault);
-        Checks checks = linux();
-        assertTrue(checks.failed().contains(check), fault + ": " + checks.results());
-        assertEquals(1, checks.exitCode());
     }
 
     @ParameterizedTest
