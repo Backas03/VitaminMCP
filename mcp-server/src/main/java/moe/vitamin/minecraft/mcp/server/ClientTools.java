@@ -369,8 +369,9 @@ final class ClientTools {
         Fit fit = near.isEmpty() ? fits.get(0) : near.get(0);
         ClientHello hello = fit.client().hello();
         ClientPairing.Decision decision = fit.decision();
+        String unheard = whoseAgentWasNotAsked(hello, decision, asked);
         boolean paired = decision.session() != null && BY_UUID.contains(decision.pairedBy())
-                && fit.on(wanted);
+                && fit.on(wanted) && unheard == null;
 
         List<String> reasons = new ArrayList<>();
         if (!hello.features().contains(ClientHello.FEATURE_ACT)) {
@@ -382,7 +383,7 @@ final class ClientTools {
             reasons.add(ClientError.CONTROL_DISABLED.wire() + ": " + CONTROL_IS_OFF);
         }
         if (!paired) {
-            reasons.add(whyNotPaired(asked, hello, decision));
+            reasons.add(whyNotPaired(asked, hello, decision, unheard));
         }
         String agent = paired ? decision.session()
                 : !wanted.isEmpty() ? wanted
@@ -409,8 +410,19 @@ final class ClientTools {
                 + why.substring(why.indexOf(": ") + 2);
     }
 
-    private static String whyNotPaired(
-            Asked asked, ClientHello hello, ClientPairing.Decision decision) {
+    private static String whoseAgentWasNotAsked(
+            ClientHello hello, ClientPairing.Decision decision, Asked asked) {
+        if (decision.session() == null
+                || isAt(hello, decision.session(), asked.sessions().get(decision.session()))) {
+            return null;
+        }
+        return asked.failures().keySet().stream()
+                .filter(name -> isAt(hello, name, asked.sessions().get(name)))
+                .findFirst().orElse(null);
+    }
+
+    private static String whyNotPaired(Asked asked, ClientHello hello,
+            ClientPairing.Decision decision, String unheard) {
         if (disallowed(hello)) {
             return ClientError.SERVER_NOT_ALLOWED.wire() + ": the game is on a server its mod does "
                     + "not allow. " + ADD_THE_SERVER;
@@ -424,6 +436,9 @@ final class ClientTools {
         } else if (!decision.ambiguous().isEmpty()) {
             why = "the agents of sessions " + decision.ambiguous() + " all have its player online, "
                     + "so which server it is on cannot be told.";
+        } else if (unheard != null) {
+            why = "the game is connected to the address of session '" + unheard + "', whose agent "
+                    + "could not be asked.";
         } else if (decision.session() != null) {
             why = "it plays on session '" + decision.session() + "', not on '" + asked.session()
                     + "'.";
@@ -448,7 +463,7 @@ final class ClientTools {
                             + "doing any of them again."
                     : " Nothing was pressed.");
         }
-        int done = act.results().size();
+        int done = Math.min(act.results().size(), plan.inputs().size());
         if (done == 0 && act.ticks() == 0 && !ABOUT_A_STEP.contains(failed.code())) {
             return said + " Nothing was pressed.";
         }

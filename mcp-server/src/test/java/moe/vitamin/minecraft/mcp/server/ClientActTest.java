@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -191,6 +192,28 @@ class ClientActTest {
     }
 
     @Test
+    void aNamesakeOnAnotherServerIsNotEnoughWhileTheServerItIsOnCannotBeAsked() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent game = agent();
+        StandInAgent lobby = agent();
+        start(server, "game", game, 25566);
+        start(server, "lobby", lobby);
+        lobby.broken = Set.of("state_query");
+
+        for (String session : new String[] {null, "game"}) {
+            String said = refusal(act(server, JUMP, null, session));
+            assertTrue(said.startsWith("not_paired: "), said);
+            assertTrue(said.contains("address of session 'lobby', whose agent"), said);
+        }
+        assertEquals(List.of(), mod.asked("/v1/act"));
+
+        lobby.broken = Set.of();
+        lobby.online = false;
+        assertEquals("game", text(act(server, JUMP)).path("session").asText());
+    }
+
+    @Test
     void whichOfSeveralClientsIsNeverGuessed() throws Exception {
         VitaminMcpServer server = server(true);
         StandInMod first = mod(StandInMod.FIRST);
@@ -235,6 +258,10 @@ class ClientActTest {
         failures.put(StandInMod.failure("cancelled", "The person pressed Esc.", "press", "press",
                 "press", "press", "press", "text", "press"), "cancelled: step 4 of 4 "
                 + "('close_menu') failed: The person pressed Esc. Steps 1 to 3 were done.");
+        failures.put(StandInMod.failure("timeout", "Too slow", "press", "press", "press", "press",
+                "press", "text", "press", "press", "press"), "timeout: step 4 of 4 "
+                + "('close_menu') failed: Too slow. Of this step, press key.keyboard.escape was "
+                + "already done. Steps 1 to 3 were done.");
 
         failures.forEach((failure, said) -> {
             mod.requests.clear();
@@ -537,10 +564,15 @@ class ClientActTest {
 
     private void start(VitaminMcpServer server, String name, StandInAgent agent)
             throws IOException {
+        start(server, name, agent, 25565);
+    }
+
+    private void start(VitaminMcpServer server, String name, StandInAgent agent, int port)
+            throws IOException {
         text(call(server, "session_start", MAPPER.createObjectNode()
                 .put("session", name)
                 .put("host", "127.0.0.1")
-                .put("port", 25565)
+                .put("port", port)
                 .put("mcpPort", agent.port())
                 .put("token", "agent-token")
                 .put("runnerJar", home.resolve("no-runner").toString())));
