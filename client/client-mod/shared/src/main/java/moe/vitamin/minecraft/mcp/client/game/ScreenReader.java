@@ -63,6 +63,7 @@ public final class ScreenReader {
 
     static final int SLOT_SIZE = 16;
 
+    private static final int LONGEST_REASON = 100_000;
     private static final String RENAMED = "class_";
     private static final Map<Class<?>, String> NAMES = Stream.of(
             named(AnvilScreen.class, "AnvilScreen"),
@@ -120,6 +121,10 @@ public final class ScreenReader {
         return screen.getName();
     }
 
+    static String line(Component text) {
+        return PlainText.line(text.getString(PlainText.LONGEST_READ));
+    }
+
     public static Integer hoveredSlot(Screen screen) {
         if (screen instanceof AbstractContainerScreen<?> container) {
             int number = number(container.getMenu(), ((ContainerScreenAccessor) container).vitaminmcp$hoveredSlot());
@@ -148,7 +153,7 @@ public final class ScreenReader {
 
     public static String disconnect(Screen screen) {
         return screen instanceof DisconnectedScreenAccessor disconnected
-                ? disconnected.vitaminmcp$details().reason().getString()
+                ? disconnected.vitaminmcp$details().reason().getString(LONGEST_REASON)
                 : null;
     }
 
@@ -166,7 +171,7 @@ public final class ScreenReader {
                 visibleSlots(screen, scale, slot -> item(slot.getItem(), tooltips, cut));
         return new ClientState.Screen(
                 type(screen.getClass()),
-                PlainText.line(screen.getTitle().getString()),
+                line(screen.getTitle()),
                 screen instanceof AbstractContainerScreen<?>,
                 slots.stream().limit(ClientState.MOST_SLOTS).toList(),
                 cut[0] || slots.size() > ClientState.MOST_SLOTS);
@@ -211,10 +216,10 @@ public final class ScreenReader {
         return new ClientState.Item(
                 BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
                 stack.getCount(),
-                PlainText.line(stack.getHoverName().getString()),
+                line(stack.getHoverName()),
                 tooltip.stream()
                         .limit(ClientState.MOST_TOOLTIP_LINES)
-                        .map(line -> PlainText.line(line.getString()))
+                        .map(ScreenReader::line)
                         .toList());
     }
 }

@@ -4,6 +4,8 @@ import java.util.regex.Pattern;
 
 public final class PlainText {
 
+    public static final int LONGEST_READ = 4_000;
+
     private static final int LONGEST_LINE = 200;
     private static final Pattern HIDDEN =
             Pattern.compile("\u00a7.?|[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", Pattern.DOTALL);

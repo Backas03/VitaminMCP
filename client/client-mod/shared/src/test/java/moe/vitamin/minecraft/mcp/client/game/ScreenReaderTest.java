@@ -3,13 +3,16 @@ package moe.vitamin.minecraft.mcp.client.game;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.IntStream;
+import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
 import net.minecraft.SharedConstants;
@@ -119,6 +122,28 @@ class ScreenReaderTest {
         ClientState.Screen cut = ScreenReader.read(container(menu), 2, stack -> lines, false);
         assertEquals(item, cut.slots().getFirst().item());
         assertTrue(cut.truncated());
+    }
+
+    @Test
+    void readsOnlyTheStartOfATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
+        Component endless = GameObjects.endlessText();
+        ItemStack buy = new ItemStack(Items.DIAMOND);
+        buy.set(DataComponents.CUSTOM_NAME, endless);
+        Menu menu = new Menu();
+        menu.add(new Slot(new SimpleContainer(buy), 0, 8, 18));
+        Screen shop = container(menu);
+        GameObjects.set(shop, "title", endless);
+        Screen kicked = GameObjects.withoutConstructor(DisconnectedScreen.class);
+        GameObjects.set(kicked, "details", new DisconnectionDetails(endless));
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            ClientState.Screen seen = ScreenReader.read(shop, 1, stack -> List.of(endless), false);
+            String shown = "a".repeat(200);
+            assertEquals(shown, seen.title());
+            assertEquals(shown, seen.slots().getFirst().item().name());
+            assertEquals(List.of(shown), seen.slots().getFirst().item().tooltip());
+            assertEquals("a".repeat(PlainText.LONGEST_READ), GameWindow.describe(shop));
+            assertEquals("a".repeat(100_000), ScreenReader.disconnect(kicked));
+        });
     }
 
     @Test

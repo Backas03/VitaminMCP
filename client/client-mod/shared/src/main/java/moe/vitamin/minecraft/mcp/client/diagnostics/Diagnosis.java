@@ -173,10 +173,11 @@ public final class Diagnosis {
     }
 
     private String reason(String shown) {
-        return shown.lines()
+        String start = shown.lines()
                 .limit(MOST_REASON_LINES)
-                .map(line -> PlainText.line(clean(PlainText.visible(line))))
+                .map(PlainText::visible)
                 .collect(Collectors.joining("\n"));
+        return clean(start).lines().map(PlainText::line).collect(Collectors.joining("\n"));
     }
 
     private String trace(Throwable thrown) {

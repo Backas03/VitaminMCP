@@ -24,6 +24,7 @@ import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
 import moe.vitamin.minecraft.mcp.client.capture.Check;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
+import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
@@ -305,7 +306,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     private static Check screenOpen(Sighting now, String wanted) {
         Screen screen = Minecraft.getInstance().screen;
-        return Conditions.screenOpen(screen == null ? null : screen.getTitle().getString(),
+        return Conditions.screenOpen(
+                screen == null ? null : screen.getTitle().getString(PlainText.LONGEST_READ),
                 GameWindow.loadingTerrain(screen), now.place().phase(), wanted);
     }
 

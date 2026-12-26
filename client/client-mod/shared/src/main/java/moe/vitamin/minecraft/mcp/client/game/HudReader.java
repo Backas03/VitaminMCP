@@ -2,7 +2,6 @@ package moe.vitamin.minecraft.mcp.client.game;
 
 import java.util.ArrayList;
 import java.util.List;
-import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.mixin.BossBarsAccessor;
 import moe.vitamin.minecraft.mcp.client.mixin.HudAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
@@ -47,7 +46,7 @@ final class HudReader {
     }
 
     private static String shown(Component text) {
-        String line = text == null ? "" : PlainText.line(text.getString());
+        String line = text == null ? "" : ScreenReader.line(text);
         return line.isEmpty() ? null : line;
     }
 
@@ -55,7 +54,7 @@ final class HudReader {
         List<ClientState.BossBar> bars = new ArrayList<>();
         int y = FIRST_BOSS_BAR;
         for (LerpingBossEvent bar : ((BossBarsAccessor) gui.getBossOverlay()).vitaminmcp$bars().values()) {
-            bars.add(new ClientState.BossBar(PlainText.line(bar.getName().getString()), bar.getProgress()));
+            bars.add(new ClientState.BossBar(ScreenReader.line(bar.getName()), bar.getProgress()));
             y += BOSS_BAR_HEIGHT;
             if (y >= height / 3) {
                 break;
@@ -74,15 +73,15 @@ final class HudReader {
         }
         NumberFormat numbers = shown.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
         return new ClientState.Sidebar(
-                PlainText.line(shown.getDisplayName().getString()),
+                ScreenReader.line(shown.getDisplayName()),
                 scoreboard.listPlayerScores(shown).stream()
                         .filter(score -> !score.isHidden())
                         .sorted(HudAccessor.vitaminmcp$scoreOrder())
                         .limit(MOST_SIDEBAR_LINES)
                         .map(score -> new ClientState.Line(
-                                PlainText.line(PlayerTeam.formatNameForTeam(
-                                        scoreboard.getPlayersTeam(score.owner()), score.ownerName()).getString()),
-                                PlainText.line(score.formatValue(numbers).getString())))
+                                ScreenReader.line(PlayerTeam.formatNameForTeam(
+                                        scoreboard.getPlayersTeam(score.owner()), score.ownerName())),
+                                ScreenReader.line(score.formatValue(numbers))))
                         .toList());
     }
 }
