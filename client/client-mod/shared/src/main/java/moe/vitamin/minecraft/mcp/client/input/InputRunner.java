@@ -1,130 +1,207 @@
 package moe.vitamin.minecraft.mcp.client.input;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
+import moe.vitamin.minecraft.mcp.contract.client.ActStepResult;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 
 public final class InputRunner {
 
-    private final InputSink sink;
-    private final AtomicReference<Run> current = new AtomicReference<>();
-    private final Set<String> held = new LinkedHashSet<>();
+    private static final int LIMIT_SECONDS = ActRequest.MAX_MILLIS / 1000;
 
-    public InputRunner(InputSink sink) {
-        this.sink = sink;
+    private final Hands hands;
+    private final LongSupplier nanos;
+    private final Lease lease;
+
+    private Run current;
+
+    public InputRunner(Hands hands, LongSupplier nanos) {
+        this.hands = hands;
+        this.nanos = nanos;
+        this.lease = new Lease(nanos);
     }
 
-    public CompletableFuture<Integer> submit(InputScript script) {
-        Run run = new Run(script);
-        if (!current.compareAndSet(null, run)) {
-            throw Refusal.conflict("busy", "another input request is still running");
-        }
-        return run.result;
+    public synchronized CompletableFuture<RunReport> submit(InputOrder order) {
+        lease.take(order.holder(), order.arrivedAt() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS));
+        current = new Run(order);
+        return current.result;
     }
 
-    public boolean running() {
-        return current.get() != null;
+    public CompletableFuture<?> release(String holder) {
+        return end(holder, "The caller let go of the controls.");
     }
 
-    public void tick() {
-        Run run = current.get();
-        if (run == null) {
-            return;
-        }
-        RuntimeException failure = null;
-        try {
-            if (!run.result.isDone() && !advance(run)) {
-                return;
-            }
-        } catch (RuntimeException thrown) {
-            failure = thrown;
-        }
-        try {
-            releaseAll();
-        } catch (RuntimeException thrown) {
-            failure = failure == null ? thrown : failure;
-        }
-        current.set(null);
-        if (failure == null) {
-            run.result.complete(run.tick);
-        } else {
-            run.result.completeExceptionally(failure instanceof Refusal
-                    ? failure
-                    : Refusal.conflict("input_failed", run.position() + ": " + failure));
-        }
-    }
-
-    private boolean advance(Run run) {
-        if (run.next == 0) {
-            checkKeys(run.steps);
-        } else if (++run.tick < run.resumeAt) {
+    public synchronized boolean escape() {
+        String holder = lease.holder();
+        if (holder == null) {
             return false;
         }
-        while (run.next < run.steps.size()) {
-            switch (run.steps.get(run.next++)) {
-                case InputStep.Down down -> press(down.key());
-                case InputStep.Up up -> release(up.key());
-                case InputStep.Move move -> sink.cursor(move.x(), move.y());
-                case InputStep.Text text -> text.text().codePoints()
-                        .forEach(codePoint -> sink.character(codePoint, Modifiers.of(held)));
-                case InputStep.Wait wait -> {
-                    run.resumeAt = run.tick + wait.ticks();
-                    return false;
-                }
-            }
-        }
+        end(holder, "The person at the game pressed Esc to stop this. Do not go on unless they ask you to.");
         return true;
     }
 
-    private void checkKeys(List<InputStep> steps) {
-        for (InputStep step : steps) {
-            if (step instanceof InputStep.Down down && !sink.knows(down.key())) {
-                throw Refusal.badRequest("unknown key: " + down.key());
-            }
+    private synchronized CompletableFuture<?> end(String holder, String why) {
+        if (!lease.end(holder)) {
+            return CompletableFuture.completedFuture(null);
         }
+        if (current.stop == null) {
+            current.stop = new Refusal(ClientError.CANCELLED, why);
+        }
+        return current.result;
     }
 
-    private void press(String key) {
-        held.add(key);
-        sink.key(key, true, Modifiers.of(held));
+    public synchronized boolean held() {
+        return lease.holder() != null;
     }
 
-    private void release(String key) {
-        held.remove(key);
-        sink.key(key, false, Modifiers.of(held));
+    public boolean running() {
+        return current() != null;
     }
 
-    private void releaseAll() {
-        RuntimeException failure = null;
-        for (String key : new ArrayList<>(held).reversed()) {
+    private synchronized Run current() {
+        return current;
+    }
+
+    public void frame() {
+        advance(false);
+    }
+
+    public void tick() {
+        advance(true);
+    }
+
+    private void advance(boolean tick) {
+        Run run = current();
+        if (run == null) {
+            return;
+        }
+        Throwable failure;
+        try {
+            failure = run.stopped();
+            if (failure == null && !run.result.isDone() && !(tick && run.finished())) {
+                return;
+            }
+        } catch (CompletionException wrapped) {
+            failure = wrapped.getCause();
+        } catch (RuntimeException | LinkageError thrown) {
+            failure = thrown;
+        }
+        failure = run.letGo(failure);
+        RunReport report = run.report(failure);
+        synchronized (this) {
+            lease.ran(run.order.holdMillis());
+            current = null;
+        }
+        run.result.complete(report);
+    }
+
+    private final class Run {
+        private final InputOrder order;
+        private final CompletableFuture<RunReport> result = new CompletableFuture<>();
+        private final List<ActStepResult> results = new ArrayList<>();
+        private volatile Refusal stop;
+        private CompletableFuture<Boolean> sync;
+        private boolean synced;
+        private InputSteps steps;
+        private InputSteps.Action action;
+
+        private Run(InputOrder order) {
+            this.order = order;
+        }
+
+        private Refusal stopped() {
+            if (stop != null) {
+                return stop;
+            }
+            if (nanos.getAsLong() - order.arrivedAt() >= TimeUnit.SECONDS.toNanos(LIMIT_SECONDS)) {
+                return new Refusal(ClientError.TIMEOUT,
+                        "The steps did not finish within " + LIMIT_SECONDS + " seconds. The game was " + position()
+                                + ".");
+            }
+            return order.guard().get();
+        }
+
+        private boolean finished() {
+            if (steps == null) {
+                if (caughtUp()) {
+                    InputSteps started = new InputSteps(hands, order);
+                    steps = started;
+                    hands.take(order.holder());
+                }
+                return false;
+            }
+            steps.tick();
+            while (results.size() < order.steps().size()) {
+                if (action == null) {
+                    action = steps.start(order.steps().get(results.size()));
+                }
+                if (!action.advance()) {
+                    return false;
+                }
+                results.add(action.result());
+                action = null;
+            }
+            return true;
+        }
+
+        private boolean caughtUp() {
+            if (order.sync() == null) {
+                return true;
+            }
+            if (sync == null) {
+                sync = order.sync().get();
+            }
+            if (!sync.isDone()) {
+                return false;
+            }
+            synced = sync.join();
+            return hands.ready();
+        }
+
+        private Throwable letGo(Throwable failure) {
+            if (steps == null) {
+                return failure;
+            }
+            Throwable first = failure;
+            for (Runnable last : List.<Runnable>of(steps::releaseAll, hands::giveBack)) {
+                try {
+                    last.run();
+                } catch (RuntimeException | LinkageError thrown) {
+                    first = first == null ? thrown : first;
+                }
+            }
+            return first;
+        }
+
+        private RunReport report(Throwable failure) {
+            return new RunReport(
+                    steps == null ? 0 : steps.ticks(), synced, screen(), List.copyOf(results), position(), failure);
+        }
+
+        private String screen() {
             try {
-                release(key);
-            } catch (RuntimeException thrown) {
-                failure = thrown;
+                return hands.screenTitle();
+            } catch (RuntimeException | LinkageError brokenScreen) {
+                return null;
             }
-        }
-        if (failure != null) {
-            throw failure;
-        }
-    }
-
-    private static final class Run {
-        private final List<InputStep> steps;
-        private final CompletableFuture<Integer> result = new CompletableFuture<>();
-        private int next;
-        private int tick;
-        private int resumeAt;
-
-        private Run(InputScript script) {
-            this.steps = script.steps();
         }
 
         private String position() {
-            return next == 0 ? "before the first step" : steps.get(next - 1).toString();
+            if (steps == null) {
+                return "waiting for the server before the first step";
+            }
+            if (results.size() == order.steps().size()) {
+                return "past the last step";
+            }
+            ActStep step = order.steps().get(results.size());
+            return "at step " + results.size() + " (" + step.type() + ")";
         }
     }
 }

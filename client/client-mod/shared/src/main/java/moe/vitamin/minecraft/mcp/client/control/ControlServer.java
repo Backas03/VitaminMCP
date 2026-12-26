@@ -34,6 +34,7 @@ public final class ControlServer {
     private static final byte[] LOOPBACK = {127, 0, 0, 1};
     private static final int MILLIS_PER_TICK = 50;
     private static final String QUIT = "POST /harness/quit";
+    private static final String ACT = "POST " + ClientWire.ACT;
     private static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
 
     private final String token;
@@ -90,12 +91,12 @@ public final class ControlServer {
                         ? harness(route, exchange)
                         : answer(route, exchange)));
             } catch (Refusal refusal) {
-                reply(exchange, refusal.status(), error(refusal.code(), refusal.getMessage()));
+                reply(exchange, refusal.status(), error(route, refusal));
                 return;
             } catch (RuntimeException failure) {
                 LOGGER.error("{} failed", route, failure);
-                reply(exchange, ClientError.INTERNAL.status(), error(ClientError.INTERNAL.wire(),
-                        "The mod failed: " + game.inOneLine(failure.toString()) + ". The game log has the details."));
+                reply(exchange, ClientError.INTERNAL.status(), error(route, new Refusal(ClientError.INTERNAL,
+                        "The mod failed: " + game.inOneLine(failure.toString()) + ". The game log has the details.")));
                 return;
             }
             if (harness && route.equals(QUIT)) {
@@ -115,9 +116,15 @@ public final class ControlServer {
             case "GET " + ClientWire.DIAGNOSTICS ->
                     game.diagnose(QueryParameters.diagnostics(exchange.getRequestURI().getRawQuery()));
             case "POST " + ClientWire.WAIT -> game.await(WaitBody.parse(body(exchange)));
+            case ACT -> game.act(ActBody.request(body(exchange)));
+            case "DELETE " + ClientWire.ACT -> {
+                game.release(ActBody.release(body(exchange)));
+                yield new JsonObject();
+            }
             default -> throw new Refusal(ClientError.NOT_FOUND, "There is no " + route + ". This mod answers GET "
                     + ClientWire.HELLO + ", POST " + ClientWire.SCREENSHOT + ", GET " + ClientWire.STATE + ", GET "
-                    + ClientWire.DIAGNOSTICS + " and POST " + ClientWire.WAIT + ".");
+                    + ClientWire.DIAGNOSTICS + ", POST " + ClientWire.WAIT + ", " + ACT + " and DELETE " + ClientWire.ACT
+                    + ".");
         };
     }
 
@@ -183,10 +190,13 @@ public final class ControlServer {
         return json;
     }
 
-    private static byte[] error(String code, String message) {
+    private static byte[] error(String route, Refusal refusal) {
+        if (route.equals(ACT)) {
+            return JSON.toJson(refusal.progress()).getBytes(StandardCharsets.UTF_8);
+        }
         JsonObject json = new JsonObject();
-        json.addProperty("error", code);
-        json.addProperty("message", message);
+        json.addProperty("error", refusal.code());
+        json.addProperty("message", refusal.getMessage());
         return JSON.toJson(json).getBytes(StandardCharsets.UTF_8);
     }
 

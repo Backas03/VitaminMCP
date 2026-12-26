@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -13,6 +14,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
+import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
@@ -57,15 +62,39 @@ class WireFixturesTest {
             JsonObject json = new JsonObject();
             json.addProperty("error", refusal.code());
             json.addProperty("message", refusal.getMessage());
+            if (name.startsWith("error-act-")) {
+                return JSON.toJsonTree(refusal.after(error.get("ticks").getAsInt(),
+                        JSON.fromJson(written, ActFailure.class).results()).progress());
+            }
             return json;
+        }
+        if (name.equals("act-release-request.json")) {
+            return JSON.toJsonTree(ActBody.release(written.toString()));
+        }
+        if (name.startsWith("act-") && name.endsWith("request.json")) {
+            return withTypes(ActBody.request(written.toString()));
         }
         Class<?> type = name.startsWith("hello-") ? ClientHello.class
                 : name.startsWith("state-") ? ClientState.class
                 : name.startsWith("diagnostics-") ? ClientDiagnostics.class
+                : name.startsWith("act-") ? ActResult.class
                 : name.startsWith("screenshot-")
                         ? name.endsWith("request.json") ? ScreenshotRequest.class : Screenshot.class
                 : name.endsWith("request.json") ? WaitRequest.class : WaitReply.class;
         return JSON.toJsonTree(JSON.fromJson(written, type));
+    }
+
+    private static JsonObject withTypes(ActRequest request) {
+        JsonArray steps = new JsonArray();
+        for (ActStep step : request.steps()) {
+            JsonObject typed = new JsonObject();
+            typed.addProperty("type", step.type());
+            JSON.toJsonTree(step).getAsJsonObject().asMap().forEach(typed::add);
+            steps.add(typed);
+        }
+        JsonObject json = JSON.toJsonTree(request).getAsJsonObject();
+        json.add("steps", steps);
+        return json;
     }
 
     static JsonElement read(String name) throws IOException {

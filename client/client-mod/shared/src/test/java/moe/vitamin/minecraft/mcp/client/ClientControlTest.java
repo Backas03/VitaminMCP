@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.common.net.InetAddresses;
@@ -12,6 +13,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -20,11 +22,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -35,6 +40,9 @@ import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.client.input.InputRunner;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -63,6 +71,8 @@ import org.slf4j.LoggerFactory;
 class ClientControlTest {
 
     private static final Gson JSON = new Gson();
+    private static final String ENDED = "f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20";
+    private static final String HOLDER = "0a4c8a52-61cb-4a53-9d5c-3f1f2f6f4b11";
 
     @AfterEach
     void stopListening() {
@@ -89,11 +99,12 @@ class ClientControlTest {
         assertEquals(200, answer.statusCode());
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
-                handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait"),
-                ClientPhase.TITLE.wire(), 0, null, null, false), hello);
+                handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait",
+                "act"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
 
         for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},
-                {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"}}) {
+                {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"},
+                {"POST", ClientWire.ACT, act(ENDED, 0)}}) {
             HttpResponse<String> refused = send(handshake, request[0], request[1], request[2]);
             assertEquals(403, refused.statusCode(), request[1]);
             JsonObject error = JSON.fromJson(refused.body(), JsonObject.class);
@@ -108,6 +119,96 @@ class ClientControlTest {
 
         assertEquals(404, send(handshake, "GET", "/harness/state", "").statusCode());
         assertNull(ClientControl.active().state().screen());
+    }
+
+    @Test
+    void aReleaseWorksOnAnyServerAndWithControlOff() throws Exception {
+        List<ClientHandshake> before = ClientHandshake.readAll();
+        ClientControl.start(false);
+        List<ClientHandshake> added = new ArrayList<>(ClientHandshake.readAll());
+        added.removeAll(before);
+        HttpResponse<String> answer = send(
+                added.getFirst(), "DELETE", ClientWire.ACT, "{\"holder\":\"" + ENDED + "\"}");
+        assertEquals(200, answer.statusCode());
+        assertEquals("{}", answer.body());
+        assertFalse(ClientControl.active().dropsHumanInput());
+        assertFalse(ClientControl.active().dropsKey(256, 1));
+    }
+
+    @Test
+    void actsOnlyInTheVisitTheRequestNames() {
+        ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+        assertNull(ClientControl.elsewhere(new Place(ClientPhase.PLAY, 2, null, null, null), request));
+        for (Place place : List.of(new Place(ClientPhase.PLAY, 3, null, null, null),
+                new Place(ClientPhase.CONFIGURATION, 2, null, null, null), Place.STARTING)) {
+            assertEquals("cancelled", ClientControl.elsewhere(place, request).code());
+        }
+    }
+
+    @Test
+    void checksControlThenTheVisitThenWhoHoldsIt(@TempDir Path folder) throws Exception {
+        List<ClientHandshake> before = ClientHandshake.readAll();
+        ClientControl.start(false);
+        List<ClientHandshake> added = new ArrayList<>(ClientHandshake.readAll());
+        added.removeAll(before);
+        ClientHandshake handshake = added.getFirst();
+        ClientControl control = ClientControl.active();
+        InetSocketAddress server = new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
+        Path servers = Files.writeString(folder.resolve(ModConfig.FILE_NAME), "allowed-servers=192.0.2.7\n");
+        hidden(control, "place").set(control, new Place(ClientPhase.PLAY, 2, "192.0.2.7",
+                new ServerAccess(servers, name -> List.of(), Runnable::run).enter(server, server), null));
+        Path config = FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME);
+        String kept = Files.readString(config);
+        InputRunner input = (InputRunner) hidden(control, "input").get(control);
+        try {
+            HttpResponse<String> disabled = send(handshake, "POST", ClientWire.ACT, act(ENDED, 7));
+            assertEquals(403, disabled.statusCode());
+            assertTrue(disabled.body().contains("control_disabled"), disabled.body());
+            assertTrue(disabled.body().contains(ModConfig.FILE_NAME), disabled.body());
+
+            Files.writeString(config, "allowed-servers=localhost\ncontrol=true\n");
+            HttpResponse<String> moved = send(handshake, "POST", ClientWire.ACT, act(ENDED, 1));
+            assertEquals(409, moved.statusCode());
+            assertTrue(moved.body().contains("cancelled"), moved.body());
+            assertFalse(input.held());
+
+            CompletableFuture<HttpResponse<String>> first = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return send(handshake, "POST", ClientWire.ACT, act(HOLDER, 2));
+                } catch (IOException | InterruptedException failure) {
+                    throw new IllegalStateException(failure);
+                }
+            });
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+                while (!input.held()) {
+                    Thread.onSpinWait();
+                }
+            });
+            HttpResponse<String> busy = send(handshake, "POST", ClientWire.ACT, act(ENDED, 2));
+            assertTrue(busy.body().contains("\"busy\""), busy.body());
+            assertFalse(busy.body().contains(HOLDER), busy.body());
+            assertFalse(control.dropsHumanInput());
+
+            assertTrue(control.dropsKey(256, 1));
+            input.frame();
+            JsonObject stopped = JSON.fromJson(first.get(20, TimeUnit.SECONDS).body(), JsonObject.class);
+            assertEquals("cancelled", stopped.get("error").getAsString());
+            assertEquals(0, stopped.get("ticks").getAsInt());
+            assertFalse(input.held());
+            assertTrue(send(handshake, "POST", ClientWire.ACT, act(HOLDER, 2)).body().contains("cancelled"));
+        } finally {
+            Files.writeString(config, kept);
+        }
+    }
+
+    private static Field hidden(ClientControl control, String name) throws NoSuchFieldException {
+        Field field = control.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static String act(String holder, long visit) {
+        return "{\"holder\":\"" + holder + "\",\"visit\":" + visit + ",\"steps\":[{\"type\":\"wait\",\"ticks\":1}]}";
     }
 
     @Test

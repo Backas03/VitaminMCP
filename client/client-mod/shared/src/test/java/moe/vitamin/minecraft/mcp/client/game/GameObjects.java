@@ -25,7 +25,11 @@ final class GameObjects {
     }
 
     static void set(Object target, String name, Object value) throws ReflectiveOperationException {
-        Field field = field(target.getClass(), name);
+        set(target.getClass(), target, name, value);
+    }
+
+    static void set(Class<?> type, Object target, String name, Object value) throws ReflectiveOperationException {
+        Field field = field(type, name);
         field.setAccessible(true);
         field.set(target, value);
     }

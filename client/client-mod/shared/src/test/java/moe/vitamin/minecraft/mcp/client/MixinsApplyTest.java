@@ -14,27 +14,39 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import moe.vitamin.minecraft.mcp.client.game.DialedConnection;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.ResourceLoadStateTracker;
+import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.components.BossHealthOverlay;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.MultiLineEditBox;
+import net.minecraft.client.gui.components.MultilineTextField;
 import net.minecraft.client.gui.font.FontManager;
 import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.gui.screens.inventory.BookEditScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
+import net.minecraft.client.gui.screens.recipebook.RecipeBookPage;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.prediction.BlockStatePredictionHandler;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.network.Connection;
@@ -51,7 +63,7 @@ class MixinsApplyTest {
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
-                Font.class, ModelManager.class)) {
+                Font.class, ModelManager.class, KeyboardHandler.class)) {
             for (Method method : target.getDeclaredMethods()) {
                 String name = method.getName();
                 if (name.startsWith("handler$") && name.contains(PREFIX)) {
@@ -59,12 +71,17 @@ class MixinsApplyTest {
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("connecting", "dropForeignMove", "fontLookedUp", "fontsReplaced",
+        Set<String> expected = new TreeSet<>(Set.of("connecting", "copyOwn", "dropForeignButton",
+                "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
+                "keepTheLook", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
                 "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle", "opened",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
                 "staysActive", "takeOwnPong", "tick"));
         if (!System.getProperty("client.minecraft.version").equals("1.21.1")) {
             expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
+        }
+        if (System.getProperty("client.minecraft.version").equals("26.1.2")) {
+            expected.add("dropForeignPreedit");
         }
         assertEquals(expected, found);
     }
@@ -103,6 +120,30 @@ class MixinsApplyTest {
         assertTrue(implementsInvoker(DisconnectedScreen.class, "DisconnectedScreenAccessor"));
         assertTrue(implementsInvoker(BossHealthOverlay.class, "BossBarsAccessor"));
         assertTrue(implementsInvoker(Gui.class, "HudAccessor"));
+    }
+
+    @Test
+    void whatControllingNeedsCanBeRead() {
+        for (Map.Entry<Class<?>, String> hidden : Map.<Class<?>, String>ofEntries(
+                Map.entry(KeyMapping.class, "KeyRoutesAccessor"),
+                Map.entry(ToggleKeyMapping.class, "ToggleKeyAccessor"),
+                Map.entry(Minecraft.class, "ClickLockAccessor"),
+                Map.entry(ClientLevel.class, "PredictionsAccessor"),
+                Map.entry(BlockStatePredictionHandler.class, "PredictedBlocksAccessor"),
+                Map.entry(LocalPlayer.class, "SentLookAccessor"),
+                Map.entry(EditBox.class, "EditBoxAccessor"),
+                Map.entry(MultiLineEditBox.class, "MultiLineEditBoxAccessor"),
+                Map.entry(MultilineTextField.class, "MultilineTextFieldAccessor"),
+                Map.entry(AbstractSignEditScreen.class, "SignEditAccessor"),
+                Map.entry(RecipeBookComponent.class, "RecipeSearchAccessor"),
+                Map.entry(RecipeBookPage.class, "RecipeChoicesAccessor"),
+                Map.entry(CreativeModeInventoryScreen.class, "CreativeSearchAccessor")).entrySet()) {
+            assertTrue(implementsInvoker(hidden.getKey(), hidden.getValue()), hidden.getValue());
+        }
+        assertEquals(System.getProperty("client.minecraft.version").equals("1.21.1"),
+                implementsInvoker(BookEditScreen.class, "BookEditAccessor"));
+        assertEquals(System.getProperty("client.minecraft.version").equals("26.1.2"),
+                implementsInvoker(Minecraft.class, "PickInvoker"));
     }
 
     private static ChannelFuture dial(InetSocketAddress address, Connection connection)

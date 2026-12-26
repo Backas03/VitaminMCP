@@ -12,4 +12,7 @@ public interface MouseHandlerInvoker {
 
     @Invoker("onMove")
     void vitaminmcp$onMove(long window, double x, double y);
+
+    @Invoker("onScroll")
+    void vitaminmcp$onScroll(long window, double horizontal, double vertical);
 }

@@ -25,6 +25,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
+import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
+import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
+import moe.vitamin.minecraft.mcp.contract.client.ActResult;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
@@ -190,6 +196,60 @@ class ControlServerTest {
             assertEquals("bad_request", response.error(), body);
         }
         assertNull(game.condition);
+    }
+
+    @Test
+    void actsExactlyAsAgreed() throws IOException {
+        for (String name : List.of("act-break", "act-every-target")) {
+            JsonElement fixture = WireFixturesTest.read(name + ".json");
+            game.done = JSON.fromJson(fixture, ActResult.class);
+            Response response = authorized("POST", ClientWire.ACT, WireFixturesTest.read("act-break-request.json")
+                    .toString());
+            assertEquals(200, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+            assertEquals(new ActRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3, null, null, List.of(
+                    new ActStep.LookBlock("0 151 2", null),
+                    new ActStep.Press("key.attack", 600, List.of(), "broken", ActExpect.ofBlock("0 151 2", null)))),
+                    game.toDo);
+        }
+    }
+
+    @Test
+    void tellsHowFarAFailedActCame() throws IOException {
+        String request = WireFixturesTest.read("act-break-request.json").toString();
+        for (String name : List.of("error-act-busy", "error-act-out-of-reach")) {
+            JsonObject fixture = WireFixturesTest.read(name + ".json").getAsJsonObject();
+            ActFailure expected = JSON.fromJson(fixture, ActFailure.class);
+            game.refusal = new Refusal(ClientError.of(expected.error()).orElseThrow(), expected.message())
+                    .after(expected.ticks(), expected.results());
+            Response response = authorized("POST", ClientWire.ACT, request);
+            assertEquals(409, response.status);
+            assertEquals(fixture.toString(), response.json().toString(), name);
+        }
+        game.refusal = null;
+        game.failure = new IllegalStateException("secret");
+        assertEquals("{\"error\":\"internal\",\"message\":\"The mod failed: java.lang.IllegalStateException: ~. "
+                + "The game log has the details.\",\"ticks\":0,\"results\":[]}",
+                authorized("POST", ClientWire.ACT, request).body);
+        Response malformed = authorized("POST", ClientWire.ACT, "{}");
+        assertEquals(400, malformed.status);
+        assertEquals("[]", malformed.json().get("results").toString());
+        assertEquals(0, malformed.json().get("ticks").getAsInt());
+    }
+
+    @Test
+    void releasesAHolder() throws IOException {
+        Response response = authorized("DELETE", ClientWire.ACT,
+                WireFixturesTest.read("act-release-request.json").toString());
+        assertEquals(200, response.status);
+        assertEquals("{}", response.body);
+        assertEquals("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", game.released.holder());
+        game.released = null;
+        for (String body : List.of("", "{}", "{\"holder\":1}", "{\"holder\":\"me\"}",
+                "{\"holder\":\"f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20\",\"why\":\"x\"}")) {
+            assertEquals(400, authorized("DELETE", ClientWire.ACT, body).status, body);
+        }
+        assertNull(game.released);
     }
 
     @Test
@@ -407,12 +467,13 @@ class ControlServerTest {
     void doesNotKnowOtherRoutes() throws IOException {
         restart(true);
         for (String path : List.of("/", "/state", "/input", "/quit", "/capture?name=01-a", "/v1/state",
-                "/v1/diagnostics", "/v1/act", "/harness/capture", "/harness/quit/")) {
+                "/v1/diagnostics", "/v1/acts", "/harness/capture", "/harness/quit/")) {
             assertEquals(404, authorized("POST", path, "").status, path);
         }
         assertEquals(404, authorized("GET", "/harness/quit", "").status);
         assertEquals(404, authorized("POST", ClientWire.HELLO, "").status);
         assertEquals(404, authorized("GET", ClientWire.WAIT, "").status);
+        assertEquals(404, authorized("GET", ClientWire.ACT, "").status);
         assertEquals(1, game.quit.getCount());
     }
 
@@ -502,6 +563,9 @@ class ControlServerTest {
         private volatile DiagnosticsQuery asked;
         private volatile WaitReply waited;
         private volatile WaitRequest condition;
+        private volatile ActRequest toDo;
+        private volatile ActResult done;
+        private volatile ActRelease released;
 
         @Override
         public void authenticated() {
@@ -546,6 +610,23 @@ class ControlServerTest {
         public WaitReply await(WaitRequest request) {
             condition = request;
             return waited;
+        }
+
+        @Override
+        public ActResult act(ActRequest request) {
+            toDo = request;
+            if (refusal != null) {
+                throw refusal;
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            return done;
+        }
+
+        @Override
+        public void release(ActRelease request) {
+            released = request;
         }
 
         @Override

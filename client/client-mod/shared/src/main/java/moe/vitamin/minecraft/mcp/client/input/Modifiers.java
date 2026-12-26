@@ -3,7 +3,7 @@ package moe.vitamin.minecraft.mcp.client.input;
 import java.util.Collection;
 import java.util.Map;
 
-final class Modifiers {
+public final class Modifiers {
 
     private static final Map<String, String> KEYS = Map.of(
             "shift", "key.keyboard.left.shift",
@@ -23,7 +23,7 @@ final class Modifiers {
     private Modifiers() {
     }
 
-    static String keyFor(String modifier) {
+    public static String keyFor(String modifier) {
         return KEYS.get(modifier);
     }
 
