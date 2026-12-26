@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
 final class FakeMcp implements Mcp {
@@ -24,9 +25,11 @@ final class FakeMcp implements Mcp {
     private final Function<String, Seen> pairing;
     Function<String, Object> clients = session -> List.of();
     Function<String, Boolean> command = line -> true;
+    Function<String, String> clientsNote = session -> null;
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
     boolean synced = true;
+    Supplier<String> unasked = () -> null;
     BooleanSupplier settled = () -> true;
     String refusal;
     private int sequence;
@@ -46,8 +49,15 @@ final class FakeMcp implements Mcp {
         calls.add(tool);
         String session = (String) arguments.get("session");
         return switch (tool) {
-            case "session_start" -> text(Map.of("session", session, "clients", clients.apply(session),
-                    "bots", Map.of("available", false)));
+            case "session_start" -> {
+                Map<String, Object> started = new LinkedHashMap<>(Map.of("session", session,
+                        "clients", clients.apply(session), "bots", Map.of("available", false)));
+                String note = clientsNote.apply(session);
+                if (note != null) {
+                    started.put("clientsNote", note);
+                }
+                yield text(started);
+            }
             case "command_exec" -> {
                 commands.add((String) arguments.get("command"));
                 yield text(Map.of("dispatched", command.apply((String) arguments.get("command")),
@@ -73,7 +83,10 @@ final class FakeMcp implements Mcp {
             Screens.save(seen.picture(), file);
             Map<String, Object> facts = new LinkedHashMap<>();
             facts.put("client", seen.instanceId());
-            facts.put("session", session);
+            facts.put("session", session != null ? session : unasked.get());
+            if (seen.phase().equals("configuration")) {
+                facts.put("screen", FakeClient.PACK_PROMPT);
+            }
             facts.put("pairedBy", seen.pairedBy());
             facts.put("phase", seen.phase());
             facts.put("synced", seen.phase().equals("play") && synced);

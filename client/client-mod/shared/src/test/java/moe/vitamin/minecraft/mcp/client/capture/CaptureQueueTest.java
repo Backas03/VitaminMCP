@@ -237,6 +237,35 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     }
 
     @Test
+    void numbersThePictureLikeTheFrameItShows() throws Exception {
+        Whereabouts<FakeWire> whereabouts =
+                new Whereabouts<>(new ServerAccess(CONFIG, name -> List.of(), Runnable::run));
+        whereabouts.connecting("localhost", 25565);
+        FakeWire proxy = new FakeWire(SERVER, SERVER);
+        whereabouts.opened(proxy);
+        CompletableFuture<Screenshot> shot = answeredRequest(10_000);
+        frames(2, SESSION, world(true), whereabouts.look(Place.ScreenKind.OTHER, true, false));
+
+        proxy.phase = ClientPhase.CONFIGURATION;
+        frames(1, null, menu(), whereabouts.look(Place.ScreenKind.CONNECTING, false, false));
+        proxy.phase = ClientPhase.PLAY;
+        proxy.play = new Object();
+        Place moved = whereabouts.look(Place.ScreenKind.OTHER, true, false);
+        frames(1, proxy.play, world(true), moved);
+        assertFalse(shot.isDone());
+        queue.answered(pings.getLast());
+        frames(3, proxy.play, world(true), moved);
+        assertEquals(3, shot.get().visit());
+        assertEquals("play", shot.get().phase());
+
+        CompletableFuture<Screenshot> kicked = queue.request(10_000);
+        proxy.open = false;
+        frames(3, null, menu(), whereabouts.look(Place.ScreenKind.DISCONNECTED, false, false));
+        assertEquals(3, kicked.get().visit());
+        assertEquals("disconnected", kicked.get().phase());
+    }
+
+    @Test
     void refusesAMinimizedWindow() {
         CompletableFuture<Screenshot> shot = queue.request(10_000);
         frames(1, null, new GameState(false, null, false, true, false, false, null, 0, "gpu"), DISCONNECTED);
@@ -368,6 +397,6 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     private static Place place(ClientPhase phase, boolean allowed) {
         ServerAccess access = new ServerAccess(CONFIG, name -> List.of(), Runnable::run);
         InetSocketAddress server = allowed ? SERVER : OTHER_SERVER;
-        return new Place(phase, "localhost", access.enter(server, server), null);
+        return new Place(phase, 3, "localhost", access.enter(server, server), null);
     }
 }

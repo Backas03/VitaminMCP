@@ -7,6 +7,15 @@ final class Await {
 
     private static final long POLL_MILLIS = 50;
 
+    static final class TimedOut extends SmokeException {
+
+        private static final long serialVersionUID = 1L;
+
+        private TimedOut(String message) {
+            super(message);
+        }
+    }
+
     private Await() {
     }
 
@@ -18,7 +27,7 @@ final class Await {
                 return value;
             }
             if (System.nanoTime() - deadline >= 0) {
-                throw new SmokeException("timed out after " + timeout.toSeconds() + "s waiting for " + what);
+                throw new TimedOut("timed out after " + timeout.toSeconds() + "s waiting for " + what);
             }
             try {
                 Thread.sleep(POLL_MILLIS);

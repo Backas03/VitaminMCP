@@ -4,7 +4,7 @@ import java.net.InetSocketAddress;
 
 public final class Visit {
 
-    public enum Access { ALLOWED, NOT_LISTED, LOOKING_UP, NAME_UNKNOWN, RELAYED }
+    public enum Access { ALLOWED, NOT_LISTED, LOOKING_UP, NAME_UNKNOWN, LIST_UNREADABLE, RELAYED }
 
     private final InetSocketAddress dialed;
     private final InetSocketAddress remote;

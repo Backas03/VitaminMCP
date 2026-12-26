@@ -1,0 +1,6 @@
+{
+  "required": true,
+  "package": "moe.vitamin.minecraft.mcp.client.mixin",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": []
+}

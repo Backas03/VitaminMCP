@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.access;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 
@@ -15,6 +16,8 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
 
         ClientPhase phase();
 
+        Object play();
+
         InetSocketAddress dialed();
 
         SocketAddress remote();
@@ -23,6 +26,7 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
     }
 
     private final ServerAccess access;
+    private final AtomicLong visits = new AtomicLong();
 
     private volatile String typed;
     private volatile Link<W> current;
@@ -32,12 +36,17 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
     }
 
     public void connecting(String host, int port) {
+        visits.incrementAndGet();
         typed = Place.typed(host, port);
         current = null;
     }
 
     public void opened(W wire) {
-        current = new Link<>(wire, typed);
+        String address = typed;
+        if (address == null) {
+            visits.incrementAndGet();
+        }
+        current = new Link<>(wire, address);
         typed = null;
     }
 
@@ -60,17 +69,30 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
             current = null;
             link = null;
         }
-        return Place.of(screen, inWorld, integratedServer, link == null ? null : link.describe());
+        if (link != null && link.entersPlay()) {
+            visits.incrementAndGet();
+        }
+        return Place.of(screen, inWorld, integratedServer, visits.get(), link == null ? null : link.describe());
     }
 
     private static final class Link<W extends Wire> {
         private final W wire;
         private final String typed;
         private volatile Visit visit;
+        private Object play;
 
         private Link(W wire, String typed) {
             this.wire = wire;
             this.typed = typed;
+        }
+
+        private boolean entersPlay() {
+            Object now = wire.play();
+            if (now == null || now == play) {
+                return false;
+            }
+            play = now;
+            return true;
         }
 
         private Place.Link describe() {

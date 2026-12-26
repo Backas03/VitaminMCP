@@ -21,14 +21,20 @@ import org.slf4j.LoggerFactory;
 
 public final class ServerAccess {
 
+    interface Reader {
+        ModConfig read(Path file) throws IOException;
+    }
+
     private record Stamp(FileTime modified, long size) {
     }
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
-    private static final int NAMES_MILLIS = 1_000;
+    private static final int NAMES_MILLIS = 500;
+    private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false);
 
     private final Object reading = new Object();
     private final Path file;
+    private final Reader reader;
     private final Function<String, List<InetAddress>> names;
     private final Executor lookups;
 
@@ -38,12 +44,16 @@ public final class ServerAccess {
     private volatile CompletableFuture<Void> lookup = CompletableFuture.completedFuture(null);
 
     public ServerAccess(Path file, Function<String, List<InetAddress>> names, Executor lookups) {
+        this(file, ModConfig::load, names, lookups);
+    }
+
+    ServerAccess(Path file, Reader reader, Function<String, List<InetAddress>> names, Executor lookups) {
         this.file = file;
+        this.reader = reader;
         this.names = names;
         this.lookups = lookups;
         ModConfig.createIfMissing(file);
-        this.stamp = stamp();
-        this.config = ModConfig.load(file);
+        this.config = read(stamp());
     }
 
     public boolean control() {
@@ -52,7 +62,7 @@ public final class ServerAccess {
 
     public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {
         current = new Visit(dialed, remote);
-        judge(current, config.allowedServers());
+        judge(current, config);
         return current;
     }
 
@@ -60,8 +70,7 @@ public final class ServerAccess {
         synchronized (reading) {
             Stamp now = stamp();
             if (!Objects.equals(now, stamp)) {
-                stamp = now;
-                apply(ModConfig.load(file));
+                apply(read(now));
             } else {
                 retryUnknownNames();
             }
@@ -77,24 +86,41 @@ public final class ServerAccess {
         }
     }
 
+    private ModConfig read(Stamp now) {
+        try {
+            ModConfig read = reader.read(file);
+            stamp = now;
+            return read;
+        } catch (IOException unreadable) {
+            stamp = null;
+            LOGGER.error("No server is allowed because {} cannot be read: {}", file, unreadable.toString());
+            return UNREADABLE;
+        }
+    }
+
     private synchronized void apply(ModConfig changed) {
         config = changed;
         if (current != null) {
-            judge(current, changed.allowedServers());
+            judge(current, changed);
         }
     }
 
     private synchronized void retryUnknownNames() {
         if (current != null && current.access() == Visit.Access.NAME_UNKNOWN) {
-            judge(current, config.allowedServers());
+            judge(current, config);
         }
     }
 
-    private void judge(Visit visit, AllowedServers servers) {
+    private void judge(Visit visit, ModConfig by) {
         lookup = CompletableFuture.completedFuture(null);
         if (visit.access() == Visit.Access.RELAYED) {
             return;
         }
+        if (by == UNREADABLE) {
+            visit.judged(Visit.Access.LIST_UNREADABLE);
+            return;
+        }
+        AllowedServers servers = by.allowedServers();
         List<String> unasked = new ArrayList<>();
         if (servers.allows(visit.remote(), name -> note(name, List.of(), unasked))) {
             visit.judged(Visit.Access.ALLOWED);

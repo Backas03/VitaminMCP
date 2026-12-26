@@ -1,0 +1,90 @@
+package moe.vitamin.minecraft.mcp.client.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayDeque;
+import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
+import net.minecraft.client.renderer.SectionBufferBuilderPack;
+import net.minecraft.client.renderer.chunk.CompileTaskDynamicQueue;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class SectionWorkTest {
+
+    private final CompileTaskDynamicQueue queue = new CompileTaskDynamicQueue();
+    private final Queue<Runnable> uploads = new ArrayDeque<>();
+
+    private SectionRenderDispatcher sections;
+
+    @BeforeEach
+    void openAWorld() throws ReflectiveOperationException {
+        sections = GameObjects.withoutConstructor(SectionRenderDispatcher.class);
+        GameObjects.set(sections, "compileQueue", queue);
+        GameObjects.set(sections, "toUpload", uploads);
+    }
+
+    @Test
+    void aCancelledTaskTheGameStillCountsIsNotWaitedFor() {
+        Task task = new Task(sections.new RenderSection(0, 0));
+        queue.add(task);
+        assertFalse(SectionWork.allCompiled(sections));
+        task.cancel();
+        assertTrue(SectionWork.allCompiled(sections));
+
+        assertNull(queue.poll(Vec3.ZERO));
+        assertEquals(1, queue.size());
+        assertFalse(sections.isQueueEmpty());
+        assertTrue(SectionWork.allCompiled(sections));
+        assertTrue(SectionWork.allUploaded(sections));
+    }
+
+    @Test
+    void aTaskBehindACancelledOneIsWaitedFor() {
+        Task cancelled = new Task(sections.new RenderSection(0, 0));
+        Task waiting = new Task(sections.new RenderSection(1, 1));
+        queue.add(cancelled);
+        queue.add(waiting);
+        cancelled.cancel();
+        assertFalse(SectionWork.allCompiled(sections));
+        assertSame(waiting, queue.poll(Vec3.ZERO));
+        assertTrue(SectionWork.allCompiled(sections));
+    }
+
+    @Test
+    void aSectionThatIsNotUploadedYetIsWaitedFor() {
+        uploads.add(() -> { });
+        assertTrue(SectionWork.allCompiled(sections));
+        assertFalse(SectionWork.allUploaded(sections));
+        uploads.clear();
+        assertTrue(SectionWork.allUploaded(sections));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static final class Task extends SectionRenderDispatcher.RenderSection.CompileTask {
+        private Task(SectionRenderDispatcher.RenderSection section) {
+            section.super(false);
+        }
+
+        @Override
+        public CompletableFuture doTask(SectionBufferBuilderPack buffers) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void cancel() {
+            isCancelled.set(true);
+        }
+
+        @Override
+        protected String name() {
+            return "test";
+        }
+    }
+}

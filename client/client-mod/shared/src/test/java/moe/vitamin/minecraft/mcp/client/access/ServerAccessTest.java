@@ -16,6 +16,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.client.access.Visit.Access;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -116,9 +118,38 @@ class ServerAccessTest {
         }
         Files.delete(file);
         access.refresh();
-        assertEquals(Access.NOT_LISTED, visit.access());
-        assertEquals(Access.NOT_LISTED, access.enter(HERE, HERE).access());
+        assertEquals(Access.LIST_UNREADABLE, visit.access());
+        assertEquals(Access.LIST_UNREADABLE, access.enter(HERE, HERE).access());
         assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void readsAFileAgainThatWasLockedWhenItChanged() throws IOException {
+        AtomicBoolean locked = new AtomicBoolean();
+        AtomicInteger reads = new AtomicInteger();
+        ServerAccess access = new ServerAccess(file, path -> {
+            reads.incrementAndGet();
+            if (locked.get()) {
+                throw new IOException("locked");
+            }
+            return ModConfig.load(path);
+        }, name -> List.of(), Runnable::run);
+        Visit visit = access.enter(HERE, HERE);
+
+        write("allowed-servers=localhost:25565\n");
+        locked.set(true);
+        access.refresh();
+        assertEquals(Access.LIST_UNREADABLE, visit.access());
+        locked.set(false);
+        access.refresh();
+        assertEquals(Access.ALLOWED, visit.access());
+        assertEquals(3, reads.get());
+
+        write("allowed-servers=localhost,,");
+        access.refresh();
+        access.refresh();
+        assertEquals(Access.NOT_LISTED, visit.access());
+        assertEquals(4, reads.get());
     }
 
     @Test

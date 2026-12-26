@@ -10,6 +10,7 @@
   "framesDrawn": 4,
   "waitedMillis": 61,
   "phase": "disconnected",
+  "visit": 3,
   "screen": "Connection Lost",
   "focused": false,
   "renderer": "NVIDIA GeForce RTX 3060/PCIe/SSE2"

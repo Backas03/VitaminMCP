@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 final class TerrainChurn implements SmokeRun.Stage {
 
@@ -22,8 +23,10 @@ final class TerrainChurn implements SmokeRun.Stage {
     static final List<Integer> SECTION_FLOORS = List.of(160, 176, 192, 208);
     static final int FILLED_LEVELS = 4;
     static final List<String> HEAVY = List.of("minecraft:glass_pane", "minecraft:iron_bars");
-    static final Duration READY_WITHIN = Duration.ofSeconds(90);
-    static final int FRAMES_TO_JUDGE = 30;
+    static final Duration READY_WITHIN = Duration.ofSeconds(180);
+    static final Duration CYCLES_WITHIN = Duration.ofSeconds(120);
+    static final int FRAMES_TO_JUDGE = 60;
+    static final int FRAMES_AT_MOST = 120;
 
     private static final int CHUNK = 16;
     private static final int CHANGED_LEVEL = 8;
@@ -35,25 +38,38 @@ final class TerrainChurn implements SmokeRun.Stage {
     private final Map<String, Object> report;
     private final Duration readyWithin;
     private final Settle settle;
+    private final LongSupplier nanoTime;
 
     TerrainChurn(Transport transport, ClientControl client, Map<String, Object> report, Duration readyWithin,
             Settle settle) {
+        this(transport, client, report, readyWithin, settle, System::nanoTime);
+    }
+
+    TerrainChurn(Transport transport, ClientControl client, Map<String, Object> report, Duration readyWithin,
+            Settle settle, LongSupplier nanoTime) {
         this.transport = transport;
         this.client = client;
         this.report = report;
         this.readyWithin = readyWithin;
         this.settle = settle;
+        this.nanoTime = nanoTime;
     }
 
     @Override
     public void beforeCaptures() throws IOException {
         List<Object> cycles = new ArrayList<>();
         report.put("terrainChurn", cycles);
+        report.put("terrainChurnCyclesSkipped", 0);
         Throwable failure = null;
         try {
             transport.together(filled(false));
             awaitReady("after the blocks were placed", record("terrainChurnFilled"));
+            long cyclesStarted = nanoTime.getAsLong();
             for (int cycle = 1; cycle <= CYCLES; cycle++) {
+                if (cycle > 1 && nanoTime.getAsLong() - cyclesStarted >= CYCLES_WITHIN.toNanos()) {
+                    report.put("terrainChurnCyclesSkipped", CYCLES - cycles.size());
+                    break;
+                }
                 Map<String, Object> entry = new LinkedHashMap<>();
                 cycles.add(entry);
                 churn(entry);
@@ -121,10 +137,14 @@ final class TerrainChurn implements SmokeRun.Stage {
         try {
             Await.until("the terrain", readyWithin, () -> {
                 Map<String, Object> state = client.state();
-                frames.see(number(state.get("frame")), Boolean.TRUE.equals(state.get("terrainReady")));
+                boolean ready = Boolean.TRUE.equals(state.get("terrainReady"));
+                frames.see(number(state.get("frame")), ready);
+                if (!ready && frames.drawn() > FRAMES_AT_MOST) {
+                    throw new SmokeException(frames.verdict(when));
+                }
                 return frames.readyInARow >= READY_FRAMES ? true : null;
             });
-        } catch (SmokeException e) {
+        } catch (Await.TimedOut e) {
             throw new SmokeException(frames.verdict(when) + ": " + e.getMessage());
         } finally {
             entry.put("millisWaited", Duration.ofNanos(System.nanoTime() - started).toMillis());

@@ -26,8 +26,16 @@ class TerrainChurnTest {
             batches.add(commands);
             super.together(commands);
         }
+
+        @Override
+        public void awaitTicks(int ticks) {
+            onWait.run();
+        }
     };
     private FakeClient client;
+    private long clock;
+    private Runnable onWait = () -> {
+    };
 
     @BeforeEach
     void start() throws IOException {
@@ -41,8 +49,8 @@ class TerrainChurnTest {
 
     private void churn(Duration readyWithin) throws IOException {
         try (ClientControl control = client.control()) {
-            new TerrainChurn(transport, control, report, readyWithin, () -> transport.log.add("settle"))
-                    .beforeCaptures();
+            new TerrainChurn(transport, control, report, readyWithin, () -> transport.log.add("settle"),
+                    () -> clock).beforeCaptures();
         }
     }
 
@@ -130,6 +138,7 @@ class TerrainChurnTest {
 
     @Test
     void passesWhenTheTerrainIsSlowButFinishes() throws IOException {
+        client.framesPerState = 1;
         onChange(TerrainChurn.TICKS_PER_CYCLE,
                 () -> client.unreadyStates.set(TerrainChurn.TICKS_PER_CYCLE + 20));
         churn(Duration.ofSeconds(30));
@@ -161,6 +170,21 @@ class TerrainChurnTest {
     }
 
     @Test
+    void passesOnTheReasonWhenTheGameGoesAwayDuringAWait() {
+        AtomicInteger waits = new AtomicInteger();
+        onWait = () -> {
+            if (waits.incrementAndGet() == 2) {
+                client.close();
+            }
+        };
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(5)));
+        assertTrue(failure.getMessage().startsWith("client GET /harness/state failed: "), failure.getMessage());
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        assertTrue(first.keySet().containsAll(List.of("millisWaited", "framesWaited", "framesNotReady")),
+                first.toString());
+    }
+
+    @Test
     void keepsTheFirstReasonWhenCleaningUpFailsToo() {
         stopBeingReadyFrom(1);
         failClearing();
@@ -176,6 +200,54 @@ class TerrainChurnTest {
         failClearing();
         SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(5)));
         assertEquals("the server is gone", failure.getMessage());
+    }
+
+    private void everyWaitTakes(Duration time) {
+        onWait = () -> clock += time.toNanos();
+    }
+
+    private int cyclesRun() {
+        return ((List<?>) report.get("terrainChurn")).size();
+    }
+
+    @Test
+    void runsEveryCycleWhenTheyAreQuick() throws IOException {
+        everyWaitTakes(Duration.ofSeconds(8));
+        churn(Duration.ofSeconds(5));
+        assertEquals(TerrainChurn.CYCLES, cyclesRun());
+        assertEquals(0, report.get("terrainChurnCyclesSkipped"));
+    }
+
+    @Test
+    void leavesOutTheRemainingCyclesOnceTheirTimeIsUp() throws IOException {
+        everyWaitTakes(Duration.ofSeconds(50));
+        churn(Duration.ofSeconds(5));
+        assertEquals(3, cyclesRun());
+        assertEquals(TerrainChurn.CYCLES - 3, report.get("terrainChurnCyclesSkipped"));
+    }
+
+    @Test
+    void runsOneCycleHoweverSlowTheClientIs() throws IOException {
+        everyWaitTakes(Duration.ofHours(1));
+        churn(Duration.ofSeconds(5));
+        assertEquals(1, cyclesRun());
+        assertEquals(TerrainChurn.CYCLES - 1, report.get("terrainChurnCyclesSkipped"));
+    }
+
+    @Test
+    void failsWithoutWaitingOutTheTimeOnceTooManyFramesAreDrawnUnready() {
+        onChange(1, () -> {
+            client.framesPerState = 50;
+            client.terrainReady = false;
+        });
+        SmokeException failure = assertThrows(SmokeException.class, () -> churn(Duration.ofSeconds(60)));
+        assertTrue(failure.getMessage().startsWith("the terrain verdict never finishes after cycle 1: "),
+                failure.getMessage());
+        Map<String, Object> first = Json.object(((List<?>) report.get("terrainChurn")).getFirst());
+        long frames = (long) first.get("framesWaited");
+        assertTrue(frames > TerrainChurn.FRAMES_AT_MOST && frames <= TerrainChurn.FRAMES_AT_MOST + 50,
+                first.toString());
+        assertTrue((long) first.get("millisWaited") < 30_000, first.toString());
     }
 
     @Test

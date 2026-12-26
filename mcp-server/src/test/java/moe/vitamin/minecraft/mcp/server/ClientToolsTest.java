@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,15 +26,21 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
@@ -65,6 +72,7 @@ class ClientToolsTest {
     private volatile String refusal;
     private volatile int helloStatus = 200;
     private volatile Runnable duringShot = () -> { };
+    private volatile LongSupplier shotVisit;
     private final CountDownLatch release = new CountDownLatch(1);
 
     @BeforeEach
@@ -501,31 +509,230 @@ class ClientToolsTest {
     }
 
     @Test
-    void aNamedSessionIsTheOnlyAgentAsked() throws IOException {
+    void theOtherAgentsAreAskedOnlyOnceTheNamedOneHasThePlayer() throws IOException {
         VitaminMcpServer server = server(true);
         mod(FIRST, hello(FIRST), 4, 4);
         AtomicInteger other = new AtomicInteger();
-        startSession(server, "a", agent(), 25565);
+        AtomicBoolean here = new AtomicBoolean();
+        startSession(server, "a", agent(here::get), 25565);
         startSession(server, "b", agent(() -> {
             other.incrementAndGet();
             return false;
         }), 25566);
+        ObjectNode arguments = MAPPER.createObjectNode().put("session", "a");
 
-        assertEquals("a", text(call(server, "client_inspect",
-                MAPPER.createObjectNode().put("session", "a"))).path("session").asText());
-
+        assertRefused(call(server, "client_inspect", arguments), "no_client", "session 'a'");
         assertEquals(0, other.get());
+
+        here.set(true);
+        assertEquals("a", text(call(server, "client_inspect", arguments))
+                .path("session").asText());
+        assertTrue(other.get() > 0);
     }
 
     @Test
-    void aNamedSessionAwayFromTheClientsAddressIsCheckedAgainstTheOneThere() throws IOException {
+    void aNamedSessionThatStillListsAPlayerWhoHasMovedOnGetsNoPicture() throws IOException {
+        for (int connected : new int[] {25577, 25566}) {
+            VitaminMcpServer server = server(true);
+            ObjectNode hello = hello(FIRST);
+            ((ObjectNode) hello.path("server")).put("connected", "127.0.0.1:" + connected);
+            mod(FIRST, hello, 4, 4);
+            startSession(server, "a", agent(), 25565);
+            startSession(server, "b", agent(), 25566);
+            calls.clear();
+
+            JsonNode refused = call(server, "client_inspect",
+                    MAPPER.createObjectNode().put("session", "a"));
+            JsonNode chosen = text(call(server, "client_inspect",
+                    MAPPER.createObjectNode().put("client", FIRST).put("session", "a")));
+
+            assertRefused(refused,
+                    connected == 25566 ? "no_client" : "ambiguous_client", "Clients:");
+            assertEquals(connected == 25566 ? "b" : "", chosen.path("session").asText(""));
+            assertEquals(1, calls.stream().filter("screenshot"::equals).count());
+            server.close();
+        }
+    }
+
+    @Test
+    void aVisitElsewhereBetweenTwoHellosIsTakenAgain() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "a", agent(), 25565);
+        AtomicInteger shots = new AtomicInteger();
+        shotVisit = () -> shots.incrementAndGet() == 1 ? 4 : 5;
+        duringShot = () -> hello.put("visit", 5);
+
+        JsonNode text = text(call(server, "client_inspect", MAPPER.createObjectNode()));
+
+        assertEquals(2, shots.get());
+        assertEquals("a", text.path("session").asText());
+        try (Stream<Path> files = Files.list(Path.of(text.path("file").asText()).getParent())) {
+            assertEquals(2, files.count());
+        }
+    }
+
+    @Test
+    void aClientThatKeepsVisitingElsewhereGetsNoPictureSaved() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        startSession(server, "a", agent(), 25565);
+        AtomicLong visit = new AtomicLong(3);
+        shotVisit = () -> visit.get() + 1;
+        duringShot = () -> hello.put("visit", visit.addAndGet(2));
+
+        JsonNode refused = call(server, "client_inspect", MAPPER.createObjectNode());
+
+        assertRefused(refused, "client_moved", "visit number");
+        assertFalse(Files.exists(home.resolve(".vitaminmcp").resolve("shots")));
+    }
+
+    @Test
+    void anAgentThatCouldNotBeAskedIsSaidBesideAChosenClientsPicture() throws IOException {
         VitaminMcpServer server = server(true);
         mod(FIRST, hello(FIRST), 4, 4);
-        startSession(server, "a", agent(), 25566);
-        startSession(server, "b", agent(), 25565);
+        startSession(server, "a", agent(() -> {
+            throw new IllegalStateException("database is down");
+        }), 25565);
 
-        assertRefused(call(server, "client_inspect",
-                MAPPER.createObjectNode().put("session", "a")), "no_client", "session 'a'");
+        JsonNode text = text(call(server, "client_inspect",
+                MAPPER.createObjectNode().put("client", FIRST).put("session", "a")));
+
+        assertTrue(text.path("session").isNull());
+        assertTrue(text.path("couldNotAsk").path("a").asText().contains("database is down"),
+                text.toString());
+    }
+
+    @Test
+    void aShotIsThrownAwayWhenTheClientIsThenOnADisallowedServer() throws IOException {
+        VitaminMcpServer server = server(true);
+        ObjectNode hello = hello(FIRST);
+        mod(FIRST, hello, 4, 4);
+        duringShot = () -> {
+            hello.putNull("player");
+            hello.putObject("server").putNull("typed").putNull("connected")
+                    .put("allowed", false);
+        };
+
+        JsonNode refused = call(server, "client_inspect",
+                MAPPER.createObjectNode().put("client", FIRST));
+
+        assertRefused(refused, "server_not_allowed", "thrown away");
+        assertEquals(1, refused.path("content").size());
+        assertFalse(Files.exists(home.resolve(".vitaminmcp").resolve("shots")));
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void aClientTooSlowForSessionStartIsNamedWithWhatToDo() throws IOException {
+        try (ServerSocket silent = silent(SECOND)) {
+            JsonNode started = startSession(server(true), "lobby", agent(), 25565);
+
+            assertTrue(started.path("clients").isEmpty());
+            String note = started.path("clientsNote").asText();
+            assertTrue(note.contains(SECOND), note);
+            assertTrue(note.contains("call client_inspect, or session_start again"), note);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void aSlowClientIsNamedBesideTheOnesThatAnswered() throws IOException {
+        mod(FIRST, hello(FIRST), 4, 4);
+        try (ServerSocket silent = silent(SECOND)) {
+            JsonNode started = startSession(server(true), "lobby", agent(), 25565);
+
+            assertEquals(FIRST, started.path("clients").path(0).path("client").asText());
+            assertEquals(1, started.path("clients").size());
+            String note = started.path("clientsNote").asText();
+            assertTrue(note.contains(SECOND), note);
+            assertFalse(note.contains(FIRST), note);
+        }
+    }
+
+    @Test
+    void aClientOfAnotherWireVersionIsNotToldToBeWaitedFor() throws IOException {
+        mod(FIRST, hello(FIRST), 4, 4);
+        ClientHandshake real = ClientHandshake.readAll().get(0);
+        new ClientHandshake(FIRST, real.port(), "secret", ClientWire.VERSION + 1, "9.0.0",
+                "1.21.8").write();
+
+        String note = startSession(server(true), "lobby", agent(), 25565)
+                .path("clientsNote").asText();
+
+        assertTrue(note.contains(FIRST) && note.contains("Update VitaminMCP"), note);
+        assertFalse(note.contains("session_start again"), note);
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void aMixedNoteHasOneFullStopBetweenItsSentences() throws IOException {
+        mod(FIRST, hello(FIRST), 4, 4);
+        ClientHandshake real = ClientHandshake.readAll().get(0);
+        new ClientHandshake(FIRST, real.port(), "secret", ClientWire.VERSION + 1, "9.0.0",
+                "1.21.8").write();
+        try (ServerSocket silent = silent(SECOND)) {
+            String note = startSession(server(true), "lobby", agent(), 25565)
+                    .path("clientsNote").asText();
+
+            assertEquals("Not listed: " + FIRST + ": The client mod speaks wire 2 and this "
+                    + "server speaks 1. Update VitaminMCP (this MCP server); " + SECOND
+                    + " did not answer within 1000 ms. A client that did not answer may belong "
+                    + "to a game that is still starting up: call client_inspect, or "
+                    + "session_start again.", note);
+        }
+    }
+
+    @Test
+    void thereIsNoNoteWhenThereIsNothingToSay() throws IOException {
+        JsonNode started = startSession(server(true), "lobby", agent(), 25565);
+
+        assertTrue(started.path("clients").isEmpty());
+        assertFalse(started.has("clientsNote"), started.toString());
+    }
+
+    private static ServerSocket silent(String id) throws IOException {
+        ServerSocket silent = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
+        new ClientHandshake(id, silent.getLocalPort(), "secret", ClientWire.VERSION, "0.1.0",
+                "1.21.8").write();
+        return silent;
+    }
+
+    @Test
+    void anUnreadableHandshakeFolderIsNotCalledNoClient() throws Exception {
+        VitaminMcpServer server = server(true);
+        mod(FIRST, hello(FIRST), 4, 4);
+        int agent = agent();
+
+        try (AutoCloseable locked = unreadable(ClientHandshake.directory())) {
+            assertNotNull(locked);
+            for (ObjectNode arguments : List.of(MAPPER.createObjectNode(),
+                    MAPPER.createObjectNode().put("client", FIRST))) {
+                JsonNode refused = call(server, "client_inspect", arguments);
+
+                assertRefused(refused, "no_client", "run this server as the same user");
+                assertFalse(refused.toString().contains("is running on this machine"),
+                        refused.toString());
+            }
+            JsonNode started = startSession(server, "lobby", agent, 25565);
+            assertTrue(started.path("clientsNote").asText().contains("not permitted"),
+                    started.toString());
+        }
+    }
+
+    private static AutoCloseable unreadable(Path directory) throws IOException {
+        if (directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Set<PosixFilePermission> before = Files.getPosixFilePermissions(directory);
+            Files.setPosixFilePermissions(directory, Set.of());
+            return () -> Files.setPosixFilePermissions(directory, before);
+        }
+        AclFileAttributeView view =
+                Files.getFileAttributeView(directory, AclFileAttributeView.class);
+        List<AclEntry> before = view.getAcl();
+        view.setAcl(List.of());
+        return () -> view.setAcl(before);
     }
 
     @Test
@@ -725,6 +932,9 @@ class ClientToolsTest {
             if (status == 200) {
                 ObjectNode body = (ObjectNode) MAPPER.readTree(answer);
                 body.put("phase", hello.path("phase").asText());
+                body.put("visit", shotVisit == null
+                        ? hello.path("visit").asLong()
+                        : shotVisit.getAsLong());
                 sent = MAPPER.writeValueAsBytes(body);
             }
             duringShot.run();

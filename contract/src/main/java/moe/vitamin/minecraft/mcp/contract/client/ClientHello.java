@@ -10,6 +10,7 @@ public record ClientHello(
         String minecraftVersion,
         List<String> features,
         String phase,
+        long visit,
         Player player,
         Server server,
         boolean control) {

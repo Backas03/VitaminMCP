@@ -109,8 +109,8 @@ class ClientPairingTest {
     void withoutAnAllowedAddressNothingIsPaired() {
         ClientPairing.Remembered withA = new ClientPairing.Remembered(A, "127.0.0.1:25565");
         for (ClientHello hello : List.of(
-                new ClientHello(1, "id", "", "", List.of(), "title", null, null, false),
-                new ClientHello(1, "id", "", "", List.of(), "play", null,
+                new ClientHello(1, "id", "", "", List.of(), "title", 0, null, null, false),
+                new ClientHello(1, "id", "", "", List.of(), "play", 1, null,
                         ClientHello.Server.notAllowed(), false))) {
             assertNull(ClientPairing.decide(hello, List.of(a(25565, false)), withA).session());
         }
@@ -144,7 +144,7 @@ class ClientPairingTest {
     }
 
     private static ClientHello hello(String phase, String connected) {
-        return new ClientHello(1, "id", "", "", List.of(), phase,
+        return new ClientHello(1, "id", "", "", List.of(), phase, 1,
                 new ClientHello.Player("Backas", "c5ef3347-4593-3f39-8bb1-2eaa40dd986e"),
                 new ClientHello.Server("localhost", connected, true), false);
     }

@@ -24,7 +24,13 @@ class AttachRunTest {
     private String pairedBy = "uuid";
     private int longestSide = 1280;
     private boolean synced = true;
-    private boolean listed = true;
+    private int listedFrom = 1;
+    private boolean explained;
+    private int silentFrom = Integer.MAX_VALUE;
+    private String reason = " did not answer within 1000 ms";
+    private int starts;
+    private Duration listedWithin = Duration.ofSeconds(30);
+    private final Map<String, Object> report = new LinkedHashMap<>();
     private boolean dispatches = true;
     private boolean stale;
     private FakeMcp mcp;
@@ -36,7 +42,13 @@ class AttachRunTest {
                     client.instanceId, pairedBy, "play", Screens.normal(stale ? "a" : shown.getLast())));
             mcp.longestSide = longestSide;
             mcp.synced = synced;
-            mcp.clients = session -> listed ? List.of(Map.of("instanceId", client.instanceId)) : List.of();
+            mcp.clients = session -> ++starts >= listedFrom
+                    ? List.of(Map.of("instanceId", client.instanceId))
+                    : List.of();
+            mcp.clientsNote = session -> explained && starts < listedFrom && starts < silentFrom
+                    ? "Not listed: " + client.instanceId + reason + ". A client that did not answer may belong "
+                            + "to a game that is still starting up: call client_inspect, or session_start again."
+                    : null;
             mcp.command = line -> {
                 for (String set : List.of("a", "b")) {
                     if (spec.texts("server", "show", set).contains(line)) {
@@ -48,7 +60,7 @@ class AttachRunTest {
             Settings settings = Settings.from(spec, Map.of("mc", "1.21.8", "commands", "stdin",
                     "marker.out", out.toString(), "server.jar", "s.jar", "server.dir", "d",
                     "checks", "attach", "mcp.jar", "m.jar", "agent.jar", "a.jar")::get);
-            Camera camera = SmokeMain.attached(spec, settings, mcp, running, new LinkedHashMap<>());
+            Camera camera = SmokeMain.attached(spec, settings, mcp, running, report, listedWithin);
             return new SmokeRun(spec, transport, running.control(), camera, out, () -> true,
                     new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(2)))
                     .run(2);
@@ -84,9 +96,59 @@ class AttachRunTest {
     }
 
     @Test
-    void failsWhenTheSessionDoesNotListTheClient() {
-        listed = false;
-        assertTrue(assertThrows(SmokeException.class, this::attach).getMessage().contains("does not list"));
+    void asksOnceWhenTheClientIsListedFromTheStart() throws IOException {
+        assertEquals(0, attach().exitCode());
+        assertEquals(1, starts);
+        assertEquals(1, report.get("sessionListedAtAttempt"));
+    }
+
+    @Test
+    void asksAgainUntilTheClientThatDidNotAnswerIsListed() throws IOException {
+        listedFrom = 3;
+        explained = true;
+        assertEquals(0, attach().exitCode());
+        assertEquals(3, starts);
+        assertEquals(3, report.get("sessionListedAtAttempt"));
+        assertTrue(report.get("sessionClientsNote").toString().startsWith("Not listed: "), report.toString());
+    }
+
+    @Test
+    void failsAtOnceWhenTheClientIsLeftOutWithoutAWord() {
+        listedFrom = 2;
+        SmokeException failure = assertThrows(SmokeException.class, this::attach);
+        assertTrue(failure.getMessage().contains("does not list"), failure.getMessage());
+        assertEquals(1, starts);
+    }
+
+    @Test
+    void failsWhenALaterAnswerLeavesTheClientOutWithoutAWord() {
+        listedFrom = 4;
+        explained = true;
+        silentFrom = 2;
+        SmokeException failure = assertThrows(SmokeException.class, this::attach);
+        assertTrue(failure.getMessage().contains("does not list"), failure.getMessage());
+        assertEquals(2, starts);
+    }
+
+    @Test
+    void failsAtOnceWhenTheClientIsLeftOutForAnotherReason() {
+        listedFrom = 3;
+        explained = true;
+        reason = ": The client answered HTTP 500";
+        SmokeException failure = assertThrows(SmokeException.class, this::attach);
+        assertTrue(failure.getMessage().contains("HTTP 500"), failure.getMessage());
+        assertEquals(1, starts);
+    }
+
+    @Test
+    void failsWithTheLastAnswerWhenTheClientIsNeverListed() {
+        listedFrom = Integer.MAX_VALUE;
+        explained = true;
+        listedWithin = Duration.ofMillis(300);
+        SmokeException failure = assertThrows(SmokeException.class, this::attach);
+        assertTrue(failure.getMessage().contains("does not list")
+                && failure.getMessage().contains("\"clientsNote\""), failure.getMessage());
+        assertTrue(starts > 1, Integer.toString(starts));
     }
 
     @Test

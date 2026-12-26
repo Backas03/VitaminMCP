@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.access;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -12,6 +13,7 @@ import org.slf4j.LoggerFactory;
 public record ModConfig(AllowedServers allowedServers, boolean control) {
 
     public static final String FILE_NAME = "vitaminmcp-client.properties";
+    public static final ModConfig CLOSED = new ModConfig(AllowedServers.NONE, false);
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final String ALLOWED_SERVERS = "allowed-servers";
@@ -38,7 +40,7 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
         }
     }
 
-    public static ModConfig load(Path file) {
+    public static ModConfig load(Path file) throws IOException {
         try {
             Properties properties = new Properties();
             try (Reader in = Files.newBufferedReader(file)) {
@@ -51,9 +53,9 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
             return new ModConfig(
                     AllowedServers.parse(servers),
                     flag(properties.getProperty(CONTROL, "false").strip()));
-        } catch (IOException | IllegalArgumentException unusable) {
+        } catch (CharacterCodingException | IllegalArgumentException unusable) {
             LOGGER.error("No server is allowed because {} cannot be used: {}", file, unusable.toString());
-            return new ModConfig(AllowedServers.NONE, false);
+            return CLOSED;
         }
     }
 

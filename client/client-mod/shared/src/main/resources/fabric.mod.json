@@ -9,7 +9,7 @@
   "entrypoints": {
     "client": ["moe.vitamin.minecraft.mcp.client.ClientMod"]
   },
-  "mixins": ["vitaminmcp-client.mixins.json"],
+  "mixins": ["vitaminmcp-client.mixins.json", "vitaminmcp-client.sections.mixins.json"],
   "depends": {
     "fabricloader": ">=${loader}",
     "minecraft": "${minecraft}",

@@ -10,6 +10,7 @@ import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 public record Capture(
         GameState state,
         ClientPhase phase,
+        long visit,
         boolean synced,
         String syncSkipped,
         boolean settled,
@@ -33,6 +34,7 @@ public record Capture(
                 framesDrawn,
                 waitedMillis,
                 phase.wire(),
+                visit,
                 readable(state.screen()),
                 state.focused(),
                 state.renderer());

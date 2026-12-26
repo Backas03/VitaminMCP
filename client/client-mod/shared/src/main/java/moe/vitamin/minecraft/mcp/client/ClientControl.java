@@ -13,8 +13,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
+import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.capture.Capture;
 import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
@@ -203,6 +206,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 minecraftVersion,
                 List.of(ClientHello.FEATURE_SCREENSHOT),
                 now.phase().wire(),
+                now.visitNumber(),
                 now.player(),
                 now.server(),
                 link.access().control());
@@ -210,12 +214,24 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public Screenshot screenshot(ScreenshotRequest request) {
-        link.access().refresh();
-        Place now = place;
+        return whileAllowed(link.access(), () -> place, this::refusal, () -> captures.take(request.timeoutMillis()));
+    }
+
+    static Screenshot whileAllowed(
+            ServerAccess access, Supplier<Place> place, Function<Place, Refusal> refusal, Supplier<Screenshot> camera) {
+        requireAllowed(access, place, refusal);
+        Screenshot screenshot = camera.get();
+        requireAllowed(access, place, refusal);
+        return screenshot;
+    }
+
+    private static void requireAllowed(
+            ServerAccess access, Supplier<Place> place, Function<Place, Refusal> refusal) {
+        access.refresh();
+        Place now = place.get();
         if (!now.allowed()) {
-            throw refusal(now);
+            throw refusal.apply(now);
         }
-        return captures.take(request.timeoutMillis());
     }
 
     @Override
@@ -285,6 +301,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 yield "A host name in allowed-servers could not be looked up, so it cannot be told whether it is this "
                         + "server. Check that name in " + configFile + " and the network, then try again; the game log "
                         + "has the name.";
+            }
+            case LIST_UNREADABLE -> {
+                LOGGER.warn("Refused a screenshot because {} could not be read.", configFile);
+                yield "The list of allowed servers in " + configFile + " could not be read. Check that the file "
+                        + "exists, close any program that has it open, then try again; the game log has the reason.";
             }
             case LOOKING_UP, ALLOWED -> "The host names in allowed-servers are still being looked up, so it is not "
                     + "known yet whether one of them is this server. Try again in a few seconds.";

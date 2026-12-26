@@ -167,8 +167,8 @@ public final class CaptureQueue {
         }
         String syncSkipped = answered ? null : play ? Screenshot.SKIPPED_NO_REPLY : Screenshot.SKIPPED_NOT_IN_PLAY;
         try {
-            camera.grab(new Capture(state, place.phase(), answered, syncSkipped, settled, List.copyOf(waitingFor),
-                    request.framesDrawn, waitedMillis), request.result);
+            camera.grab(new Capture(state, place.phase(), place.visitNumber(), answered, syncSkipped, settled,
+                    List.copyOf(waitingFor), request.framesDrawn, waitedMillis), request.result);
         } catch (RuntimeException failure) {
             request.result.completeExceptionally(failure);
         }

@@ -20,7 +20,7 @@ class PairingRunTest {
     Path out;
 
     private final Map<String, FakeTransport> transports =
-            Map.of("a", new FakeTransport(), "b", new FakeTransport());
+            Map.of("a", new FakeTransport(), "b", new FakeTransport(), "pack", new FakeTransport());
     private final Map<String, String> where = new HashMap<>();
     private final Map<String, FakeClient> clients = new HashMap<>();
     private final List<FakeMcp> opened = new ArrayList<>();
@@ -40,6 +40,10 @@ class PairingRunTest {
     private boolean disconnectCountsAsAVisit;
     private boolean picturesRunAheadOfHello;
     private Duration patient = Duration.ofSeconds(5);
+    private boolean promptOpens = true;
+    private String behindProxyPrompt = "last_pair";
+    private boolean claimsTheFirstServerAfterATransfer;
+    private String unaskedAfterATransfer = "pack";
 
     @AfterEach
     void stop() {
@@ -53,7 +57,14 @@ class PairingRunTest {
             where.put(launch.username(), "a");
             if (launch.username().equals(PairingRun.DIRECT)) {
                 client.typed = "localhost";
-            } else {
+            } else if (launch.username().equals(PairingRun.PROMPTED)) {
+                client.onInput = () -> {
+                    if (promptOpens && client.inputs.getLast().contains("/server pack")) {
+                        where.put(PairingRun.PROMPTED, "pack");
+                        client.phase = "configuration";
+                    }
+                };
+            } else if (!launch.username().equals(PairingRun.TRANSFERRED)) {
                 client.onInput = () -> {
                     for (String server : List.of("a", "b")) {
                         if (follows && client.inputs.getLast().contains("/server " + server)) {
@@ -90,6 +101,22 @@ class PairingRunTest {
     }
 
     private FakeMcp.Seen rightly(String session) {
+        FakeClient waiting = clients.get(PairingRun.PROMPTED);
+        if (waiting != null && waiting.quits == 0 && waiting.phase.equals("configuration")) {
+            return "a".equals(session) && behindProxyPrompt != null
+                    ? new FakeMcp.Seen(waiting.instanceId, behindProxyPrompt, "configuration", Screens.titleScreen())
+                    : null;
+        }
+        FakeClient moved = clients.get(PairingRun.TRANSFERRED);
+        if (moved != null && moved.quits == 0 && moved.phase.equals("configuration")) {
+            if ("a".equals(session) && claimsTheFirstServerAfterATransfer) {
+                return new FakeMcp.Seen(moved.instanceId, "last_pair", "configuration", Screens.titleScreen());
+            }
+            String answered = session == null ? unaskedAfterATransfer : session;
+            return answered.equals("pack") || session == null
+                    ? new FakeMcp.Seen(moved.instanceId, "address", "configuration", Screens.titleScreen())
+                    : null;
+        }
         for (Map.Entry<String, FakeClient> entry : clients.entrySet()) {
             FakeClient client = entry.getValue();
             boolean moving = entry.getKey().equals(PairingRun.BEHIND_PROXY);
@@ -119,6 +146,7 @@ class PairingRunTest {
         PairingRun run = new PairingRun(Screens.spec(), this::start, () -> {
             FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), this::seen);
             mcp.settled = () -> unsettled-- <= 0;
+            mcp.unasked = () -> unaskedAfterATransfer;
             if (neverAnswersAfterArriving) {
                 mcp.refusal = "client_moved: the client changed";
             }
@@ -128,6 +156,10 @@ class PairingRunTest {
                 Duration.ofSeconds(5), patient, patient));
         for (FakeTransport transport : transports.values()) {
             transport.onCommand = command -> {
+                if (command.startsWith("transfer localhost ") && promptOpens) {
+                    where.put(PairingRun.TRANSFERRED, "pack");
+                    clients.get(PairingRun.TRANSFERRED).phase = "configuration";
+                }
                 if (command.equals("kick " + PairingRun.DIRECT)) {
                     clients.get(PairingRun.DIRECT).phase = "disconnected";
                 }
@@ -140,7 +172,8 @@ class PairingRunTest {
             };
         }
         run.run(new PairingRun.Backend("a", transports.get("a"), 25565, 25595, "a"),
-                new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"), 25577, () -> {
+                new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"),
+                new PairingRun.Backend("pack", transports.get("pack"), 25567, 25597, "a"), 25577, () -> {
                     if (proxyStops) {
                         clients.get(PairingRun.BEHIND_PROXY).phase = "disconnected";
                         clients.get(PairingRun.BEHIND_PROXY).visit += disconnectCountsAsAVisit ? 1 : 0;
@@ -153,8 +186,8 @@ class PairingRunTest {
     void passesWhenEverySessionSeesItsOwnClient() {
         Checks checks = pairing();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(11, checks.results().size(), checks.results().toString());
-        assertEquals(3, opened.size());
+        assertEquals(13, checks.results().size(), checks.results().toString());
+        assertEquals(4, opened.size());
         assertEquals(7, switches);
         List<?> moves = (List<?>) checks.notes().get("switchAnswers");
         assertEquals(4, moves.size());
@@ -294,6 +327,41 @@ class PairingRunTest {
         Checks checks = pairing();
         assertEquals(List.of("visitGrowsByOneWithEveryServerSwitch", "visitStaysThroughRespawnAndDimensions",
                 "disconnectScreenKeepsTheVisit"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenThePackPromptNeverOpens() {
+        promptOpens = false;
+        patient = Duration.ofMillis(1500);
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenBehindTheProxyIsTheLastPair",
+                "packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(), checks.results().toString());
+        assertTrue(String.valueOf(checks.results().get("packScreenOfAnotherAddressIsNotTheFirstServer"))
+                .contains("phase play"), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenThePackScreenBehindTheProxyIsNotMarkedAsTheLastPair() {
+        behindProxyPrompt = "address";
+        patient = Duration.ofMillis(1500);
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenBehindTheProxyIsTheLastPair"), checks.failed(), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenThePackScreenOfAnotherAddressIsReportedAsTheFirstServer() {
+        claimsTheFirstServerAfterATransfer = true;
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
+                checks.results().toString());
+    }
+
+    @Test
+    void failsWhenAskingWithoutASessionAnswersAsTheFirstServer() {
+        unaskedAfterATransfer = "a";
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
+                checks.results().toString());
     }
 
     @Test
