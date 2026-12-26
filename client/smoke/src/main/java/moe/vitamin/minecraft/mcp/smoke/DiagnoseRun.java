@@ -83,6 +83,8 @@ final class DiagnoseRun {
                     checks.note("largestClientAnswer", largest);
                     require(largest <= MOST_BYTES, "a client_inspect answer took " + largest
                             + " bytes, more than " + MOST_BYTES);
+                    require(largest > MOST_BYTES / 2, "the largest client_inspect answer took only " + largest
+                            + " bytes, so nothing came near the limit of " + MOST_BYTES);
                 });
             }
         });
@@ -99,6 +101,7 @@ final class DiagnoseRun {
         checks.run("itemsMatchTheServer", menu::itemsMatch);
         checks.run("cursorPointsAtEverySlot", menu::cursorFindsEverySlot);
         checks.run("annotatedSlotsMatchTheState", () -> menu.annotationsMatch(out.resolve("extra")));
+        checks.run("longTooltipsAreShortenedAndSaidToBe", menu::longTooltipsAreShortened);
         checks.run("menuCloses", menu::close);
     }
 

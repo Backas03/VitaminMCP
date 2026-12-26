@@ -59,7 +59,7 @@ class DiagnoseRunTest {
         Checks checks = diagnose();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(0, checks.exitCode());
-        assertEquals(25, checks.results().size(), checks.results().toString());
+        assertEquals(26, checks.results().size(), checks.results().toString());
         assertEquals(1, world.client.quits);
         assertEquals(1, readOnlyServersStopped);
     }
@@ -105,6 +105,16 @@ class DiagnoseRunTest {
     void failsWhenAnAnswerIsLargerThanTheBudget() throws IOException {
         world.with(Fault.ANSWERS_ARE_HUGE);
         failsOnly("clientAnswersFitTheBudget", "more than 25600");
+    }
+
+    @Test
+    void failsWhenNoAnswerCameNearTheBudget() throws IOException {
+        world.with(Fault.LONG_LORE_NEVER_ARRIVES);
+        Checks checks = diagnose();
+        assertEquals(List.of("longTooltipsAreShortenedAndSaidToBe", "clientAnswersFitTheBudget"), checks.failed(),
+                checks.results().toString());
+        assertTrue(checks.results().get("clientAnswersFitTheBudget").toString().contains("nothing came near"),
+                checks.results().toString());
     }
 
     @Test

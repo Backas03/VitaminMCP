@@ -93,6 +93,17 @@ final class MenuPicture {
         return problems;
     }
 
+    static List<String> numbers(BufferedImage sent, List<Area> areas) {
+        List<String> problems = new ArrayList<>();
+        for (Area area : areas) {
+            String drawn = DrawnNumber.on(sent, area);
+            if (!drawn.equals(Integer.toString(area.slot()))) {
+                problems.add("slot " + area.slot() + " is numbered '" + drawn + "'");
+            }
+        }
+        return problems;
+    }
+
     private static void edge(List<String> problems, BufferedImage image, Area area, String side,
             int x, int y, int expected) {
         if (x < 0 || y < 0 || x >= image.getWidth() || y >= image.getHeight()) {

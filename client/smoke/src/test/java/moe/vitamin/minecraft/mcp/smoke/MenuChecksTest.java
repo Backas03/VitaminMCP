@@ -77,7 +77,8 @@ class MenuChecksTest {
 
     @Test
     void failsWhenTheLoreIsMissingFromTheTooltip() {
-        fails(Fault.LORE_IS_MISSING, menu::itemsMatch, "the server describes it as [First slot, Top left corner]");
+        fails(Fault.LORE_IS_MISSING, menu::itemsMatch,
+                "it is described as [First slot, Top left corner], but by the client [First slot]");
     }
 
     @Test
@@ -154,5 +155,48 @@ class MenuChecksTest {
         menu.open();
         menu.close();
         assertDoesNotThrow(menu::close);
+    }
+
+    @Test
+    void failsWhenAPlainItemIsNamedByItsId() {
+        fails(Fault.PLAIN_ITEMS_ARE_NAMED_BY_THEIR_ID, menu::itemsMatch,
+                "player 0: it is named Stone, but by the client minecraft:stone");
+    }
+
+    @Test
+    void failsWhenTwoDrawnNumbersAreSwapped() {
+        fails(Fault.TWO_DRAWN_NUMBERS_ARE_SWAPPED, () -> menu.annotationsMatch(out),
+                "2 problem(s): [slot 45 is numbered '54', slot 54 is numbered '45']");
+    }
+
+    @Test
+    void failsWhenEveryDrawnNumberIsOneTooHigh() {
+        fails(Fault.DRAWN_NUMBERS_START_AT_ONE, () -> menu.annotationsMatch(out), "slot 0 is numbered '1'");
+    }
+
+    @Test
+    void passesWhenLongTooltipsAreShortenedAndSaidToBe() {
+        assertDoesNotThrow(menu::longTooltipsAreShortened);
+    }
+
+    @Test
+    void failsWhenAShortenedStateSaysItIsWhole() {
+        fails(Fault.SHORTENED_STATE_SAYS_IT_IS_WHOLE, menu::longTooltipsAreShortened, "'truncated' in the state");
+    }
+
+    @Test
+    void failsWhenAShortenedStateDoesNotSayHow() {
+        fails(Fault.SHORTENED_STATE_DOES_NOT_SAY_HOW, menu::longTooltipsAreShortened, "'shortened' is null");
+    }
+
+    @Test
+    void failsWhenAShortenedTooltipLosesItsBeginning() {
+        fails(Fault.SHORTENED_TOOLTIPS_KEEP_THE_END, menu::longTooltipsAreShortened,
+                "the tooltips are not the first lines of the real ones");
+    }
+
+    @Test
+    void failsWhenSlotsAreLeftOutInsteadOfTooltipLines() {
+        fails(Fault.SLOTS_ARE_LEFT_OUT_INSTEAD, menu::longTooltipsAreShortened, "the slot numbers");
     }
 }

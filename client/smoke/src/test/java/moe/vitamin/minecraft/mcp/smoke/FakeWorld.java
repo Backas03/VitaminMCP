@@ -42,6 +42,7 @@ final class FakeWorld implements Mcp, Launcher {
         MENU_HAS_ANOTHER_ITEM,
         COUNT_IS_ALWAYS_ONE,
         LORE_IS_MISSING,
+        PLAIN_ITEMS_ARE_NAMED_BY_THEIR_ID,
         HOTBAR_COMES_LAST,
         PLAYER_SLOTS_ARE_MISSING,
         SLOTS_ARE_A_ROW_TOO_LOW,
@@ -50,6 +51,8 @@ final class FakeWorld implements Mcp, Launcher {
         HOVERED_SLOT_IS_STUCK,
         ANNOTATED_SLOTS_DIFFER,
         ONE_SLOT_IS_NOT_NUMBERED,
+        TWO_DRAWN_NUMBERS_ARE_SWAPPED,
+        DRAWN_NUMBERS_START_AT_ONE,
         SOMETHING_ELSE_IS_DRAWN,
         ORIGINAL_IS_DRAWN_ON,
         WORKING_PACK_HAS_A_PROBLEM,
@@ -74,7 +77,12 @@ final class FakeWorld implements Mcp, Launcher {
         READ_ONLY_RUNS_THE_CONSOLE_STEP,
         REFUSAL_NAMES_NO_STEP,
         KICK_HAS_NO_REASON,
-        ANSWERS_ARE_HUGE
+        ANSWERS_ARE_HUGE,
+        LONG_LORE_NEVER_ARRIVES,
+        SHORTENED_STATE_SAYS_IT_IS_WHOLE,
+        SHORTENED_STATE_DOES_NOT_SAY_HOW,
+        SHORTENED_TOOLTIPS_KEEP_THE_END,
+        SLOTS_ARE_LEFT_OUT_INSTEAD
     }
 
     static final int READ_ONLY_PORT = 25566;
@@ -84,7 +92,13 @@ final class FakeWorld implements Mcp, Launcher {
 
     private static final String PROMPT =
             "This server requires the use of a custom resource pack. Rejecting it will disconnect you.";
+    private static final String[] DIGITS = {
+        "### #.# #.# #.# ###", ".#. ##. .#. .#. ###", "### ..# ### #.. ###", "### ..# ### ..# ###",
+        "#.# #.# ### ..# ..#", "### #.. ### ..# ###", "### #.. ### #.# ###", "### ..# ..# ..# ..#",
+        "### #.# ### #.# ###", "### #.# ### ..# ###"};
+    private static final int DOT = 2;
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"$");
+    private static final Pattern COMPONENT = Pattern.compile("\\[minecraft:(\\w+)=(.*)]$");
     private static final Set<String> READING = Set.of("wait_for", "assert_block", "assert_player",
             "assert_inventory", "assert_event", "screenshot", "client_settled", "client_pack_loaded",
             "client_screen_open");
@@ -313,7 +327,16 @@ final class FakeWorld implements Mcp, Launcher {
     private void carry(String[] words) {
         String[] place = words[4].split("\\.");
         int slot = Integer.parseInt(place[1]) + (place[0].equals("hotbar") ? 0 : 9);
-        carried.put(slot, Map.of("id", words[6], "count", Integer.parseInt(words[7])));
+        Matcher component = COMPONENT.matcher(words[6]);
+        Map<String, Object> item = new HashMap<>(Map.of("id", component.replaceFirst(""),
+                "count", words.length > 7 ? Integer.parseInt(words[7]) : 1, "lore", List.of()));
+        if (component.reset().find()) {
+            Object value = Json.parse(component.group(2));
+            if (!component.group(1).equals("lore") || !has(Fault.LONG_LORE_NEVER_ARRIVES)) {
+                item.put(component.group(1), value);
+            }
+        }
+        carried.put(slot, item);
     }
 
     private synchronized void input() {
@@ -412,10 +435,36 @@ final class FakeWorld implements Mcp, Launcher {
                 "title", client.screenTitle,
                 "container", menuIsOpen(),
                 "slots", menuIsOpen() ? slots(Json.array(Json.object(screen).get("slots")).getFirst()) : List.of()));
+        shorten(facts);
         if (has(Fault.ANSWERS_ARE_HUGE)) {
             facts.put("renderer", "x".repeat(DiagnoseRun.MOST_BYTES));
         }
         return facts;
+    }
+
+    private void shorten(Map<String, Object> facts) {
+        int kept = 40;
+        while (Json.write(facts).length() > DiagnoseRun.MOST_BYTES - 200) {
+            kept--;
+            Map<String, Object> screen = Json.object(facts.get("screen"));
+            List<Object> slots = Json.array(screen.get("slots"));
+            if (has(Fault.SLOTS_ARE_LEFT_OUT_INSTEAD)) {
+                slots.removeLast();
+            } else {
+                for (Object slot : slots) {
+                    if (Json.object(slot).get("item") != null) {
+                        List<Object> lines = Json.array(Json.at(slot, "item", "tooltip"));
+                        while (lines.size() > kept) {
+                            lines.remove(has(Fault.SHORTENED_TOOLTIPS_KEEP_THE_END) ? 0 : lines.size() - 1);
+                        }
+                    }
+                }
+            }
+            screen.put("truncated", !has(Fault.SHORTENED_STATE_SAYS_IT_IS_WHOLE));
+            if (!has(Fault.SHORTENED_STATE_DOES_NOT_SAY_HOW)) {
+                facts.put("shortened", List.of("tooltips to " + kept + " lines each"));
+            }
+        }
     }
 
     private List<Object> slots(Object example) {
@@ -463,8 +512,17 @@ final class FakeWorld implements Mcp, Launcher {
 
     private Map<String, Object> playerItem(int index) {
         Map<String, Object> item = carried.get(index);
-        return item == null ? null : Map.of("id", item.get("id"), "count", item.get("count"),
-                "name", "A name", "tooltip", List.of("A name"));
+        if (item == null) {
+            return null;
+        }
+        String id = item.get("id").toString();
+        int letter = id.indexOf(':') + 1;
+        String name = has(Fault.PLAIN_ITEMS_ARE_NAMED_BY_THEIR_ID)
+                ? id
+                : Character.toUpperCase(id.charAt(letter)) + id.substring(letter + 1);
+        List<Object> tooltip = new ArrayList<>(List.of(name));
+        tooltip.addAll(Json.array(item.get("lore")));
+        return Map.of("id", id, "count", item.get("count"), "name", name, "tooltip", tooltip);
     }
 
     private Map<String, Object> inventory(String which) {
@@ -503,7 +561,9 @@ final class FakeWorld implements Mcp, Launcher {
             int x = (Integer) slot.get("x");
             int y = (Integer) slot.get("y");
             if (!has(Fault.ONE_SLOT_IS_NOT_NUMBERED) || number != 17) {
-                Screens.fill(sent, new Spec.Rect(x, y, 14, 14), Color.BLACK);
+                label(sent, x, y, has(Fault.DRAWN_NUMBERS_START_AT_ONE) ? number + 1
+                        : has(Fault.TWO_DRAWN_NUMBERS_ARE_SWAPPED) && (number == 45 || number == 54) ? 99 - number
+                        : number);
             }
             listed.add(like(Json.array(facts.get("slots")).getFirst(), "slot", number,
                     "x", has(Fault.ANNOTATED_SLOTS_DIFFER) && number == 89 ? x + 36 : x,
@@ -515,6 +575,22 @@ final class FakeWorld implements Mcp, Launcher {
         facts.put("slots", listed);
         facts.put("file", save(has(Fault.ORIGINAL_IS_DRAWN_ON) ? overFrames(sent) : original));
         return new Reply(false, Json.write(facts), List.of(new Image("image/png", Screens.png(sent))));
+    }
+
+    private static void label(BufferedImage image, int x, int y, int number) {
+        String digits = Integer.toString(number);
+        Screens.fill(image, new Spec.Rect(x, y, (4 * digits.length() + 1) * DOT, 7 * DOT), Color.BLACK);
+        for (int i = 0; i < digits.length(); i++) {
+            String[] rows = DIGITS[digits.charAt(i) - '0'].split(" ");
+            for (int row = 0; row < rows.length; row++) {
+                for (int column = 0; column < rows[row].length(); column++) {
+                    if (rows[row].charAt(column) == '#') {
+                        Screens.fill(image, new Spec.Rect(x + (1 + 4 * i + column) * DOT, y + (1 + row) * DOT,
+                                DOT, DOT), Color.WHITE);
+                    }
+                }
+            }
+        }
     }
 
     private static BufferedImage overFrames(BufferedImage image) {
