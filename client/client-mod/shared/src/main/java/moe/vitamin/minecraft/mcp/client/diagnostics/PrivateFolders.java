@@ -19,8 +19,8 @@ public final class PrivateFolders {
     private static final String SEPARATOR = "[\\\\/]";
     private static final String SEPARATORS = SEPARATOR + "++";
     private static final String NOTHING = "(?!)";
-    private static final String NOT_INSIDE_A_NAME = "(?<![\\p{L}\\p{N}_.-])";
-    private static final String END_OF_THE_NAME = "(?![\\p{L}\\p{M}\\p{N}_])";
+    private static final String NOT_INSIDE_A_NAME = "(?<![A-Za-z0-9_.-])";
+    private static final String END_OF_THE_NAME = "(?![A-Za-z0-9_])";
 
     private final Pattern folders;
 

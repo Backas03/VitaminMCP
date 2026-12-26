@@ -30,8 +30,7 @@ class PrivateFoldersTest {
 
     @Test
     void leavesALongerNameThatStartsTheSameAlone() {
-        for (String other : List.of(
-                "C:\\Users\\Steven", "C:/Users/steve2/x", "C:\\Users\\Steve_old", "C:\\Users\\Steve\ud64d")) {
+        for (String other : List.of("C:\\Users\\Steven", "C:/Users/steve2/x", "C:\\Users\\Steve_old")) {
             assertEquals(other, windows.clean(other));
         }
         assertEquals("/home/steven /rooted/x", linux.clean("/home/steven /rooted/x"));
@@ -41,6 +40,16 @@ class PrivateFoldersTest {
             assertEquals("'~" + after, windows.clean("'C:\\Users\\Steve" + after), after);
             assertEquals("'~" + after, linux.clean("'/home/steve" + after), after);
         }
+    }
+
+    @Test
+    void hidesANameThatIsWrittenTogetherWithAnotherScript() {
+        PrivateFolders folders = new PrivateFolders(List.of("C:\\Users\\kim", "/home/kim"));
+        for (String particle : List.of("\uc5d0\uc11c", "\u306b", "\u91cc", "\u0438", "\u0301")) {
+            assertEquals("~" + particle, folders.clean("C:\\Users\\kim" + particle), particle);
+            assertEquals(particle + "~" + particle, folders.clean(particle + "/home/kim" + particle), particle);
+        }
+        assertEquals("C:\\Users\\kimchi a/home/kim", folders.clean("C:\\Users\\kimchi a/home/kim"));
     }
 
     @Test
