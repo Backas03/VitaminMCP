@@ -326,8 +326,8 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper
-          key: client-modules-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
-          restore-keys: client-modules-${{ runner.os }}-
+          key: ${{ runner.os == 'Linux' && 'client-unit' || 'client-modules' }}-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os == 'Linux' && 'client-unit' || 'client-modules' }}-${{ runner.os }}-
 
       - name: Download everything the module tests need
         if: matrix.tasks != ''
@@ -340,7 +340,7 @@ jobs:
           bash client/ci/retry-downloads.sh ./gradlew "${dry[@]}" --no-daemon
 
       - name: Keep the downloads for the next run
-        if: matrix.tasks != '' && steps.downloads.outputs.cache-hit != 'true'
+        if: matrix.tasks != '' && runner.os != 'Linux' && steps.downloads.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -432,6 +432,8 @@ jobs:
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      CLIENT_VERSIONS: ${{ matrix.mc }}
     strategy:
       fail-fast: false
       matrix:
@@ -456,10 +458,10 @@ jobs:
             ~/.gradle/caches/fabric-loom/*
             !~/.gradle/caches/fabric-loom/assets
             ~/.gradle/wrapper
-          key: client-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          key: game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
           restore-keys: |
-            client-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
-            client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
 
       - name: Download everything the mod tests need and compile them
         working-directory: client/client-mod
@@ -508,6 +510,8 @@ jobs:
     if: needs.changes.outputs.client == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      CLIENT_VERSIONS: ${{ matrix.mc }}
     strategy:
       fail-fast: false
       matrix:
@@ -606,10 +610,10 @@ jobs:
             ~/.gradle/caches/fabric-loom/*
             !~/.gradle/caches/fabric-loom/assets
             ~/.gradle/wrapper
-          key: client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          key: game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
           restore-keys: |
-            client-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
-            client-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
 
       - name: Download the game and its libraries
         shell: bash
