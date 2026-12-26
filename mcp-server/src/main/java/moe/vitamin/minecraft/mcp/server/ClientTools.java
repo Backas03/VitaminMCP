@@ -72,7 +72,7 @@ final class ClientTools {
     private static final Duration LOOKUP_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration SYNC_REQUEST_TIMEOUT = Duration.ofSeconds(8);
     private static final int ATTEMPTS = 2;
-    private static final Duration EVIDENCE_LIMIT = Duration.ofMillis(4_800);
+    static final Duration EVIDENCE_LIMIT = Duration.ofMillis(4_800);
     private static final Duration EVIDENCE_WORK = Duration.ofMillis(4_300);
     private static final Duration HURRIED_LOOKUP = Duration.ofSeconds(1);
     private static final Duration HURRIED_LOG = Duration.ofMillis(2_300);
