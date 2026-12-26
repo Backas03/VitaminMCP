@@ -3,7 +3,13 @@
   "purpose": "One contract between the client mod, the test pack and the judge. Changing a value here changes all three.",
   "versions": [
     "1.21.1",
+    "1.21.3",
+    "1.21.4",
+    "1.21.5",
+    "1.21.6",
+    "1.21.7",
     "1.21.8",
+    "1.21.11",
     "26.1.2"
   ],
   "image": {
@@ -43,7 +49,13 @@
     "applied": "copied into the run directory's resourcepacks and enabled in options.txt as file/vitaminmcp-marker.zip",
     "mustLoadWithoutIncompatibleWarningOn": [
       "1.21.1",
+      "1.21.3",
+      "1.21.4",
+      "1.21.5",
+      "1.21.6",
+      "1.21.7",
       "1.21.8",
+      "1.21.11",
       "26.1.2"
     ]
   },
