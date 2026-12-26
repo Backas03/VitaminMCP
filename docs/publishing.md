@@ -112,12 +112,11 @@ Everything else copies it:
 node npm/scripts/stamp-checksums.mjs --sync
 ```
 
-That writes the version into `npm/package.json` and `server.json` (both places it appears there).
-The Claude Code plugin manifests carry it too and are not synced — set the `version` in
-`.claude-plugin/marketplace.json` and `claude-code/.claude-plugin/plugin.json` by hand. Commit
-all five files together. The release workflow refuses to build if the first three disagree with
-the tag, which is deliberate: a mismatch has to fail in the repository, not halfway through
-publishing.
+That writes the version into `npm/package.json`, `server.json` (both places it appears there),
+`.claude-plugin/marketplace.json`, `claude-code/.claude-plugin/plugin.json` and
+`bot/bot-runner-node/src/release.mjs`. Commit all six files together. The release workflow refuses to
+build if the version in the build, in `npm/package.json` or in `server.json` disagrees with the tag,
+which is deliberate: a mismatch has to fail in the repository, not halfway through publishing.
 
 ### 2. Write the release notes
 

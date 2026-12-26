@@ -176,7 +176,7 @@ that address too, a production server included.** If you use tunnels, set
 `allowed-servers=localhost:25565`, with the port of your test server, in
 `config/vitaminmcp-client.properties` in the game folder.
 
-Nothing can press a key until you set `control=true` there. **Read
+No VitaminMCP tool can press a key until you set `control=true` there. **Read
 [the warnings](INSTALL.md#let-it-control-the-game) before you do.** The whole way, and what to do when
 attaching is refused, is in
 [INSTALL.md](INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots).
