@@ -10,5 +10,7 @@ interface Hands {
 
     void tap(String key);
 
+    void click(int x, int y);
+
     void resizeGame(int width, int height);
 }

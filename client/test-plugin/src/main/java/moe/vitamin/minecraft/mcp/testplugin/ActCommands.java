@@ -1,8 +1,8 @@
 package moe.vitamin.minecraft.mcp.testplugin;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -21,7 +21,7 @@ final class ActCommands {
     private final Plugin plugin;
     private final ActListener listener;
     private final ActLog log;
-    private final Map<UUID, FakeMenu> fakes = new HashMap<>();
+    private final Map<UUID, FakeMenu> fakes = new ConcurrentHashMap<>();
 
     ActCommands(Plugin plugin, ActListener listener, ActLog log) {
         this.plugin = plugin;

@@ -89,18 +89,26 @@ record Walker(Transport server, String player, ClientControl control, Duration p
     }
 
     void standsStill(String why) {
-        double[][] last = new double[2][];
+        double[][] last = new double[3][];
         try {
             Await.until(why, patience, () -> {
                 last[0] = position();
                 server.awaitTicks(STILL_TICKS);
                 last[1] = position();
-                return distance(last[0], last[1]) < STILL ? true : null;
+                server.awaitTicks(STILL_TICKS);
+                last[2] = position();
+                return distance(last[0], last[1]) < STILL && distance(last[1], last[2]) < STILL ? true : null;
             });
         } catch (Await.TimedOut e) {
             throw new SmokeException(e.getMessage() + "; the player went on from " + Arrays.toString(last[0])
-                    + " to " + Arrays.toString(last[1]));
+                    + " over " + Arrays.toString(last[1]) + " to " + Arrays.toString(last[2]));
         }
+    }
+
+    void requireMovedFrom(double[] start, double least, String otherwise) {
+        double[] now = position();
+        require(distance(start, now) > least,
+                otherwise + ": " + Arrays.toString(start) + " to " + Arrays.toString(now));
     }
 
     private static double distance(double[] from, double[] to) {

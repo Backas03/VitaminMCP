@@ -15,6 +15,7 @@ final class Checks {
     private final Map<String, Object> results = new LinkedHashMap<>();
     private final List<String> failed = new ArrayList<>();
     private final Map<String, Object> notes = new LinkedHashMap<>();
+    private final Map<String, Object> skipped = new LinkedHashMap<>();
 
     boolean run(String name, Body body) {
         try {
@@ -28,6 +29,15 @@ final class Checks {
             System.out.println("smoke: " + name + ": " + e.getMessage());
             return false;
         }
+    }
+
+    void skip(String name, String why) {
+        skipped.put(name, why);
+        System.out.println("smoke: " + name + ": not run: " + why);
+    }
+
+    Map<String, Object> skipped() {
+        return skipped;
     }
 
     void note(String name, Object value) {

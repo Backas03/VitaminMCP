@@ -12,8 +12,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.smoke.FakeGame.Fault;
 import org.junit.jupiter.api.AfterEach;
@@ -42,7 +44,7 @@ class ActRunTest {
 
     private Checks act(ActRun.Plan plan) {
         ActRun run = new ActRun(Screens.spec(), game, () -> game, out, Path.of("pack.zip"), game.configs(),
-                client -> game.desktop, plan.linux() ? game : null, plan.linux() ? game.trap() : null, plan,
+                client -> game.desktop, plan.linux() ? game : null, plan.linux() ? game.trap() : null, plan, 2,
                 new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5)),
                 new Scene.Patience(Duration.ofSeconds(2), Duration.ofMillis(700), Duration.ofSeconds(1)));
         run.run(new DiagnoseRun.Site("act", game, 25565, 25595), game.log(),
@@ -60,6 +62,37 @@ class ActRunTest {
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(40, checks.results().size(), checks.results().toString());
         assertEquals(List.of("act", "act-rebound"), game.started);
+    }
+
+    @Test
+    void namesEveryCheckItDidNotRunOutsideTheFullPlan() throws IOException {
+        Checks full = linux();
+        game.client.close();
+        out = out.resolve("again");
+        game = new FakeGame(out);
+        Checks reduced = act(new ActRun.Plan(false, true, "26.1.2"));
+        Set<String> named = new HashSet<>(reduced.results().keySet());
+        named.addAll(reduced.skipped().keySet());
+        assertEquals(full.results().keySet(), named);
+        assertEquals(Map.of(), full.skipped());
+    }
+
+    @Test
+    void saysWhatWasNotRunWhereNoHumanCanBeImitated() {
+        Checks checks = act(new ActRun.Plan(true, false, "1.21.8"));
+        assertEquals(List.of("linkDoesNotLeaveTheGame (the system's opener)", "slotOffTheScreenFails",
+                        "slotUnderTheRecipeBookFails", "clickOnADownscaledNumberedPictureHitsTheSlot",
+                        "heldShiftLeavesAPlainClickPlain", "heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter",
+                        "humanEscapeStopsTheActionAndLocksOutEveryHolder"),
+                List.copyOf(checks.skipped().keySet()));
+    }
+
+    @Test
+    void saysSoWhenATrappedCursorCouldNotBeLookedFor() {
+        game.desktop.movable = false;
+        Checks checks = linux();
+        assertEquals(List.of("actingWithoutFocusLeavesTheCursorAlone (a trapped cursor)"),
+                List.copyOf(checks.skipped().keySet()), checks.results().toString());
     }
 
     @Test
@@ -106,6 +139,12 @@ class ActRunTest {
         "LOOK_DOES_NOT_TURN, lookReachesTheServer",
         "FAILURE_LEAVES_THE_WALK_KEY, failedActionLeavesNoKeyDown",
         "FAILURE_LEAVES_SNEAK, failedActionLeavesNoKeyDown",
+        "FAILURE_LEAVES_THE_ATTACK_KEY, failedActionLeavesNoKeyDown",
+        "NOTHING_WALKS_BEFORE_THE_FAILURE, failedActionLeavesNoKeyDown",
+        "THE_HUMANS_SHIFT_NEVER_ARRIVES, heldShiftLeavesAPlainClickPlain",
+        "A_SHIFT_LET_GO_COMES_BACK, heldShiftLeavesAPlainClickPlain",
+        "A_WALK_KEY_LET_GO_COMES_BACK, heldWalkKeyIsIgnoredWhileActingAndNotStuckAfter",
+        "THE_LOCKOUT_IS_TOO_SHORT, humanEscapeStopsTheActionAndLocksOutEveryHolder",
         "CURSOR_JUMPS, actingWithoutFocusLeavesTheCursorAlone",
         "OFF_SCREEN_SLOT_IS_CLICKED, slotOffTheScreenFails",
         "COVERED_SLOT_IS_CLICKED, slotUnderTheRecipeBookFails",

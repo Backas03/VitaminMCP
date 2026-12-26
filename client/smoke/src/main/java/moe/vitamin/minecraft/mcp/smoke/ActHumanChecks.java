@@ -22,15 +22,18 @@ final class ActHumanChecks {
     private static final int[] NARROW = {640, 480};
     private static final int[] LARGE = {1600, 900};
     private static final int[] RECIPE_BUTTON = {174, 160};
+    private static final int RELEASE_TICKS = 40;
 
     private final ActStage stage;
     private final ActChecks checks;
     private final Hands hands;
+    private final int shortestLockout;
 
-    ActHumanChecks(ActStage stage, ActChecks checks, Hands hands) {
+    ActHumanChecks(ActStage stage, ActChecks checks, Hands hands, int shortestLockout) {
         this.stage = stage;
         this.checks = checks;
         this.hands = hands;
+        this.shortestLockout = shortestLockout;
     }
 
     void slotOffTheScreen() {
@@ -130,22 +133,70 @@ final class ActHumanChecks {
     void heldShift() {
         stage.open("vmcpshop", ActChecks.SHOP);
         hands.focusGame();
-        int mark = stage.log().mark();
         hands.down("shift");
+        boolean released = false;
         try {
+            String shifted = humanClick(ActChecks.KEPT.get(0));
+            require(shifted.endsWith("type=SHIFT_LEFT"),
+                    "the Shift the human holds never reached the game, their click arrived as: " + shifted);
+            int mark = stage.log().mark();
             stage.act(clickSlot(ActChecks.BUY, "left"));
+            requirePlain(clicked(mark, ActChecks.BUY), "with a human holding Shift a plain click arrived as: ");
+            letGoOfShiftDuringAnAction();
+            released = true;
         } finally {
-            hands.up("shift");
+            if (!released) {
+                hands.up("shift");
+            }
         }
-        String line = stage.log().await(mark, "click " + stage.player() + " slot=" + ActChecks.BUY,
-                stage.scene().patience().answers());
-        require(line.endsWith("type=LEFT"), "with a human holding Shift a plain click arrived as: " + line);
+        requirePlain(humanClick(ActChecks.KEPT.get(0)),
+                "the Shift a human let go of during an action was still down after it: ");
         checks.plainClickStaysPlain("after the human let go of Shift");
     }
 
+    private void letGoOfShiftDuringAnAction() {
+        int mark = stage.log().mark();
+        Mcp.Pending acting = stage.mcp().begin(ActCalls.TOOL, ActCalls.arguments(stage.session(), List.of(
+                clickSlot(ActChecks.KEPT.get(1), "left"), waitTicks(RELEASE_TICKS),
+                clickSlot(ActChecks.KEPT.get(2), "left"))));
+        requirePlain(clicked(mark, ActChecks.KEPT.get(1)),
+                "with a human holding Shift the action's first click arrived as: ");
+        hands.up("shift");
+        require(!acting.done(), "the action ended before the human let go of Shift");
+        Mcp.Reply reply = acting.await();
+        require(!reply.error(), "client_act failed while a human let go of Shift: " + reply.text());
+        requirePlain(clicked(mark, ActChecks.KEPT.get(2)),
+                "after the human let go of Shift the action's click arrived as: ");
+    }
+
+    private String humanClick(int slot) {
+        MenuPicture.Area area = stage.slot(slot);
+        int mark = stage.log().mark();
+        hands.click(area.centerX(), area.centerY());
+        String line = clicked(mark, slot);
+        stage.server().awaitTicks(10);
+        return line;
+    }
+
+    private String clicked(int mark, int slot) {
+        return stage.log().await(mark, "click " + stage.player() + " slot=" + slot + " ",
+                stage.scene().patience().answers());
+    }
+
+    private static void requirePlain(String line, String otherwise) {
+        require(line.endsWith("type=LEFT"), otherwise + line);
+    }
+
     void heldWalkKey() {
+        walkWhileActing(false);
+        walkWhileActing(true);
+    }
+
+    private void walkWhileActing(boolean letGoDuring) {
         stage.reset();
         hands.focusGame();
+        hands.tap("1");
+        stage.reaches(selected(0), "the first hotbar slot could not be selected");
         double[] start = stage.walker().position();
         hands.down("w");
         boolean released = false;
@@ -155,16 +206,38 @@ final class ActHumanChecks {
                     ActCalls.arguments(stage.session(), List.of(waitTicks(600))));
             stage.walker().standsStill("the human's W to be ignored while the tool acts");
             require(!acting.done(), "the action ended before the player was seen standing still");
-            Mcp.Reply reply = acting.await();
-            require(!reply.error(), "client_act failed while a human held W: " + reply.text());
-            released = true;
-            hands.up("w");
-            stage.walker().standsStill("the player to stop once the human let go of W");
+            if (letGoDuring) {
+                released = true;
+                hands.up("w");
+                stage.walker().standsStill("the player to stand still after W was let go during the action");
+                require(!acting.done(), "the action ended before the human let go of W");
+            }
+            acting.cancel();
+            awaitHumanKeys();
+            if (!letGoDuring) {
+                released = true;
+                hands.up("w");
+            }
+            stage.walker().standsStill(letGoDuring
+                    ? "the W a human let go of during an action not to come back after it"
+                    : "the player to stop once the human let go of W");
         } finally {
             if (!released) {
                 hands.up("w");
             }
         }
+    }
+
+    private void awaitHumanKeys() {
+        Await.until("the cancelled action to end and take the human's keys again",
+                stage.scene().patience().answers(), () -> {
+                    hands.tap("2");
+                    return stage.server().reaches(selected(1), Duration.ofMillis(200)) ? true : null;
+                });
+    }
+
+    private String selected(int slot) {
+        return "entity @a[name=" + stage.player() + ",nbt={SelectedItemSlot:" + slot + "}]";
     }
 
     void escapeStopsAndLocksOut() {
@@ -181,6 +254,9 @@ final class ActHumanChecks {
         require(ActAnswers.CANCELLED.equals(ClientControl.code(fresh.body())),
                 "right after Esc a new holder was not refused: " + fresh.status() + " " + fresh.body());
         int seconds = ActAnswers.secondsLeft(fresh.body());
+        require(seconds >= shortestLockout,
+                "right after Esc the lockout was meant to be at least " + shortestLockout + " seconds, it is "
+                        + seconds);
         Mcp.Reply reply = stage.send(waitTicks(1));
         ActAnswers.refused(reply, ActAnswers.CANCELLED, ActAnswers.PERSON);
         ActAnswers.secondsLeft(reply.text());
@@ -204,7 +280,7 @@ final class ActHumanChecks {
         return stage.walker().act(Walker.holder(), 0, List.of(Map.of("type", "wait", "ticks", 1)));
     }
 
-    void cursorStaysWithoutFocus(Desktop desktop) {
+    boolean cursorStaysWithoutFocus(Desktop desktop) {
         stage.reset();
         stage.server().run(List.of("setblock 0 151 2 minecraft:dirt"));
         stage.act(command("vmcpshop"));
@@ -234,6 +310,7 @@ final class ActHumanChecks {
             stage.reaches("block 0 151 2 minecraft:air", "the block was not broken without focus");
             require(!movable || moves(desktop, new java.awt.Point(before.x + 40, before.y + 40)),
                     "the cursor is trapped: it could be moved before the action and cannot be after it");
+            return movable;
         } finally {
             desktop.close();
             desktop.movePointer(start);

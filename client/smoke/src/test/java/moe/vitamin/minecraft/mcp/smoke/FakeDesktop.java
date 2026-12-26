@@ -53,7 +53,6 @@ final class FakeDesktop implements Desktop {
 
     Point pointer = new Point(100, 100);
     boolean movable = true;
-    boolean trappedByTheGame;
 
     @Override
     public Point pointer() {

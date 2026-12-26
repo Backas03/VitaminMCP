@@ -31,6 +31,8 @@ final class ActChecks {
     static final int BUY = 13;
     static final int MARKED = 9;
     static final List<Integer> KEPT = List.of(29, 31, 33);
+    private static final int HELD_TICKS = 5;
+    private static final double HELD_DISTANCE = 0.1;
     static final int REPEATS = 3;
     private static final String CONFIRM_COMMAND = "Confirm Command Execution";
     static final String LINK = "http://127.0.0.1:9/vmcp";
@@ -467,9 +469,7 @@ final class ActChecks {
         stage.control().input(List.of(Map.of("type", "press", "key", "key.keyboard.1", "ticks", 1)));
         String player = "entity @a[name=" + stage.player() + ",nbt={SelectedItemSlot:";
         stage.reaches(player + "0}]", "the first hotbar slot could not be selected");
-        String holder = Walker.holder();
-        ClientControl.Response answer = stage.walker().act(holder, 0, List.of(Map.of("type", "scroll", "amount", -1)));
-        require(answer.status() == 200, "scroll failed: " + answer.status() + " " + answer.body());
+        stage.act(ActCalls.scroll(-1));
         stage.reaches(player + "1}]", "scrolling down did not select the second hotbar slot");
     }
 
@@ -482,14 +482,16 @@ final class ActChecks {
 
     void failureLeavesNoKeyDown() {
         stage.reset();
-        stage.server().run(List.of("setblock 0 151 2 minecraft:dirt"));
-        stage.server().awaitTicks(2);
+        double[] start = stage.walker().position();
         ClientControl.Response answer = stage.walker().act(Walker.holder(), 0, List.of(
                 ActStage.down("key.forward"), ActStage.down("key.sneak"), ActStage.down("key.attack"),
+                Map.of("type", "wait", "ticks", HELD_TICKS),
                 Map.of("type", "text", "text", "nowhere")));
         require(ActAnswers.INPUT_IGNORED.equals(ClientControl.code(answer.body())),
                 "the request was meant to fail at its text step: " + answer.status() + " " + answer.body());
         stage.walker().standsStill("the player to stop, with the walk key released after the failure");
+        stage.walker().requireMovedFrom(start, HELD_DISTANCE,
+                "the player did not walk before the failing step, so no key is known to have been held");
         stage.server().run(List.of("tp " + stage.player() + " 0.5 150 0.5 0 0",
                 "setblock 0 151 2 minecraft:air", "setblock 0 151 2 minecraft:dirt"));
         stage.server().awaitTicks(40);

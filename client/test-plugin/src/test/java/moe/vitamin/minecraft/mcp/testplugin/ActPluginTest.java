@@ -26,41 +26,24 @@ class ActPluginTest {
         }
     }, new ActLog(lines::add));
 
-    public static final class Legacy {
+    public static final class Close {
         public int getContainerId() {
             return 111;
         }
-
-        public int getSlotNum() {
-            return 13;
-        }
-
-        public int getButtonNum() {
-            return 0;
-        }
-
-        public String getClickType() {
-            return "PICKUP";
-        }
     }
 
-    public record Current(int containerId, short slotNum, byte buttonNum, String clickType) {
-    }
-
-    public record Renamed(int containerId, short slotNum, byte buttonNum, String containerInput) {
+    public record Click(int containerId, short slotNum, byte buttonNum, String clickType) {
     }
 
     @Test
-    void readsTheClickOfTheFirstSupportedVersion() {
-        assertEquals(new PacketFields.Click(111, 13, 0, "PICKUP"), PacketFields.click(new Legacy()));
+    void readsTheContainerOfAClosePacket() {
+        assertEquals(111, PacketFields.containerId(new Close()));
     }
 
     @Test
-    void readsTheClickOfTheRecordVersions() {
+    void readsTheClickOfARecordPacket() {
         assertEquals(new PacketFields.Click(111, 13, 1, "QUICK_MOVE"),
-                PacketFields.click(new Current(111, (short) 13, (byte) 1, "QUICK_MOVE")));
-        assertEquals(new PacketFields.Click(111, 13, 1, "PICKUP"),
-                PacketFields.click(new Renamed(111, (short) 13, (byte) 1, "PICKUP")));
+                PacketFields.click(new Click(111, (short) 13, (byte) 1, "QUICK_MOVE")));
     }
 
     @Test

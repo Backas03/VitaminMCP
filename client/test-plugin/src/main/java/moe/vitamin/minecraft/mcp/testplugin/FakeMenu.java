@@ -27,7 +27,7 @@ final class FakeMenu {
     private final ActLog log;
     private final List<Item> items = new ArrayList<>(Collections.nCopies(SIZE, Item.NONE));
     private int stateId;
-    private boolean open;
+    private volatile boolean open;
 
     FakeMenu(String player, Wire wire, ActLog log) {
         this.player = player;
