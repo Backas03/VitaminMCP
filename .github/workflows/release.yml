@@ -134,6 +134,7 @@ jobs:
           - target: darwin-x64
             asset: bot-runner-darwin-x64
             os: macos-15-intel
+            node: '24.23.0'
           - target: darwin-arm64
             asset: bot-runner-darwin-arm64
             os: macos-15
@@ -148,7 +149,7 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node || '24' }}
 
       - name: Install runner dependencies
         working-directory: bot/bot-runner-node
