@@ -1,0 +1,148 @@
+name: Published
+
+on:
+  push:
+    branches:
+      - feat/real-client-published
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  files:
+    name: Compare the published files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: client/ci
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Compare GitHub, Modrinth, npm and the MCP registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python client/ci/published.py files
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: files
+          path: published-out
+          if-no-files-found: error
+
+  stranger:
+    name: Install on ${{ matrix.os }}${{ matrix.game && (matrix.fabric-api && ' with Fabric API' || ' without Fabric API') || ', bot runner only' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            game: true
+            fabric-api: true
+          - os: ubuntu-24.04
+            game: true
+            fabric-api: false
+          - os: windows-2025
+            game: true
+            fabric-api: true
+          - os: macos-15
+            game: true
+            fabric-api: true
+          - os: macos-15-intel
+            game: false
+            fabric-api: false
+    env:
+      GAME: ${{ matrix.game }}
+      FABRIC_API: ${{ matrix.fabric-api }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: client/ci
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install the published files and the game
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python client/ci/published.py install
+
+      - name: Install Xvfb, a window manager and llvmpipe
+        if: matrix.game && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox libgl1-mesa-dri libglx-mesa0 libgl1
+
+      - name: Widen the display so a 1280 pixel window fits
+        if: matrix.game && runner.os == 'Windows'
+        shell: pwsh
+        run: ./client/ci/set-display.ps1 -Width 1920 -Height 1080
+
+      - name: Put Mesa beside a private copy of the JDK
+        if: matrix.game && runner.os == 'Windows'
+        shell: bash
+        env:
+          MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          curl -fsSL --connect-timeout 20 --max-time 600 --retry 5 --retry-all-errors -o "$temp/mesa.7z" "$MESA_URL"
+          echo "$MESA_SHA256  $temp/mesa.7z" | sha256sum -c -
+          7z x -y -o"$(cygpath -w "$temp/mesa")" "$(cygpath -w "$temp/mesa.7z")" 'x64\*' > /dev/null
+          cp -r "$(cygpath -u "$JAVA_HOME")" "$temp/mesa-jdk"
+          cp "$temp"/mesa/x64/*.dll "$temp/mesa-jdk/bin/"
+          echo "GAME_JAVA=$(cygpath -m "$temp/mesa-jdk/bin/java.exe")" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+
+      - name: Wrap the game's GLFW for the software renderer
+        if: matrix.game && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/glfw-home"
+          cache="$home/.gradle/caches/modules-2/files-2.1/org.lwjgl/lwjgl-glfw"
+          mkdir -p "$cache"
+          cp "$HOME/Library/Application Support/minecraft/libraries/org/lwjgl/lwjgl-glfw"/*/*-natives-macos-arm64.jar "$cache/"
+          HOME="$home" bash client/ci/wrap-glfw.sh "$RUNNER_TEMP/glfw"
+          echo "GAME_JVM_ARGS=-Dorg.lwjgl.glfw.libname=$RUNNER_TEMP/glfw/libglfw.dylib" >> "$GITHUB_ENV"
+
+      - name: Follow INSTALL.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          wrap=()
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$GAME" = "true" ]; then
+            export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+            wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
+          fi
+          ${wrap[@]+"${wrap[@]}"} python client/ci/published.py play
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.fabric-api && 'with' || 'without' }}-fabric-api
+          path: published-out
+          if-no-files-found: error
