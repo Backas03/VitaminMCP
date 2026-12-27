@@ -191,9 +191,7 @@ class AtMedium(unittest.TestCase):
         self.assertIn('echo 90 > `"$lab\\done`""', script.split("':wrong'")[1])
 
     def test_every_caller_waits_less_than_its_job_may_take(self):
-        for file, name in (("client.yml", "modules"), ("client.yml", "launch"), ("stage5-lab.yml", "real-multimc")):
-            if not (CI.parents[1] / ".github/workflows" / file).exists():
-                continue
+        for file, name in (("client.yml", "modules"), ("client.yml", "launch")):
             text = job(workflow(file), name)
             limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)", text)[1])
             call = re.search(r"as_medium\.ps1 -Way .*?-Minutes (\d+)", text, re.DOTALL)
