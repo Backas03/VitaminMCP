@@ -76,6 +76,7 @@ final class LaunchRun {
     Runnable forget = this::forgetTraces;
     LongPredicate running = pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     Markers markers = this::markers;
+    private final LaunchCalls.Stall stall = new LaunchCalls.Stall(this::startedAgain);
     Consumer<List<String>> byHandUntilItEnds = more -> waitFor(byHand(more.toArray(String[]::new)));
     Checks.Body personsGame = this::survives;
     private long longestGoneMillis;
@@ -116,7 +117,7 @@ final class LaunchRun {
         } else {
             starting("noDisplayIsRefused", () -> {
                 try (Mcp mcp = session(servers.withoutDisplay())) {
-                    noDisplay(new LaunchCalls(mcp, SESSION));
+                    noDisplay(calls(mcp));
                 }
             });
         }
@@ -127,6 +128,10 @@ final class LaunchRun {
     void prepare() {
         standIn.set("options", windowOptions(spec));
         standIn.set("username", player());
+    }
+
+    private void startedAgain(String reason) {
+        checks.note("startedAgainAfterAStallInConfiguration", Map.of("check", checks.running(), "reason", reason));
     }
 
     void starting(String name, Checks.Body body) {
@@ -253,7 +258,7 @@ final class LaunchRun {
     private void refusesRaisedRights(String... notRun) {
         starting("raisedRightsAreRefused", () -> {
             try (Mcp mcp = session()) {
-                Mcp.Reply reply = new LaunchCalls(mcp, SESSION).raw(false);
+                Mcp.Reply reply = calls(mcp).raw(false);
                 require(reply.error() && reply.text().contains("launch_failed")
                         && reply.text().contains("administrator rights"), "expected a refusal of the rights, got "
                                 + reply.text());
@@ -266,6 +271,10 @@ final class LaunchRun {
 
     private String player() {
         return spec.text("server", "username");
+    }
+
+    private LaunchCalls calls(Mcp mcp) {
+        return new LaunchCalls(mcp, SESSION, System::nanoTime, stall);
     }
 
     private Mcp session() {
@@ -286,7 +295,7 @@ final class LaunchRun {
     private void play(String form) {
         standIn.set("form", form);
         try (Mcp mcp = session()) {
-            LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+            LaunchCalls calls = calls(mcp);
             if (form.equals("quickPlay")) {
                 starting("playerOnlineWithABotOfTheSameName", () -> playerOnline(mcp, calls));
                 starting("aNewStartAfterAToldFailure", () -> toldFailureThenANewStart(calls));
@@ -551,7 +560,7 @@ final class LaunchRun {
         standIn.hold(true);
         Mcp mcp = session();
         try {
-            String status = new LaunchCalls(mcp, SESSION).confirmed(limits.answers()).status();
+            String status = calls(mcp).confirmed(limits.answers()).status();
             require(status.equals("waiting_for_launcher"), "expected the launcher to be waited for, got " + status);
         } finally {
             end(mcp, killed);
@@ -568,7 +577,7 @@ final class LaunchRun {
         int before = standIn.games().size();
         Mcp mcp = session();
         try {
-            LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+            LaunchCalls calls = calls(mcp);
             calls.confirmed(limits.answers());
             Await.until("the game process", limits.ready(), () -> standIn.games().size() > before ? true : null);
         } finally {
@@ -588,7 +597,7 @@ final class LaunchRun {
         try {
             Mcp mcp = session();
             try {
-                new LaunchCalls(mcp, SESSION).until("joining", limits.ready());
+                calls(mcp).until("joining", limits.ready());
                 Await.until("the game to ask for the pack while it joins", limits.answers(),
                         () -> site.pack().requests().size() > asked ? true : null);
             } catch (RuntimeException e) {
@@ -607,7 +616,7 @@ final class LaunchRun {
         forget.run();
         Mcp mcp = session();
         try {
-            new LaunchCalls(mcp, SESSION).until("ready", limits.ready());
+            calls(mcp).until("ready", limits.ready());
             site.server().awaitPlayer(player());
         } catch (RuntimeException e) {
             mcp.close();
@@ -622,7 +631,7 @@ final class LaunchRun {
         forget.run();
         Mcp mcp = session();
         try {
-            new LaunchCalls(mcp, SESSION).until("ready", limits.ready());
+            calls(mcp).until("ready", limits.ready());
             site.server().awaitPlayer(player());
             longAction(mcp);
         } catch (RuntimeException e) {
@@ -653,7 +662,7 @@ final class LaunchRun {
         Mcp mcp = session(servers.packaged());
         List<ProcessHandle> processes;
         try {
-            new LaunchCalls(mcp, SESSION).until("ready", limits.ready());
+            calls(mcp).until("ready", limits.ready());
             site.server().awaitPlayer(player());
             processes = mcp.processes();
             require(processes.stream().anyMatch(process -> process.info().command().orElse("").contains("java")),
@@ -703,7 +712,7 @@ final class LaunchRun {
         seedMinecraftFolderOfTheRunner();
         starting("instanceIsMade", () -> {
             try (Mcp mcp = session()) {
-                LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+                LaunchCalls calls = calls(mcp);
                 calls.until("ready", limits.ready());
                 calls.stop();
             }
@@ -756,7 +765,7 @@ final class LaunchRun {
         try {
             persons = Handshakes.await(home, java.util.Set.of(), limits.ready(), launcher);
             try (Mcp mcp = session()) {
-                LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+                LaunchCalls calls = calls(mcp);
                 calls.until("ready", limits.ready());
                 site.server().awaitPlayer(player());
             }
