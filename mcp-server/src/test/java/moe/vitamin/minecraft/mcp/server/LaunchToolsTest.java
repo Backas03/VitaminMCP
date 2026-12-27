@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
@@ -211,7 +212,7 @@ class LaunchToolsTest {
     }
 
     @Test
-    void aCallCancelledBeforeTheStartStartsNothing() {
+    void aCallCancelledBeforeTheStartStartsNothing() throws IOException {
         agent.during = tool -> {
             if ("server_info".equals(tool)) {
                 server.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
@@ -221,11 +222,11 @@ class LaunchToolsTest {
 
         assertNull(server.handle(call(7, "client_launch", "{}")));
 
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
-    void anAgentThatDoesNotAllowChangesGetsNoPlayer() {
+    void anAgentThatDoesNotAllowChangesGetsNoPlayer() throws IOException {
         agent.readOnly = true;
         assertRefused("read_only", launch(), "ask them, and do not change that file");
         agent.readOnly = null;
@@ -233,7 +234,7 @@ class LaunchToolsTest {
         agent.readOnly = false;
         agent.broken = Set.of("server_info");
         assertRefused("read_only", launch(), "asking it failed");
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -266,7 +267,7 @@ class LaunchToolsTest {
         LocalHandshake.remove(agent.port());
         assertNotLocal(() -> local("127.0.0.1", PORT, TOKEN));
         assertRefused("server_not_local", launch(), "'lobby'");
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -275,7 +276,7 @@ class LaunchToolsTest {
             handshake(process[0], process[1]);
             assertRefused("agent_outdated", launch(), "update the plugin");
         }
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -284,7 +285,7 @@ class LaunchToolsTest {
         mod();
 
         assertRefused("player_online", launch(), StandInMod.FIRST, "client_inspect");
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -292,7 +293,7 @@ class LaunchToolsTest {
         mod().hello.put("phase", "configuration");
 
         assertRefused("player_online", launch(), StandInMod.FIRST);
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -464,12 +465,12 @@ class LaunchToolsTest {
     }
 
     @Test
-    void whatTheServerRunsHasToFitAMod() {
+    void whatTheServerRunsHasToFitAMod() throws IOException {
         agent.version = "1.21.9 (MC: 1.21.9)";
         assertRefused("version_not_supported", launch(), "1.21.9", "[1.21.8]");
         agent.version = "unknown";
         assertRefused("version_not_supported", launch(), "does not say");
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -477,7 +478,7 @@ class LaunchToolsTest {
         jar("1.21.8", "4.0.9");
 
         assertRefused("mod_jar_mismatch", launch(), "4.0.9", "4.1.0");
-        assertFalse(multimc.isAsked());
+        assertNothingWasStarted();
     }
 
     @Test
@@ -590,6 +591,13 @@ class LaunchToolsTest {
         LaunchTools.requireLocal("lobby", host, port, agent.port(), token);
     }
 
+    private void assertNothingWasStarted() throws IOException {
+        assertFalse(multimc.isAsked());
+        try (Stream<Path> prepared = Files.list(multimc.instances)) {
+            assertEquals(List.of(), prepared.toList());
+        }
+    }
+
     private static void assertNotLocal(org.junit.jupiter.api.function.Executable check) {
         String why = assertThrows(IllegalStateException.class, check).getMessage();
         assertTrue(why.startsWith("server_not_local: "), why);
@@ -614,6 +622,7 @@ class LaunchToolsTest {
         StandInMultiMc.Game game = game()
                 .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start().join();
         game.announce(StandInMod.FIRST);
+        until(() -> multimc.launcher.status().instanceId().isPresent());
         agent.online = true;
         return game;
     }
