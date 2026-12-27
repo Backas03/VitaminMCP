@@ -357,6 +357,69 @@ def instances_of(record, data, label):
     record.say(f"accounts.json after {label}: exists={(data / 'accounts.json').exists()}")
 
 
+def socket_path_length(folder):
+    return len(folder) + 1 + len("qtsingleapp-") + 40
+
+
+def launches_in(log):
+    return log.read_text(errors="replace").count('Task "LaunchController(') if log.is_file() else 0
+
+
+def requests_of(program, probe, changed):
+    environment = [part for name, value in changed.items() for part in ("--env", f"{name}={value}")]
+    return {"the program": [str(program), "--launch", probe],
+            "open -n --args": ["open", "-n", *environment, str(program.parents[2]), "--args", "--launch", probe]}
+
+
+def said_by(command):
+    return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+
+
+def temporary_folder_of(pid):
+    found = [word for word in said_by(["ps", "eww", "-o", "command=", "-p", str(pid)]).split()
+             if word.startswith("TMPDIR=")]
+    return found[-1].split("=", 1)[1] if found else None
+
+
+def mac_probe(record, program, data):
+    log = data / "MultiMC-0.log"
+    record.say("== which request reaches an open MultiMC on macOS; the limit of a socket path is 104 with its end")
+    job = os.environ.get("TMPDIR", "")
+    for name, value in (("the job", job), ("launchctl", said_by(["launchctl", "getenv", "TMPDIR"])),
+                        ("getconf", said_by(["getconf", "DARWIN_USER_TEMP_DIR"]))):
+        record.say(f"TMPDIR of {name}={value!r} canonical={os.path.realpath(value) if value else None!r} "
+                   f"socket path length={socket_path_length(os.path.realpath(value)) if value else None}")
+    for opened, changed in (("open MultiMC.app", {}), ("the program", {}), ("the program", {"TMPDIR": "/tmp"})):
+        label = f"opened with {opened} {changed}"
+        output = record.folder / f"mac-probe-{opened.split()[0]}{len(changed)}.log"
+        log.unlink(missing_ok=True)
+        if opened == "the program":
+            with output.open("w") as said:
+                subprocess.Popen([str(program)], cwd=data, stdin=subprocess.DEVNULL, stdout=said,
+                                 stderr=subprocess.STDOUT, env={**os.environ, **changed})
+        else:
+            subprocess.run(["open", "--stdout", str(output), "--stderr", str(output), str(program.parents[2])])
+        shown = until(120, lambda: main_window_shown(log))
+        pids = running(program)
+        folder = temporary_folder_of(pids[0]) if pids else None
+        sockets = [path.name for path in Path(os.path.realpath(folder)).glob("qtsingleapp-*")
+                   if path.is_socket()] if folder else []
+        held = [line for pid in pids for line in said_by(["lsof", "-a", "-U", "-p", str(pid)]).splitlines()
+                if "qtsingleapp" in line]
+        refused = output.is_file() and "listen on local socket failed" in output.read_text(errors="replace")
+        record.say(f"{label}: shown={shown} TMPDIR of the process={folder!r} sockets there={sockets} "
+                   f"held by it={len(held)} listen failed={refused}")
+        for way in ("the program", "open -n --args"):
+            probe = f"vitaminmcp-probe-{secrets.token_hex(4)}"
+            command = requests_of(program, probe, changed)[way]
+            subprocess.run(command, cwd=data, env={**os.environ, **changed}, timeout=60,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            reached = until(30, lambda: log.is_file() and probe in log.read_text(errors="replace"))
+            record.say(f"{label}: request with {way} reached the open MultiMC: {'yes' if reached else 'no'} "
+                       f"processes={len(running(program))}")
+        close(record, program)
+
+
 def scenario(record, work, program, jar, agent, mods, runner, version, already_open):
     data = data_of(program, sys.platform)
     home = work / "home"
@@ -369,6 +432,7 @@ def scenario(record, work, program, jar, agent, mods, runner, version, already_o
             shown.append(open_plain(record, [program], data))
             picture(record, f"{version}-open-before")
         record.say(f"processes before: {running(program)}")
+        launched = launches_in(data / "MultiMC-0.log")
         mcp = Mcp(jar, environment_of(home, program, mods, runner), record.folder / f"mcp-{version}.log")
         session = mcp.tool(record, "session_start", {"session": "lab", "mcpPort": server.agent_port})
         launches = []
@@ -376,6 +440,9 @@ def scenario(record, work, program, jar, agent, mods, runner, version, already_o
             launches.append(mcp.tool(record, "client_launch", {"session": "lab"}))
             record.say(f"processes: {running(program)}")
             picture(record, f"{version}-call-{call}")
+        if already_open:
+            reached = launches_in(data / "MultiMC-0.log") > launched
+            record.say(f"request reached the open MultiMC: {'yes' if reached else 'no'}")
         keep(record, data, f"{version}-waiting")
         mcp.tool(record, "client_launch", {"session": "lab", "stop": True})
         record.say(f"processes after stop: {running(program)}")
@@ -448,6 +515,12 @@ def main():
         where_multimc_wrote(record, work, data, written)
         keep(record, data, "first-run")
         close(record, program)
+        if MAC:
+            try:
+                mac_probe(record, program, data)
+            except Exception as error:
+                found.append(f"the probe of macOS broke off: {type(error).__name__}: {error}")
+            close(record, program)
         for version, already_open in (("1.21.8", False), ("26.1.2", True)):
             try:
                 found += [f"{version}: {shortfall}" for shortfall in
