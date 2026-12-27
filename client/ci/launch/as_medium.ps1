@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Way,
     [Parameter(Mandatory)][string]$ArgumentsFile,
+    [Parameter(Mandatory)][int]$Minutes,
     [string]$Directory = $PWD.Path,
     [string]$PrivateHome,
     [switch]$AdministrativeShare
@@ -94,9 +95,16 @@ Set-Content -Encoding ascii $file $lines
 $who = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
 $started = Start-Process -FilePath $file -Credential $who -LoadUserProfile -WorkingDirectory $lab -PassThru `
     -RedirectStandardOutput "$lab\pipe.log" -RedirectStandardError "$lab\errors.log"
-$ended = $started.WaitForExit(50 * 60 * 1000)
-if (Test-Path "$lab\output.log") {
-    Get-Content "$lab\output.log"
+$ended = $false
+try {
+    $ended = $started.WaitForExit($Minutes * 60 * 1000)
+} finally {
+    if (-not $ended) {
+        & "$system\taskkill.exe" /T /F /PID $started.Id | Out-Host
+    }
+    if (Test-Path "$lab\output.log") {
+        Get-Content "$lab\output.log"
+    }
 }
 if (-not $ended -or -not (Test-Path "$lab\done")) {
     Get-Content "$lab\pipe.log", "$lab\errors.log" -ErrorAction SilentlyContinue

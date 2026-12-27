@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -17,6 +18,11 @@ class LaunchCallsTest {
     private final Queue<Mcp.Reply> replies = new ArrayDeque<>();
     private final AtomicLong now = new AtomicLong();
     private Duration perCall = Duration.ofSeconds(1);
+    private final List<Map<String, Object>> asked = new ArrayList<>();
+    private final List<String> started = new ArrayList<>();
+    private final LaunchCalls.Stall stall = new LaunchCalls.Stall(started::add);
+    private static final String STALL = "Internal Exception: io.netty.handler.codec.EncoderException: Pipeline has no "
+            + "outbound protocol configured, can't process packet ServerboundKeepAlivePacket@1";
 
     private final Mcp mcp = new Mcp() {
         @Override
@@ -27,6 +33,7 @@ class LaunchCallsTest {
         @Override
         public Mcp.Reply call(String tool, Map<String, Object> arguments) {
             now.addAndGet(perCall.toNanos());
+            asked.add(Map.of("tool", tool, "arguments", arguments));
             return replies.remove();
         }
 
@@ -99,6 +106,79 @@ class LaunchCallsTest {
         answers("starting", "starting", "starting");
 
         assertThrows(SmokeException.class, () -> calls.until("ready", Duration.ofSeconds(2)));
+    }
+
+    private final LaunchCalls stalling = new LaunchCalls(mcp, "marker", now::get, stall);
+
+    private void leftTheServer(String reason) {
+        replies.add(new Mcp.Reply(false, "{\"status\":\"not_on_server\",\"client\":\"abc\"}", List.of()));
+        String found = reason == null ? "" : ",\"disconnect\":\"" + reason + "\"";
+        replies.add(new Mcp.Reply(false, "{\"phase\":\"disconnected\"" + found + "}", List.of()));
+    }
+
+    @Test
+    void startsOnceMoreAfterTheStallOfTheGameInConfiguration() {
+        leftTheServer(STALL);
+        answers("stopped", "starting", "ready");
+
+        assertEquals("ready", stalling.until("ready", Duration.ofMinutes(1)).status());
+        assertEquals(List.of(STALL), started);
+        assertEquals(Map.of("tool", "client_inspect", "arguments", Map.of("what", "diagnostics", "client", "abc")),
+                asked.get(1));
+        assertEquals(Map.of("tool", "client_launch", "arguments", Map.of("session", "marker", "stop", true)),
+                asked.get(2));
+    }
+
+    @Test
+    void knowsTheStallByTheNameThatHoldsInEvery121Version() {
+        String hidden = STALL.replace("ServerboundKeepAlivePacket", "net.minecraft.class_2827");
+        leftTheServer(hidden);
+        answers("stopped", "ready");
+
+        assertEquals("ready", stalling.until("ready", Duration.ofMinutes(1)).status());
+        assertEquals(List.of(hidden), started);
+    }
+
+    @Test
+    void anotherPacketInTheSameGapIsNotTheStall() {
+        leftTheServer(STALL.replace("ServerboundKeepAlivePacket", "net.minecraft.class_28271"));
+
+        assertThrows(SmokeException.class, () -> stalling.until("ready", Duration.ofMinutes(1)));
+        assertEquals(List.of(), started);
+    }
+
+    @Test
+    void failsAtTheStallASecondTimeAlsoInAnotherSession() {
+        leftTheServer(STALL);
+        answers("stopped", "ready");
+        stalling.until("ready", Duration.ofMinutes(1));
+        leftTheServer(STALL);
+
+        SmokeException failed = assertThrows(SmokeException.class,
+                () -> new LaunchCalls(mcp, "marker", now::get, stall).until("ready", Duration.ofMinutes(1)));
+        assertTrue(failed.getMessage().contains("ServerboundKeepAlivePacket"), failed.getMessage());
+        assertEquals(1, started.size());
+    }
+
+    @Test
+    void failsAtOnceForAnotherReasonAndSaysIt() {
+        leftTheServer("Kicked for flying");
+
+        SmokeException failed = assertThrows(SmokeException.class,
+                () -> stalling.until("ready", Duration.ofMinutes(1)));
+        assertTrue(failed.getMessage().contains("Kicked for flying"), failed.getMessage());
+        assertEquals(List.of(), started);
+        assertEquals(2, asked.size());
+    }
+
+    @Test
+    void failsAtOnceWhenTheProductGivesNoReason() {
+        leftTheServer(null);
+
+        SmokeException failed = assertThrows(SmokeException.class,
+                () -> stalling.until("ready", Duration.ofMinutes(1)));
+        assertTrue(failed.getMessage().contains("no reason"), failed.getMessage());
+        assertEquals(2, asked.size());
     }
 
     @Test

@@ -47,6 +47,7 @@ class LaunchRunOrderTest {
     private boolean moved;
     private boolean bot;
     private boolean personStopped;
+    private boolean unconfirmed;
     private long lingerMillis;
     private Path log;
 
@@ -147,6 +148,7 @@ class LaunchRunOrderTest {
     private final class Launcher implements Mcp {
         private final boolean display;
         private long game = -1;
+        private boolean told;
         private String state = "none";
         private CompletableFuture<Mcp.Reply> action;
 
@@ -186,6 +188,10 @@ class LaunchRunOrderTest {
         private Mcp.Reply launch() {
             if (!display) {
                 return refused("launch_failed: neither DISPLAY nor WAYLAND_DISPLAY");
+            }
+            told = unconfirmed && !told;
+            if (told) {
+                return said("{\"status\":\"not_confirmed\"}");
             }
             if (state.equals("none") || state.equals("failed")) {
                 return start();
@@ -447,7 +453,7 @@ class LaunchRunOrderTest {
                 folder, folder, hands, false, folder.resolve("home/.minecraft"), SHORT);
         run.running = this::running;
         run.kill = this::kill;
-        run.markers = calls -> calls.call();
+        run.markers = calls -> calls.confirmed(SHORT.answers());
         run.byHandUntilItEnds = more -> endByTheMod(startGame());
         run.personsGame = () -> {
         };
@@ -459,6 +465,26 @@ class LaunchRunOrderTest {
         LaunchRun run = run();
 
         run.play();
+
+        assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
+    }
+
+    @Test
+    void passesPlayWhenEveryOtherAnswerIsNotConfirmed() {
+        unconfirmed = true;
+        LaunchRun run = run();
+
+        run.play();
+
+        assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
+    }
+
+    @Test
+    void passesTheEndsWhenEveryOtherAnswerIsNotConfirmed() {
+        unconfirmed = true;
+        LaunchRun run = run();
+
+        run.ends();
 
         assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
     }
