@@ -212,7 +212,7 @@ public final class StandIn {
         useHome();
         ClientLauncher launcher = new ClientLauncher(
                 Files.readString(files(HERE).resolve("program")), null, () -> true, starter,
-                ClientLauncher.Limits.USUAL);
+                GameProcess::end, ClientLauncher.Limits.USUAL);
         ClientLauncher.Status status = launcher.begin(new ClientLauncher.Request(
                 "a", 25565, "1.21.8", Path.of(Files.readString(files(HERE).resolve("mod"))), false, (id, name) -> false));
         while (status.instanceId().isEmpty() || status.phase() != ClientLauncher.Phase.JOINING) {

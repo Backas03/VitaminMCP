@@ -86,6 +86,11 @@ public final class ClientLauncher implements AutoCloseable {
         void start(Path executable, List<String> arguments) throws IOException;
     }
 
+    @FunctionalInterface
+    interface Ending {
+        boolean end(ProcessHandle game, Duration patience);
+    }
+
     record Limits(
             Duration notice,
             Duration poll,
@@ -105,20 +110,24 @@ public final class ClientLauncher implements AutoCloseable {
     private final String launcherData;
     private final Rights rights;
     private final Starter starter;
+    private final Ending ending;
     private final Limits limits;
 
     private Launch launch;
     private boolean closed;
 
     public ClientLauncher(String launcher, String launcherData) {
-        this(launcher, launcherData, SystemTool::hasOrdinaryRights, DetachedStart::start, Limits.USUAL);
+        this(launcher, launcherData, SystemTool::hasOrdinaryRights, DetachedStart::start, GameProcess::end,
+                Limits.USUAL);
     }
 
-    ClientLauncher(String launcher, String launcherData, Rights rights, Starter starter, Limits limits) {
+    ClientLauncher(
+            String launcher, String launcherData, Rights rights, Starter starter, Ending ending, Limits limits) {
         this.launcher = launcher;
         this.launcherData = launcherData;
         this.rights = rights;
         this.starter = starter;
+        this.ending = ending;
         this.limits = limits;
     }
 
@@ -130,8 +139,10 @@ public final class ClientLauncher implements AutoCloseable {
             if (launch.isFor(request.session())) {
                 return launch.answer();
             }
-            throw new LaunchException(LaunchError.BUSY, "A game started for another session is still open, or the last "
-                    + "one is still closing. Stop that one or wait a few seconds, and call again.");
+            throw new LaunchException(LaunchError.BUSY, launch.isStillOpen()
+                    ? Launch.STILL_OPEN
+                    : "A game started for another session is still open, or the last one is still closing. Stop that one or "
+                            + "wait a few seconds, and call again.");
         }
         refuseAfterTheStopOfAPerson();
         refuseRaisedRights();
@@ -156,7 +167,7 @@ public final class ClientLauncher implements AutoCloseable {
             return nothingStarted();
         }
         Status ended = stopped.stop();
-        return ended.phase() == Phase.STOPPED ? ended : nothingStarted();
+        return ended.phase() == Phase.FAILED && stopped.isOver() ? nothingStarted() : ended;
     }
 
     @Override
@@ -225,7 +236,8 @@ public final class ClientLauncher implements AutoCloseable {
             LaunchTicket ticket = LaunchTicket.create(door.getLocalPort(), request.serverPort(),
                     request.control() && refusedBy.isEmpty(), LocalHandshake.directory().toAbsolutePath().getParent());
             ticket.write();
-            prepared = new Launch(request, multimc, instance, refusedBy, ticket, door, lock, starter, limits);
+            prepared = new Launch(request, multimc, instance, refusedBy, ticket, door, lock, starter, ending,
+                    limits);
             return prepared;
         } catch (IOException | IllegalStateException | DirectoryIteratorException failure) {
             throw unprepared(failure);

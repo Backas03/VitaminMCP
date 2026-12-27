@@ -17,6 +17,7 @@ import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
 import moe.vitamin.minecraft.mcp.contract.client.PersonStop;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Ending;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Limits;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Phase;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Player;
@@ -25,6 +26,9 @@ import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Starter;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Status;
 
 final class Launch {
+
+    static final String STILL_OPEN = "The process of the game did not go away, not even by force, so the game may still be "
+            + "open. Ask the person to close it. No other game is started before that.";
 
     private static final String CLOSE_WINDOWS = " If a login window of MultiMC or a game without VitaminMCP is open, "
             + "ask the person to close it before you call again.";
@@ -37,11 +41,14 @@ final class Launch {
     private final ServerSocket door;
     private final FileChannel lock;
     private final Starter starter;
+    private final Ending ending;
     private final Limits limits;
     private final long begun = System.nanoTime();
 
     private Phase phase = Phase.WAITING_FOR_LAUNCHER;
     private LaunchException failure;
+    private boolean settled;
+    private boolean stillOpen;
     private boolean over;
     private Instant asked;
     private Socket lifeline;
@@ -60,6 +67,7 @@ final class Launch {
             ServerSocket door,
             FileChannel lock,
             Starter starter,
+            Ending ending,
             Limits limits) {
         this.request = request;
         this.multimc = multimc;
@@ -69,6 +77,7 @@ final class Launch {
         this.door = door;
         this.lock = lock;
         this.starter = starter;
+        this.ending = ending;
         this.limits = limits;
     }
 
@@ -83,6 +92,10 @@ final class Launch {
 
     synchronized boolean isOver() {
         return over;
+    }
+
+    synchronized boolean isStillOpen() {
+        return stillOpen;
     }
 
     synchronized Status answer() {
@@ -132,9 +145,9 @@ final class Launch {
                     multimc.arguments(instance.name(), LaunchAddress.of(ticket.launchId())));
             watch(sign);
         } catch (UnknownStartException | RuntimeException unclear) {
-            fail(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was started, because "
-                    + "starting it gave no clear answer. Tell the person to look whether it is open." + CLOSE_WINDOWS,
-                    unclear));
+            fail(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was "
+                    + "started, because starting it gave no clear answer. Tell the person to look whether it is open."
+                    + CLOSE_WINDOWS, unclear));
         } catch (IOException unable) {
             fail(new LaunchException(LaunchError.LAUNCH_FAILED,
                     "MultiMC was not started. Tell the person: " + unable.getMessage(), unable));
@@ -244,7 +257,7 @@ final class Launch {
                 return true;
             }
         }
-        GameProcess.end(process, limits.ending());
+        ending.end(process, limits.ending());
         return false;
     }
 
@@ -264,13 +277,13 @@ final class Launch {
                     .join();
         } catch (CompletionException unanswered) {
             throw new LaunchException(LaunchError.LAUNCH_FAILED, "The server did not say whether " + told.name()
-                    + " is on it, so the game was closed before it could put anyone out. Check that the server and its "
-                    + "VitaminMCP plugin answer, and call again.", unanswered.getCause());
+                    + " is on it, so the new game was turned away before it could put anyone out. Check that the server "
+                    + "and its VitaminMCP plugin answer, and call again.", unanswered.getCause());
         }
         if (online) {
             throw new LaunchException(LaunchError.PLAYER_ONLINE, told.name() + " is on the server already, and a second "
-                    + "game with that account would put them out. The new game was closed. Use the game that is open, or ask "
-                    + "the person to leave the server first.");
+                    + "game with that account would put them out. The new game was turned away. Use the game that is "
+                    + "open, or ask the person to leave the server first.");
         }
     }
 
@@ -356,22 +369,41 @@ final class Launch {
         } catch (IOException | IllegalStateException left) {
             note(left);
         }
+        boolean gone = false;
         try {
-            if (started != null) {
-                GameProcess.end(started, limits.ending());
-            }
+            gone = started == null || ending.end(started, limits.ending());
         } finally {
-            ClientLauncher.discard(lock);
-            synchronized (this) {
-                over = true;
-                notifyAll();
+            if (gone) {
+                free();
+            } else {
+                keep();
+                started.onExit().thenRun(this::free);
             }
+        }
+    }
+
+    private synchronized void keep() {
+        if (failure != null) {
+            failure = new LaunchException(failure.error(), failure.getMessage() + " " + STILL_OPEN, failure);
+        }
+        stillOpen = true;
+        settled = true;
+        changed();
+    }
+
+    private void free() {
+        ClientLauncher.discard(lock);
+        synchronized (this) {
+            stillOpen = false;
+            settled = true;
+            over = true;
+            notifyAll();
         }
     }
 
     private synchronized void awaitRelease() {
         boolean interrupted = false;
-        while (!over) {
+        while (!settled) {
             try {
                 wait();
             } catch (InterruptedException later) {
@@ -440,12 +472,20 @@ final class Launch {
                     : "MultiMC has not started the game after " + elapsed().toSeconds() + " seconds. " + lookAtMultiMc();
             case STARTING -> "The game is starting.";
             case JOINING -> "The game is joining the server.";
-            case STOPPED -> player != null
-                    ? "The game was closed. MultiMC stays open."
-                    : "Nothing waits for the game any more. MultiMC cannot be told to stop, so a game may still appear for a "
-                            + "moment and end by itself." + CLOSE_WINDOWS;
+            case STOPPED -> afterStop();
             case FAILED -> failure.getMessage();
         };
+    }
+
+    private String afterStop() {
+        if (stillOpen) {
+            return STILL_OPEN;
+        }
+        if (player == null) {
+            return "Nothing waits for the game any more. MultiMC cannot be told to stop, so a game may still appear for a "
+                    + "moment and end by itself." + CLOSE_WINDOWS;
+        }
+        return settled ? "The game was closed. MultiMC stays open." : "The game is being closed.";
     }
 
     private String unfinishedInstances() {
@@ -467,7 +507,7 @@ final class Launch {
 
     private static LaunchException unexpected() {
         return new LaunchException(LaunchError.LAUNCH_FAILED, "The VitaminMCP mod in the game does not speak as expected, "
-                + "so the game was closed. The mod and this server may be of different versions. Tell the person.");
+                + "so that game was turned away. The mod and this server may be of different versions. Tell the person.");
     }
 
     private static void run(String name, Runnable task) {

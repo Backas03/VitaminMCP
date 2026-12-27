@@ -28,11 +28,12 @@ final class GameProcess {
                         .isPresent());
     }
 
-    static void end(ProcessHandle game, Duration patience) {
-        if (!isGone(game, patience)) {
-            game.destroyForcibly();
-            isGone(game, KILLED);
+    static boolean end(ProcessHandle game, Duration patience) {
+        if (isGone(game, patience)) {
+            return true;
         }
+        game.destroyForcibly();
+        return isGone(game, KILLED);
     }
 
     private static boolean isGone(ProcessHandle game, Duration limit) {

@@ -31,7 +31,7 @@ final class StandInStage {
         stage = new Stage(temporary);
         files = StandIn.prepare(stage.launcherFolder, stage.home);
         program = needsAProgram ? StandIn.program(stage.launcherFolder) : stage.executable;
-        launcher = new ClientLauncher(program.toString(), null, () -> true, starter, Limits.USUAL);
+        launcher = new ClientLauncher(program.toString(), null, () -> true, starter, GameProcess::end, Limits.USUAL);
         Files.writeString(files.resolve("program"), program.toString());
         Files.writeString(files.resolve("mod"), stage.modJar.toString());
     }

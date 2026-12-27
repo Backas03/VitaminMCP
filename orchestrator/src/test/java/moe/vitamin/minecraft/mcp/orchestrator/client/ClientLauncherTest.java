@@ -83,13 +83,20 @@ class ClientLauncherTest {
     }
 
     private ClientLauncher launcher(ClientLauncher.Rights rights, Limits limits) {
-        ClientLauncher launcher = new ClientLauncher(stage.executable.toString(), null, rights,
-                (executable, arguments) -> {
-                    assertEquals(stage.executable, executable);
-                    asks.add(arguments);
-                }, limits);
+        return launcher(rights, this::ask, GameProcess::end, limits);
+    }
+
+    private ClientLauncher launcher(ClientLauncher.Rights rights, ClientLauncher.Starter starter,
+            ClientLauncher.Ending ending, Limits limits) {
+        ClientLauncher launcher = new ClientLauncher(
+                stage.executable.toString(), null, rights, starter, ending, limits);
         launchers.add(launcher);
         return launcher;
+    }
+
+    private void ask(Path executable, List<String> arguments) {
+        assertEquals(stage.executable, executable);
+        asks.add(arguments);
     }
 
     private Request request(String session, boolean control, PlayerCheck check) {
@@ -437,6 +444,66 @@ class ClientLauncherTest {
     }
 
     @Test
+    void aGameThatCannotBeEndedIsNotToldAsClosedAndKeepsTheLock() throws Exception {
+        List<String> meanwhile = new ArrayList<>();
+        ClientLauncher[] itself = new ClientLauncher[1];
+        ClientLauncher launcher = launcher(() -> true, this::ask, (game, patience) -> {
+            meanwhile.add(itself[0].status().message());
+            return false;
+        }, QUICK);
+        itself[0] = launcher;
+        launcher.begin(request("a", false, NOBODY));
+        LaunchTicket ticket = asked();
+        Process process = javaProcess();
+        joined(ticket, process);
+
+        Status stopped = launcher.stop();
+        assertEquals(List.of("The game is being closed."), meanwhile);
+
+        assertEquals(Phase.STOPPED, stopped.phase());
+        assertTrue(stopped.message().contains("may still be open"), stopped.message());
+        assertFalse(stopped.message().contains("was closed"), stopped.message());
+        assertEquals(stopped.message(), launcher.stop().message());
+        assertTrue(refused(launcher, request("a", false, NOBODY), LaunchError.BUSY).getMessage()
+                .contains("may still be open"));
+        refused(launcher(QUICK), request("b", false, NOBODY), LaunchError.BUSY);
+
+        process.destroyForcibly();
+        gone(process);
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, beginWhenFree(launcher).phase());
+    }
+
+    @Test
+    void aRefusedGameThatCannotBeEndedIsToldAsWell() throws Exception {
+        ClientLauncher launcher = launcher(() -> true, this::ask, (game, patience) -> false, QUICK);
+        launcher.begin(request("a", false, (player, name) -> true));
+        Game game = game(asked());
+        game.introduce(javaProcess());
+        assertEquals(new LifelineLine.Refused("player_online"), game.hear());
+
+        Status stopped = launcher.stop();
+
+        assertEquals(LaunchError.PLAYER_ONLINE, stopped.failure().orElseThrow().error());
+        for (String message : List.of(stopped.message(), stopped.failure().orElseThrow().getMessage())) {
+            assertTrue(message.contains("may still be open"), message);
+            assertFalse(message.contains("was closed"), message);
+        }
+    }
+
+    private Status beginWhenFree(ClientLauncher launcher) throws Exception {
+        long until = System.nanoTime() + SOON.toNanos();
+        while (true) {
+            try {
+                return launcher.begin(request("a", false, NOBODY));
+            } catch (LaunchException refused) {
+                assertEquals(LaunchError.BUSY, refused.error());
+                assertTrue(System.nanoTime() < until, refused.getMessage());
+                Thread.sleep(20);
+            }
+        }
+    }
+
+    @Test
     void anUnfinishedInstanceIsToldToThePerson() throws Exception {
         String left = "vitaminmcp-1.21.8-fabric-0.20.1.0f9b7a52-3c41-4d8e-9a6b-1c2d3e4f5a6b.tmp";
         Files.createDirectory(stage.instances.resolve(left));
@@ -563,8 +630,7 @@ class ClientLauncherTest {
     }
 
     private String failedStart(ClientLauncher.Starter starter) throws Exception {
-        ClientLauncher launcher = new ClientLauncher(stage.executable.toString(), null, () -> true, starter, QUICK);
-        launchers.add(launcher);
+        ClientLauncher launcher = launcher(() -> true, starter, GameProcess::end, QUICK);
         launcher.begin(request("a", false, NOBODY));
         String message = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
         launcher.stop();
