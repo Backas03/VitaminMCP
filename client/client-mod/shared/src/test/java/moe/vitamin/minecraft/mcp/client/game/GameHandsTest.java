@@ -510,7 +510,7 @@ class GameHandsTest {
         Button last = button("Last", 200, 10, true);
         fake.show(PauseScreen.class, "Menu", slowButton(), slowButton(), slowButton(), slowButton(), last);
         String late = refusal(() -> hands.pointAtWidget("Last", null)).getMessage();
-        assertTrue(late.contains("took too long"), late);
+        assertTrue(late.startsWith("Finding labels took too long in this request"), late);
         assertEquals(0, fake.mouse.xpos());
 
         fake.show(PauseScreen.class, "Menu", slowButton(), last);
@@ -522,7 +522,7 @@ class GameHandsTest {
                 for (int more = 0; more < 4; more++) {
                     hands.pointAtWidget("Last", null);
                 }
-            }).getMessage().contains("took too long"));
+            }).getMessage().startsWith("Finding labels took too long in this request"));
         }
     }
 

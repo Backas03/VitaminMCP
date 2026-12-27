@@ -41,8 +41,9 @@ final class Pointing {
     static Widget widget(Screen screen, String label, Integer index, BooleanSupplier late) {
         List<Widget> found = new ArrayList<>();
         if (!collect(screen, label, List.of(), found, late)) {
-            throw Crosshair.mismatch("The screen \"" + title(screen) + "\" has so many or so long texts that looking "
-                    + "for the label \"" + label + "\" took too long, so nothing was clicked. Click by x and y instead.");
+            throw Crosshair.mismatch("Finding labels took too long in this request, so \"" + label + "\" on the screen \""
+                    + title(screen) + "\" was not looked for any further and not clicked. Click by x and y instead, or "
+                    + "click fewer labels in one request.");
         }
         if (found.isEmpty()) {
             throw Crosshair.mismatch("The screen \"" + title(screen) + "\" shows no button or field with the label \""
