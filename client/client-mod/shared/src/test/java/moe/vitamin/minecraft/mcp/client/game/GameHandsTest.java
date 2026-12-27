@@ -14,6 +14,7 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
@@ -59,7 +60,8 @@ class GameHandsTest {
     private static final String LEFT = "key.mouse.left";
 
     private final List<Integer> letGo = new ArrayList<>();
-    private final GameHands hands = new GameHands(button -> false, letGo::add);
+    private final AtomicLong nanos = new AtomicLong();
+    private final GameHands hands = new GameHands(button -> false, letGo::add, nanos::get);
     private FakeMinecraft fake;
 
     @BeforeAll
@@ -410,7 +412,7 @@ class GameHandsTest {
             GameObjects.set(fake.game, "framerateLimitTracker", GameObjects.withoutConstructor(
                     Class.forName("com.mojang.blaze3d.platform.FramerateLimitTracker")));
         }
-        GameHands grabbing = new GameHands(button -> button == 1, letGo::add);
+        GameHands grabbing = new GameHands(button -> button == 1, letGo::add, nanos::get);
         grabbing.take("a");
         assertEquals(List.of(1), letGo);
         assertFalse(grabbing.dispatching());
@@ -501,6 +503,41 @@ class GameHandsTest {
 
         fake.show(PauseScreen.class, "Menu", button("Over", 300, 100, true), button("Under", 300, 100, true));
         assertTrue(refusal(() -> hands.pointAtWidget("Under", null)).getMessage().contains("covered by \"Over\""));
+    }
+
+    @Test
+    void looksForLabelsOnlyForAShortTimeInOneRequest() throws ReflectiveOperationException {
+        Button last = button("Last", 200, 10, true);
+        fake.show(PauseScreen.class, "Menu", slowButton(), slowButton(), slowButton(), slowButton(), last);
+        String late = refusal(() -> hands.pointAtWidget("Last", null)).getMessage();
+        assertTrue(late.contains("took too long"), late);
+        assertEquals(0, fake.mouse.xpos());
+
+        fake.show(PauseScreen.class, "Menu", slowButton(), last);
+        for (String request : List.of("first", "second")) {
+            hands.take(request);
+            hands.pointAtWidget("Last", null);
+            assertEquals((200 + 50) * 2, fake.mouse.xpos());
+            assertTrue(refusal(() -> {
+                for (int more = 0; more < 4; more++) {
+                    hands.pointAtWidget("Last", null);
+                }
+            }).getMessage().contains("took too long"));
+        }
+    }
+
+    private Button slowButton() throws ReflectiveOperationException {
+        ComponentContents contents = Component.literal("Slow").getContents();
+        Button button = button("Slow", 10, 40, true);
+        GameObjects.set(AbstractWidget.class, button, "message", MutableComponent.create((ComponentContents) Proxy.newProxyInstance(
+                GameHandsTest.class.getClassLoader(), new Class<?>[] {ComponentContents.class},
+                (self, method, arguments) -> {
+                    if (method.getName().equals("visit")) {
+                        nanos.addAndGet(60_000_000);
+                    }
+                    return method.invoke(contents, arguments);
+                })));
+        return button;
     }
 
     @Test

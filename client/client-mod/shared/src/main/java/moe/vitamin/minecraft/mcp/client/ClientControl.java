@@ -107,7 +107,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             .resolve(ModConfig.FILE_NAME).toAbsolutePath().normalize();
     private final ServerLink link = new ServerLink(configFile);
     private final GameHands hands = new GameHands(
-            GameHands::heldInWindow, button -> this.human.holding(button));
+            GameHands::heldInWindow, button -> this.human.holding(button), System::nanoTime);
     private final InputRunner input = new InputRunner(hands, System::nanoTime);
     private final HumanInput human = new HumanInput(hands::taken, input::escape);
     private final CursorGrab cursor = new CursorGrab();
