@@ -92,6 +92,10 @@ public final class ClientLauncher implements AutoCloseable {
     interface Started extends AutoCloseable {
         OptionalInt exit();
 
+        default boolean isRunning() {
+            return exit().isEmpty();
+        }
+
         @Override
         default void close() {
         }
@@ -192,6 +196,7 @@ public final class ClientLauncher implements AutoCloseable {
         }
         if (stopped != null) {
             stopped.stop();
+            stopped.leftOpen().ifPresent(Started::close);
         }
     }
 
@@ -252,7 +257,7 @@ public final class ClientLauncher implements AutoCloseable {
                     request.control() && refusedBy.isEmpty(), LocalHandshake.directory().toAbsolutePath().getParent());
             ticket.write();
             prepared = new Launch(request, multimc, instance, refusedBy, ticket, door, lock, starter, ending,
-                    limits);
+                    limits, launch == null ? Optional.empty() : launch.leftOpen());
             return prepared;
         } catch (IOException | IllegalStateException | DirectoryIteratorException failure) {
             throw unprepared(failure);

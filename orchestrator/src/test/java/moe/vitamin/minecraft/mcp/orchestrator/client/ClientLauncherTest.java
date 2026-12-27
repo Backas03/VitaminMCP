@@ -36,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
@@ -653,7 +654,7 @@ class ClientLauncherTest {
             throws Exception {
         Launch launch = new Launch(request("a", false, NOBODY), MultiMc.find(stage.executable.toString(), null),
                 OwnInstance.prepare(stage.instances, "1.21.8"), Optional.empty(), ticket, door, lock,
-                this::ask, ending, QUICK);
+                this::ask, ending, QUICK, Optional.empty());
         opened.add(launch::stop);
         launch.begin();
         assertFalse(asks.poll(SOON.toSeconds(), TimeUnit.SECONDS).isEmpty());
@@ -904,6 +905,10 @@ class ClientLauncherTest {
     }
 
     private ClientLauncher onAMac() throws IOException {
+        return onAMac((executable, arguments) -> () -> exit);
+    }
+
+    private ClientLauncher onAMac(ClientLauncher.Starter starter) throws IOException {
         Path app = stage.root.resolve("MultiMC.app");
         Path program = Stage.program(Files.createDirectories(app.resolve("Contents").resolve("MacOS")).resolve("MultiMC"),
                 Stage.windowsProgram());
@@ -911,10 +916,85 @@ class ClientLauncherTest {
                 "InstanceDir=" + stage.instances.toString().replace("\\", "\\\\") + "\n");
         ClientLauncher launcher = new ClientLauncher(program.toString(), null, () -> true, (executable, arguments) -> {
             asks.add(arguments);
-            return () -> exit;
+            return starter.start(executable, arguments);
         }, GameProcess::end, QUICK);
         launchers.add(launcher);
         return launcher;
+    }
+
+    private static final class Told implements ClientLauncher.Started {
+
+        private volatile OptionalInt exit = OptionalInt.empty();
+        private volatile boolean closed;
+
+        @Override
+        public OptionalInt exit() {
+            return exit;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    @Test
+    void aMultiMcOfOursThatIsStillOpenIsSaidToBeOurs() throws Exception {
+        BlockingQueue<Told> started = new LinkedBlockingQueue<>();
+        ClientLauncher launcher = onAMac((executable, arguments) -> {
+            Told told = new Told();
+            told.exit = exit;
+            started.add(told);
+            return told;
+        });
+        launcher.begin(request("a", false, NOBODY));
+        Told ours = started.poll(20, TimeUnit.SECONDS);
+        launcher.stop();
+        for (int calls = 0; calls < 2; calls++) {
+            exit = OptionalInt.of(0);
+            launcher.begin(request("a", false, NOBODY));
+            String message = until(launcher, Phase.NOT_TAKEN).message();
+            assertTrue(message.contains("the one that VitaminMCP started earlier") && message.contains("Cmd+Q"), message);
+        }
+        assertFalse(ours.closed);
+
+        ours.exit = OptionalInt.of(0);
+        launcher.begin(request("a", false, NOBODY));
+
+        String message = until(launcher, Phase.NOT_TAKEN).message();
+        assertTrue(message.contains("Cmd+Q"), message);
+        assertFalse(message.contains("VitaminMCP started earlier"), message);
+        assertTrue(ours.closed);
+    }
+
+    @Test
+    void nothingIsKeptOfAStartOnceNobodyNeedsIt() throws Exception {
+        Told elsewhere = new Told();
+        ClientLauncher launcher = launcher(() -> true, (executable, arguments) -> {
+            ask(executable, arguments);
+            return elsewhere;
+        }, GameProcess::end, QUICK);
+        launcher.begin(request("a", false, NOBODY));
+        asked();
+        launcher.stop();
+        until(() -> elsewhere.closed);
+
+        Told onAMac = new Told();
+        ClientLauncher mac = onAMac((executable, arguments) -> onAMac);
+        mac.begin(request("a", false, NOBODY));
+        asked();
+        mac.stop();
+        assertFalse(onAMac.closed);
+        mac.close();
+        until(() -> onAMac.closed);
+    }
+
+    private static void until(BooleanSupplier reached) throws InterruptedException {
+        long until = System.nanoTime() + SOON.toNanos();
+        while (!reached.getAsBoolean()) {
+            assertTrue(System.nanoTime() < until);
+            Thread.sleep(10);
+        }
     }
 
     private LaunchTicket notTaken(ClientLauncher launcher) throws Exception {

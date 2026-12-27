@@ -127,6 +127,7 @@ class StartRequestTest {
         try {
             report.awaitStart(Duration.ofSeconds(20));
             assertEquals(OptionalInt.empty(), report.exit());
+            assertTrue(report.isRunning());
             assertFalse(teller.isDone());
 
             goes.accept(report);
@@ -173,8 +174,10 @@ class StartRequestTest {
         Files.writeString(report.file(), "39\n", StandardOpenOption.APPEND);
         assertEquals(OptionalInt.of(139), report.exit());
 
+        assertFalse(report.isRunning());
         report.close();
         assertEquals(OptionalInt.empty(), report.exit());
+        assertFalse(report.isRunning());
         assertThrows(NoSuchFileException.class, () -> report.ended(1));
         assertFalse(report.isAwaited());
     }

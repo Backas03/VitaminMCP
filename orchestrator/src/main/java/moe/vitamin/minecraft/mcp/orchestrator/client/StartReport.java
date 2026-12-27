@@ -68,6 +68,11 @@ record StartReport(Path file) implements ClientLauncher.Started {
     }
 
     @Override
+    public boolean isRunning() {
+        return isAwaited() && exit().isEmpty();
+    }
+
+    @Override
     public void close() {
         file.toFile().delete();
     }
