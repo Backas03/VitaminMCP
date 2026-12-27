@@ -677,6 +677,7 @@ jobs:
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
+            game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
 
       - name: Download the game and its libraries
         shell: bash
