@@ -335,6 +335,12 @@ class Workflows(unittest.TestCase):
         for name in ("modules", "launch"):
             self.assertIn('as_medium.ps1 -Way "$MEDIUM_WAY"', job(client, name), name)
 
+    def test_the_local_user_opens_what_it_kept_to_itself_before_the_upload(self):
+        self.assertIn('-PrivateHome "$(cygpath -w "$PWD/smoke-out/run-1/home")"', job(workflow("client.yml"), "launch"))
+        script = (CI / "launch/as_medium.ps1").read_text(encoding="utf-8")
+        for part in ("agents", "clients"):
+            self.assertIn(f"$PrivateHome\\{part}", script)
+
     def test_the_secret_of_the_local_user_is_never_on_a_command_line_or_in_a_file(self):
         for line in (CI / "launch/as_medium.ps1").read_text(encoding="utf-8").splitlines():
             if "$secret" in line:

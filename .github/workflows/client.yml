@@ -1093,7 +1093,8 @@ jobs:
               > "$RUNNER_TEMP/command.txt"
             pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY" \
               -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" \
-              -Directory "$(cygpath -w "$PWD/client/smoke")" || status=$?
+              -Directory "$(cygpath -w "$PWD/client/smoke")" \
+              -PrivateHome "$(cygpath -w "$PWD/smoke-out/run-1/home")" || status=$?
           fi
           if [ -f smoke-out/run-1/smoke.json ]; then
             {

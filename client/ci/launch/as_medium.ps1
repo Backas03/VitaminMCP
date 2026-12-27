@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Way,
     [Parameter(Mandatory)][string]$ArgumentsFile,
     [string]$Directory = $PWD.Path,
+    [string]$PrivateHome,
     [switch]$AdministrativeShare
 )
 
@@ -70,7 +71,17 @@ $lines += @(
     "$system\whoami.exe /groups | $system\findstr.exe /c:`"S-1-16-8192`" > nul || goto wrong"
     "cd /d `"$Directory`""
     "call $quoted >> `"$lab\output.log`" 2>&1"
-    "echo %ERRORLEVEL% > `"$lab\done`""
+    'set CODE=%ERRORLEVEL%'
+)
+if ($PrivateHome) {
+    $lines += @(
+        "rmdir /s /q `"$PrivateHome\agents`" 2> nul"
+        "rmdir /s /q `"$PrivateHome\clients`" 2> nul"
+        "$system\icacls.exe `"$PrivateHome`" /grant `"*S-1-5-32-544:(OI)(CI)RX`" /T /C /Q > nul"
+    )
+}
+$lines += @(
+    "echo %CODE% > `"$lab\done`""
     'exit /b'
     ':wrong'
     "echo this is not the local user at medium integrity >> `"$lab\output.log`""
