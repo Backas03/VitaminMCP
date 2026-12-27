@@ -959,9 +959,10 @@ a real account. A person with another launcher starts the game and attaches, whi
   window and a crash look the same from here.
 - **Not with `--http`.** Every account on the computer could start a game with this person's account
   (§16.2).
-- **Not with administrator rights.** The game and every mod in it would inherit them. On Windows the check is the integrity level of the process, so
-  with UAC turned off or in the built-in Administrator account nothing is started at all. That is a loss
-  for those users, and there is no switch for it, because attaching still works for them.
+- **Not with administrator rights.** The game and every mod in it would inherit them. On Windows the
+  check is the integrity level of the process, so with UAC turned off or in the built-in Administrator
+  account nothing is started at all. That is a loss for those users, and there is no switch for it,
+  because attaching still works for them.
 
 These barriers bind a model that has only the tools. One with a shell can read and change the same files
 as the person.
