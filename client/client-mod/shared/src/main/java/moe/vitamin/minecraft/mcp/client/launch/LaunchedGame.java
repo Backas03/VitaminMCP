@@ -151,12 +151,12 @@ public final class LaunchedGame {
         });
     }
 
-    public void giveUp(String why) {
+    public void giveUp(String why, Exception cause) {
         try {
             lifeline.giveUp();
         } catch (IOException broken) {
-            LOGGER.error("VitaminMCP could not be told that this game ends: {}", broken.toString());
+            cause.addSuppressed(broken);
         }
-        end.now(why);
+        end.now(why, cause);
     }
 }

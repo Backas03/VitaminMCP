@@ -19,12 +19,14 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
 import moe.vitamin.minecraft.mcp.contract.client.ModConfigFile;
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -52,10 +54,14 @@ public final class FakeTool implements AutoCloseable {
     private final AbstractAppender log = new AbstractAppender("fake-tool", null, null, true, Property.EMPTY_ARRAY) {
         @Override
         public void append(LogEvent event) {
+            if (event.getLevel() == Level.ERROR) {
+                waitForAReader();
+            }
             logged.add(event.getMessage().getFormattedMessage() + " " + event.getThrown());
         }
     };
 
+    private volatile CountDownLatch reader = new CountDownLatch(0);
     private Socket line;
 
     public FakeTool(Path folder) throws IOException {
@@ -133,6 +139,22 @@ public final class FakeTool implements AutoCloseable {
         line.getOutputStream().flush();
     }
 
+    public void stopReadingItsErrors() {
+        reader = new CountDownLatch(1);
+    }
+
+    public void readItsErrors() {
+        reader.countDown();
+    }
+
+    private void waitForAReader() {
+        try {
+            assertTrue(reader.await(2 * SECONDS, TimeUnit.SECONDS));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public void hangUp() throws IOException {
         line.close();
     }
@@ -156,6 +178,7 @@ public final class FakeTool implements AutoCloseable {
 
     @Override
     public void close() throws IOException, ReflectiveOperationException {
+        readItsErrors();
         forgetTheGame();
         if (line != null) {
             line.close();

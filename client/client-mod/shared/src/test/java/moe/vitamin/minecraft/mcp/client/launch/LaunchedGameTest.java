@@ -205,8 +205,18 @@ class LaunchedGameTest {
         tool.hangUp();
         assertEquals("asked", tool.nextEnd());
         assertEquals("kill", tool.nextEnd());
-        game.giveUp("it was over before");
+        game.giveUp("it was over before", new IOException("too late"));
         assertTrue(tool.ended.isEmpty());
+    }
+
+    @Test
+    void endsWhenTheLineBreaksEvenIfNobodyReadsItsLog() throws Exception {
+        tool.launch();
+        tool.stopReadingItsErrors();
+        tool.hangUp();
+        assertEquals("kill", tool.nextEnd());
+        tool.readItsErrors();
+        assertEquals("stop", tool.nextEnd());
     }
 
     @Test
@@ -229,7 +239,7 @@ class LaunchedGameTest {
 
     @Test
     void tellsTheToolWhenTheModCannotGoOn() throws Exception {
-        tool.launch().giveUp("no port is free");
+        tool.launch().giveUp("no server", new IOException("no port is free"));
         assertEquals(new LifelineLine.Refused("mod_failed"), tool.read());
         assertEquals("stop", tool.nextEnd());
         assertTrue(tool.logged.toString().contains("no port is free"));

@@ -31,11 +31,15 @@ public final class GameEnd {
     }
 
     void now(String why) {
+        now(why, null);
+    }
+
+    void now(String why, Throwable cause) {
         if (!ending.compareAndSet(false, true)) {
             return;
         }
-        LOGGER.error("VitaminMCP started this game and ends it now: {}", why);
         Thread.ofPlatform().daemon().name("VitaminMCP-client-end").start(this::killWhenStillThere);
+        LOGGER.error("VitaminMCP started this game and ends it now: {}", why, cause);
         try {
             stop.run();
         } catch (RuntimeException stuck) {

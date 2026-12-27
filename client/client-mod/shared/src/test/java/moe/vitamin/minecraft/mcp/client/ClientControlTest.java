@@ -302,6 +302,20 @@ class ClientControlTest {
     }
 
     @Test
+    void aGameOfTheToolEndsEvenIfNobodyReadsWhyTheModCannotServeIt(@TempDir Path folder) throws Exception {
+        try (FakeTool tool = new FakeTool(folder)) {
+            tool.launch();
+            Files.writeString(tool.ticket.home(), "a file where the folder should be");
+            tool.stopReadingItsErrors();
+            Thread start = Thread.ofPlatform().daemon().start(() -> new ClientMod().onInitializeClient());
+            assertEquals("kill", tool.nextEnd());
+            tool.readItsErrors();
+            start.join(20_000);
+            assertFalse(start.isAlive());
+        }
+    }
+
+    @Test
     void looksForATicketBeforeTheGameStartsAndLeavesOtherGamesAlone() {
         List<PreLaunchEntrypoint> ours = FabricLoader.getInstance()
                 .getEntrypointContainers("preLaunch", PreLaunchEntrypoint.class).stream()

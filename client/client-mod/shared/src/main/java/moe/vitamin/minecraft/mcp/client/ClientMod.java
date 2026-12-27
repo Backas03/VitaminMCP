@@ -15,10 +15,12 @@ public final class ClientMod implements ClientModInitializer {
         try {
             ClientControl.start(Boolean.getBoolean("vitaminmcp.client.harness"));
         } catch (IOException | RuntimeException failure) {
-            LOGGER.error("VitaminMCP cannot see this client because its server did not start", failure);
+            String why = "VitaminMCP cannot see this client because its server did not start";
             LaunchedGame launched = LaunchedGame.current();
-            if (launched != null) {
-                launched.giveUp("VitaminMCP would not see anything in it");
+            if (launched == null) {
+                LOGGER.error(why, failure);
+            } else {
+                launched.giveUp(why, failure);
             }
         }
     }
