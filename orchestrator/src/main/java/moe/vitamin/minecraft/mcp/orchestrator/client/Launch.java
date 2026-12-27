@@ -151,13 +151,11 @@ final class Launch {
         return answer();
     }
 
-    boolean endsUntaken() {
-        synchronized (this) {
-            if (phase != Phase.NOT_TAKEN || lifeline != null) {
-                return false;
-            }
-            finish(Phase.STOPPED, null);
+    synchronized boolean endsUntaken() {
+        if (phase != Phase.NOT_TAKEN || lifeline != null) {
+            return false;
         }
+        finish(Phase.STOPPED, null);
         release();
         return true;
     }
@@ -233,6 +231,9 @@ final class Launch {
                     seeTheEnd(endedSince - from > limits.longestHandover().toNanos());
                 }
             }
+        }
+        if (endsUntaken()) {
+            return;
         }
         failWithoutLifeline(isWaiting()
                 ? new LaunchException(LaunchError.LAUNCH_FAILED, "MultiMC did not start the game within "
@@ -437,12 +438,8 @@ final class Launch {
         }
     }
 
-    private void failWithoutLifeline(LaunchException why) {
-        boolean finished;
-        synchronized (this) {
-            finished = lifeline == null && finish(Phase.FAILED, why);
-        }
-        if (finished) {
+    private synchronized void failWithoutLifeline(LaunchException why) {
+        if (lifeline == null && finish(Phase.FAILED, why)) {
             release();
         }
     }

@@ -843,7 +843,6 @@ class ClientLauncherTest {
 
         String failed = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
         assertTrue(failed.contains("login window"), failed);
-        launcher.stop();
         assertThrows(NoSuchFileException.class, () -> LaunchTicket.take(launchId));
         assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
     }
@@ -876,8 +875,10 @@ class ClientLauncherTest {
                 assertTrue(failed.contains(told), failed);
             }
             UUID launchId = LaunchAddress.launchId(asks.poll(20, TimeUnit.SECONDS).getLast()).orElseThrow();
-            launcher.stop();
             assertThrows(NoSuchFileException.class, () -> LaunchTicket.take(launchId));
+            assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
+            asks.poll(20, TimeUnit.SECONDS);
+            launcher.stop();
         }
         exit = OptionalInt.empty();
         assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher(QUICK).begin(request("a", false, NOBODY)).phase());
@@ -1035,6 +1036,21 @@ class ClientLauncherTest {
         assertThrows(ConnectException.class, () -> game(lost));
         joined(ticket, javaProcess());
         until(launcher, Phase.JOINING);
+    }
+
+    @Test
+    void aRequestThatNobodyTookInTheWholeTimeIsNoFailureAndTheNextCallMakesANewOne() throws Exception {
+        ClientLauncher launcher = onAMac(new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), Duration.ofSeconds(4),
+                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover()));
+        LaunchTicket lost = notTaken(launcher);
+
+        assertTrue(until(launcher, Phase.STOPPED).failure().isEmpty());
+
+        assertThrows(ConnectException.class, () -> game(lost));
+        exit = OptionalInt.empty();
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
+        assertFalse(lost.launchId().equals(asked().launchId()));
     }
 
     @Test
