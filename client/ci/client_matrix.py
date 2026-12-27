@@ -66,14 +66,17 @@ def runs(system, mc, check):
     return linux
 
 
+def known_names(root, os, mc, checks):
+    for asked, there, what in ((mc, versions(root), "mod folder for"), (checks, CHECKS + LAUNCHES, "check"),
+                               (os, SYSTEMS, "runner")):
+        unknown = [name for name in asked or [] if name not in there]
+        if unknown:
+            raise Refused(f"there is no {what} {', '.join(unknown)}")
+
+
 def smoke(root, full, os=None, mc=None, checks=None, shards=None):
+    known_names(root, os, mc, checks)
     known = versions(root)
-    unknown = [version for version in mc or [] if version not in known]
-    if unknown:
-        raise Refused(f"there is no mod folder for {', '.join(unknown)}")
-    strange = [check for check in checks or [] if check not in CHECKS + LAUNCHES]
-    if strange:
-        raise Refused(f"there is no check {', '.join(strange)}")
     chosen = mc or [version for version in known if full or version in BASE]
     entries = [
         {"os": system, "mc": version, "check": check, "shard": shard, "cache": version in BASE}
@@ -89,6 +92,7 @@ def smoke(root, full, os=None, mc=None, checks=None, shards=None):
 
 
 def launches(root, full, os=None, mc=None, checks=None):
+    known_names(root, os, mc, checks)
     known = versions(root)
     linux = [version for version in known if full or version in BASE]
     others = [version for version in OTHER_SYSTEMS_VERSIONS if version in known]
@@ -169,6 +173,10 @@ def main(root="."):
     except (Refused, ValueError) as refused:
         print(f"::error::{refused}", file=sys.stderr)
         return 1
+    given = {entry["check"] for entry in entries + launched}
+    for check in wanted[2] or []:
+        if check not in given:
+            print(f"::warning::{check} does not run with these choices", file=sys.stderr)
     print(f"smoke={json.dumps(entries, separators=(',', ':'))}")
     print(f"mods={json.dumps(mods(root), separators=(',', ':'))}")
     print(f"launch={json.dumps(launched, separators=(',', ':'))}")
