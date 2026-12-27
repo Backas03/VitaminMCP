@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -742,9 +743,7 @@ class LaunchToolsTest {
     void theControlsAreGivenBackWhileAGameStillTakesItsTimeToClose() throws Exception {
         StandInMultiMc.Game game = slowGame();
         StandInMod mod = actingMod();
-        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(
-                () -> server.handle(call(9, "client_act", JUMP)));
-        until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+        CompletableFuture<JsonNode> act = act(mod);
 
         assertControlsDoNotWaitFor(game, mod, CompletableFuture.runAsync(server::letGo));
         act.get(PATIENCE, TimeUnit.SECONDS);
@@ -754,15 +753,46 @@ class LaunchToolsTest {
     void aClosedServerGivesTheControlsBackInTheSameWay() throws Exception {
         StandInMultiMc.Game game = slowGame();
         StandInMod mod = actingMod();
-        CompletableFuture<Void> running;
+
+        assertControlsDoNotWaitFor(game, mod, runUntilItActs(mod));
+    }
+
+    @Test
+    void aGameThatDoesNotAnswerForTheControlsIsClosedAtOnce() throws Exception {
+        StandInMultiMc.Game game = slowGame();
+        StandInMod mod = actingMod();
+        mod.actIsSilent = true;
+        act(mod);
+
+        assertGameDoesNotWaitForItsControls(
+                game, mod, CompletableFuture.runAsync(server::letGo));
+    }
+
+    @Test
+    void aClosedServerClosesThatGameAtOnceToo() throws Exception {
+        StandInMultiMc.Game game = slowGame();
+        StandInMod mod = actingMod();
+        mod.actIsSilent = true;
+
+        assertGameDoesNotWaitForItsControls(game, mod, runUntilItActs(mod));
+    }
+
+    private CompletableFuture<JsonNode> act(StandInMod mod) throws Exception {
+        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(
+                () -> server.handle(call(9, "client_act", JUMP)));
+        until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+        return act;
+    }
+
+    private CompletableFuture<Void> runUntilItActs(StandInMod mod) throws Exception {
         try (PipedOutputStream typed = new PipedOutputStream()) {
             PipedInputStream input = new PipedInputStream(typed);
-            running = CompletableFuture.runAsync(() -> run(input, new ByteArrayOutputStream()));
+            CompletableFuture<Void> running = CompletableFuture.runAsync(
+                    () -> run(input, new ByteArrayOutputStream()));
             type(typed, 9, "client_act", JUMP);
             until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+            return running;
         }
-
-        assertControlsDoNotWaitFor(game, mod, running);
     }
 
     private StandInMultiMc.Game slowGame() throws Exception {
@@ -787,6 +817,18 @@ class LaunchToolsTest {
         assertTrue(mod.released.tryAcquire(10, TimeUnit.SECONDS));
         assertFalse(ending.isDone());
         assertTrue(game.process.isAlive());
+
+        multimc.mayEnd.countDown();
+
+        ending.get(PATIENCE, TimeUnit.SECONDS);
+        assertFalse(game.process.isAlive());
+    }
+
+    private void assertGameDoesNotWaitForItsControls(StandInMultiMc.Game game, StandInMod mod,
+            CompletableFuture<Void> ending) throws Exception {
+        assertTimeoutPreemptively(Duration.ofSeconds(4),
+                () -> assertThrows(IOException.class, game::hear));
+        assertTrue(mod.released.tryAcquire(10, TimeUnit.SECONDS));
 
         multimc.mayEnd.countDown();
 
