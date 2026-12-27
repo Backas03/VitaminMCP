@@ -36,6 +36,7 @@ class LaunchRunTest {
     };
     private int transferPort;
     private String status = "ready";
+    private final List<String> first = new ArrayList<>();
     private Path game;
     private Path minecraft;
     private Hands hands;
@@ -99,6 +100,9 @@ class LaunchRunTest {
                 online.remove(PLAYER);
                 return new Mcp.Reply(false, "{}", List.of());
             }
+            if (!first.isEmpty()) {
+                return new Mcp.Reply(false, "{\"status\":\"" + first.removeFirst() + "\"}", List.of());
+            }
             if (status.equals("player_online")) {
                 return new Mcp.Reply(true, "player_online: on the server", List.of());
             }
@@ -145,6 +149,17 @@ class LaunchRunTest {
 
     private void aliveGame() throws IOException {
         games("started " + ProcessHandle.current().pid());
+    }
+
+    @Test
+    void asksForThePictureAgainWhenTheGameCouldNotBeConfirmed() throws IOException {
+        first.add("not_confirmed");
+        LaunchRun run = new LaunchRun(Spec.load(Path.of(System.getProperty("smoke.spec"))), null,
+                new StandInData(folder.resolve("MultiMC")), new LaunchRun.Site(server, 1, 2, null), folder, folder,
+                hands, false, minecraft, SHORT);
+
+        SmokeException failed = assertThrows(SmokeException.class, () -> run.markers.show(calls));
+        assertTrue(failed.getMessage().contains("no file"), failed.getMessage());
     }
 
     @Test

@@ -180,7 +180,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             printf '%s\n' "${command[@]}" > "$RUNNER_TEMP/command.txt"
             pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way 'local user with Start-Process' \
-              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" || status=$?
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" -Minutes 30 || status=$?
           elif [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox "${command[@]}" || status=$?
           else

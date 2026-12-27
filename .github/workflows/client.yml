@@ -432,7 +432,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ] && [ -n "$MEDIUM_WAY" ]; then
             printf '%s\n' "${command[@]}" > "$RUNNER_TEMP/command.txt"
             command=(pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY"
-              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" -AdministrativeShare)
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" -AdministrativeShare -Minutes 25)
           fi
           status=0
           "${command[@]}" || status=$?
@@ -1094,7 +1094,7 @@ jobs:
             pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY" \
               -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" \
               -Directory "$(cygpath -w "$PWD/client/smoke")" \
-              -PrivateHome "$(cygpath -w "$PWD/smoke-out/run-1/home")" || status=$?
+              -PrivateHome "$(cygpath -w "$PWD/smoke-out/run-1/home")" -Minutes 40 || status=$?
           fi
           if [ -f smoke-out/run-1/smoke.json ]; then
             {
@@ -1104,6 +1104,11 @@ jobs:
               echo '```'
               jq -r '.skipped // {} | to_entries[] | "- not run: \(.key): \(.value)"' smoke-out/run-1/smoke.json
             } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then python=python; fi
+          if [ "$status" = 0 ]; then
+            "$python" client/ci/launch_record.py "$CHECK" "$RUNNER_OS" smoke-out/run-1/smoke.json || status=$?
           fi
           exit "$status"
 

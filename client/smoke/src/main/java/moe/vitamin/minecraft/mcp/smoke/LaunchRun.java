@@ -229,7 +229,7 @@ final class LaunchRun {
 
     private void toldFailureThenANewStart(LaunchCalls calls) {
         calls.stop();
-        LaunchCalls.Answer again = calls.call();
+        LaunchCalls.Answer again = calls.confirmed(limits.answers());
         require(List.of("waiting_for_launcher", "starting", "joining").contains(again.status()),
                 "after a told failure and a stop, a new call did not start anew: " + again.reply().text());
         calls.until("ready", limits.ready());
@@ -242,7 +242,7 @@ final class LaunchRun {
         site.pack().hold();
         try {
             calls.until("joining", limits.ready());
-            LaunchCalls.Answer later = calls.call();
+            LaunchCalls.Answer later = calls.confirmed(limits.answers());
             require("joining".equals(later.status()),
                     "while the join was held back client_launch said " + later.reply().text());
         } finally {
@@ -372,7 +372,7 @@ final class LaunchRun {
         List<String> last = new ArrayList<>();
         try {
             Await.until("the picture of client_launch to show set a", limits.answers(), () -> {
-                LaunchCalls.Answer answer = calls.call();
+                LaunchCalls.Answer answer = calls.confirmed(limits.answers());
                 require("ready".equals(answer.status()), "no longer ready: " + answer.reply().text());
                 require(answer.facts().get("file") instanceof String, "no file: " + answer.reply().text());
                 try {
@@ -551,7 +551,7 @@ final class LaunchRun {
         standIn.hold(true);
         Mcp mcp = session();
         try {
-            String status = new LaunchCalls(mcp, SESSION).call().status();
+            String status = new LaunchCalls(mcp, SESSION).confirmed(limits.answers()).status();
             require(status.equals("waiting_for_launcher"), "expected the launcher to be waited for, got " + status);
         } finally {
             end(mcp, killed);
@@ -569,7 +569,7 @@ final class LaunchRun {
         Mcp mcp = session();
         try {
             LaunchCalls calls = new LaunchCalls(mcp, SESSION);
-            calls.call();
+            calls.confirmed(limits.answers());
             Await.until("the game process", limits.ready(), () -> standIn.games().size() > before ? true : null);
         } finally {
             end(mcp, killed);
