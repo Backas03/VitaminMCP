@@ -663,7 +663,7 @@ final class ClientTools {
                     .orElseThrow(() -> new ClientLink.ClientException(ClientLink.NO_CLIENT,
                             "it has not left its address yet")), INSPECT_WAIT);
         } catch (ClientLink.ClientException e) {
-            return new Own(null, null, "it does not say where it is ("
+            return new Own(null, null, "the game did not answer ("
                     + ClientReport.printable(e.code(), MAX_CODE_CHARS) + ").", false);
         }
         if (disallowed(hello)) {
@@ -679,11 +679,10 @@ final class ClientTools {
         boolean known = failures.isEmpty();
         String player = "its player '"
                 + ClientReport.printable(hello.player().name(), MAX_NAME_CHARS) + "'";
-        return new Own(hello, pairedBy, pairedBy != null ? null : "the agent of session '"
-                + session + "' " + (known
-                        ? "does not see " + player + "."
-                        : "did not say whether " + player + " is on the server."
-                                + notAsked(failures)), known);
+        return new Own(hello, pairedBy, pairedBy != null ? null : known
+                ? "the agent of session '" + session + "' does not see " + player + "."
+                : "the server's agent did not say whether " + player + " is there."
+                        + notAsked(failures), known);
     }
 
     ToolResult pictureWithin(String client, String session, Map<String, Session> sessions,

@@ -82,6 +82,7 @@ final class LaunchTools implements AutoCloseable {
     private long toldSince;
     private ClientHello strayed;
     private long strayedSince;
+    private Long silentSince;
 
     LaunchTools(ClientLauncher launcher, ModJars jars, boolean control, boolean display,
             Limits limits) {
@@ -135,8 +136,8 @@ final class LaunchTools implements AutoCloseable {
                 + "calling, and pass on what 'message' asks too. not_on_server: the game is open "
                 + "but not on that server; it never joins again by itself. not_confirmed: the "
                 + "game or the server gave no answer in time, which does not mean that the game "
-                + "left; call again. stopped: nothing is waited for any more; 'message' says "
-                + "whether a game may still be open. "
+                + "left; call again, and pass on what 'message' asks too. stopped: nothing is "
+                + "waited for any more; 'message' says whether a game may still be open. "
                 + "The game uses the default account of MultiMC, which cannot be chosen here. It "
                 + "joins only a server that runs on this computer now and whose agent is not "
                 + "read-only, and it is turned away while that player is on the server. One game "
@@ -375,15 +376,16 @@ final class LaunchTools implements AutoCloseable {
     private Seen inGame(ClientLauncher.Status now, UUID instanceId,
             Map<String, Session> sessions, ClientTools clients) {
         ClientTools.Own own = clients.own(instanceId.toString(), game.session(), sessions);
+        if (own.known()) {
+            silentSince = null;
+        }
         if (own.pairedBy() != null) {
             return new Seen(READY, "The game is on the server.", own.pairedBy(),
                     own.hello().control());
         }
         boolean wasThere = READY.equals(told) || NOT_ON_SERVER.equals(told);
         if (!own.known() && wasThere) {
-            return new Seen(NOT_CONFIRMED, "Whether the game is on the server could not be "
-                    + "confirmed, because " + own.why() + " That does not mean that it left. "
-                    + "Call client_launch again to ask once more.", null, false);
+            return notConfirmed(own);
         }
         ClientHello hello = own.hello();
         if (!own.known() || hello.in(ClientPhase.CONNECTING)
@@ -399,6 +401,25 @@ final class LaunchTools implements AutoCloseable {
                     + "client_launch with stop:true and once more without it.", null, false);
         }
         return onItsWay(JOINING, now);
+    }
+
+    private Seen notConfirmed(ClientTools.Own own) {
+        long now = System.nanoTime();
+        if (silentSince == null) {
+            silentSince = now;
+        }
+        Duration silent = Duration.ofNanos(now - silentSince);
+        String message = "Whether the game is on the server could not be confirmed, because "
+                + own.why() + " That does not mean that it left.";
+        if (silent.compareTo(limits.arrival()) >= 0) {
+            message += " This has gone on for " + silent.toSeconds() + " seconds. Ask the person "
+                    + "to look at " + (own.hello() == null
+                            ? "the window of the game: it may hang or wait for a click."
+                            : "the window of the server: it may hang or be overloaded.")
+                    + " If they want the game closed, call client_launch with stop:true.";
+        }
+        return new Seen(NOT_CONFIRMED, message + " Call client_launch again to ask once more.",
+                null, false);
     }
 
     private boolean neverSetOut(ClientHello seen) {

@@ -418,11 +418,11 @@ class LaunchToolsTest {
         assertEquals("ready", said(launch()).path("status").asText());
 
         agent.broken = Set.of("state_query");
-        assertNotConfirmed("the agent of session 'lobby' did not say whether its player 'Backas' "
-                + "is on the server. Could not ask: {lobby=");
+        assertNotConfirmed("because the server's agent did not say whether its player 'Backas' is "
+                + "there. Could not ask: {lobby=");
         agent.broken = Set.of();
         mod.silent = Set.of(ClientWire.HELLO);
-        assertNotConfirmed("it does not say where it is (timeout).");
+        assertNotConfirmed("because the game did not answer (timeout).");
         mod.silent = Set.of();
 
         agent.online = false;
@@ -434,6 +434,49 @@ class LaunchToolsTest {
         assertNotConfirmed("Could not ask: {lobby=");
         agent.broken = Set.of();
         assertEquals("not_on_server", said(launch()).path("status").asText());
+    }
+
+    @Test
+    void whoeverStaysSilentIsForThePersonToLookAt() throws Exception {
+        Duration arrival = Duration.ofMillis(3_500);
+        serve(arrivingWithin(arrival), true);
+        onServer();
+        StandInMod mod = mod();
+
+        assertPersonIsAskedAfter(arrival, "the window of the server",
+                silent -> agent.broken = silent ? Set.of("state_query") : Set.of());
+        assertPersonIsAskedAfter(arrival, "the window of the game",
+                silent -> mod.silent = silent ? Set.of(ClientWire.HELLO) : Set.of());
+    }
+
+    private void assertPersonIsAskedAfter(Duration arrival, String window,
+            Consumer<Boolean> silence) {
+        assertEquals("ready", said(launch()).path("status").asText());
+        silence.accept(true);
+        long from = System.nanoTime();
+        String message = messageWithoutAnAnswer();
+        assertFalse(message.contains("Ask the person"), message);
+        for (int calls = 0; calls < 20 && !message.contains("Ask the person"); calls++) {
+            message = messageWithoutAnAnswer();
+        }
+        assertTrue(message.contains("Ask the person to look at " + window), message);
+        assertTrue(System.nanoTime() - from >= arrival.toNanos());
+        assertTrue(message.matches(".* This has gone on for \\d+ seconds\\. .*"), message);
+        assertTrue(message.contains("stop:true"), message);
+        assertTrue(message.contains("Call client_launch again"), message);
+
+        silence.accept(false);
+        assertEquals("ready", said(launch()).path("status").asText());
+        silence.accept(true);
+        message = messageWithoutAnAnswer();
+        assertFalse(message.contains("Ask the person"), message);
+        silence.accept(false);
+    }
+
+    private String messageWithoutAnAnswer() {
+        JsonNode answer = said(launch());
+        assertEquals("not_confirmed", answer.path("status").asText(), answer.toString());
+        return answer.path("message").asText();
     }
 
     private void assertNotConfirmed(String why) {
