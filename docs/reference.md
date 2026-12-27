@@ -285,7 +285,7 @@ the bot tools refuse with that reason, and `session_reset` tries the runner agai
 The client mod is one jar for each Minecraft version, and a jar loads on that version only. There is
 **no jar for 1.21, 1.21.2, 1.21.9, 1.21.10, 26.1 and 26.1.1**.
 
-<!-- client-versions: begin. Filled in for release 4.0.0. -->
+<!-- client-versions: begin. Filled in for release 4.1.0. -->
 
 | Minecraft version | Linux | Windows | macOS |
 |---|:---:|:---:|:---:|
@@ -299,11 +299,12 @@ The client mod is one jar for each Minecraft version, and a jar loads on that ve
 | 1.21.11 | 🟢 | | |
 | 26.1.2 | 🟢 | 🟢 | 🟢 |
 
-🟢 the checks passed in a real game with the mod of release 4.0.0. An empty cell means the jar is
+🟢 the checks passed in a real game with the mod of release 4.1.0. An empty cell means the jar is
 published but was not checked there. Which checks ran is in
-[the issue for 4.0.0](https://github.com/Backas03/VitaminMCP/issues/9). Linux runs the
+[the issue for 4.1.0](https://github.com/Backas03/VitaminMCP/issues/10). Linux runs the
 most checks. On Windows and macOS, `client_act` ran with 1.21.8 only, and on macOS only its basic
-steps.
+steps. The start of a game with `client_launch` was checked with a stand-in for MultiMC: with every version
+on Linux, with 1.21.8 on Windows, and with 1.21.8 and 26.1.2 on macOS.
 
 <!-- client-versions: end -->
 
