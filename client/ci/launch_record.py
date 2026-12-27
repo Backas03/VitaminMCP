@@ -32,6 +32,7 @@ ENDS = [
 ]
 PERSON = ["instanceIsMade", "noWindowWithoutATicket", "aGameAPersonStartedSurvives"]
 RAISED = "raisedRightsAreRefused"
+LEFT_OUT = ["aGameStartedByLoomSurvives", "quickPlayRest", "serverRest"]
 
 
 def required(check, system):
@@ -43,6 +44,9 @@ def required(check, system):
 def problems(check, system, record):
     results = record.get("checks", {})
     found = [f"failed: {name}" for name in record["failed"]]
+    known = {*required(check, system), *required(check, "Linux"), *LEFT_OUT, RAISED}
+    found += [f"{name} is not in the list of {check}"
+              for name in [*results, *record.get("skipped", {})] if name not in known]
     for name in required(check, system):
         if name not in results:
             found.append(f"{name} did not run")

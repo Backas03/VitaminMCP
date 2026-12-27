@@ -13,7 +13,6 @@ import launch_record
 from test_release import job, workflow
 
 CI = Path(__file__).resolve().parent
-JAVA = CI.parents[1] / "client/smoke/src/main/java/moe/vitamin/minecraft/mcp/smoke/LaunchRun.java"
 STUBS = """cygpath() { echo "${@: -1}"; }
 xvfb-run() { while [ "$1" != ./gradlew ]; do shift; done; "$@"; }
 python3() { "$REAL_PYTHON" "$@"; }
@@ -54,20 +53,6 @@ class Required(unittest.TestCase):
             self.assertEqual({"noDisplayIsRefused", "escapeStopsControl"},
                              linux - set(launch_record.required("launch", system)), system)
 
-    def test_every_check_the_driver_names_is_required(self):
-        text = JAVA.read_text(encoding="utf-8")
-        named = set()
-        for part in re.findall(r'(?:starting|check)\(((?:"\w+"|form|how| \+ )+),', text):
-            pieces = re.findall(r'"(\w+)"|(form|how)', part)
-            for form in ("quickPlay", "server"):
-                for how in ("Closed", "Killed"):
-                    named.add("".join(word or {"form": form, "how": how}[variable] for word, variable in pieces))
-        required = set()
-        for check in ("launch", "launch-ends", "launch-person"):
-            required.update(launch_record.required(check, "Linux"))
-        self.assertEqual(named - {"raisedRightsAreRefused"}, required)
-
-
 class Problems(unittest.TestCase):
 
     def problems(self, record, system="Linux"):
@@ -90,6 +75,17 @@ class Problems(unittest.TestCase):
         record = passing("launch-person", "Linux")
         record["failed"] = ["other"]
         self.assertEqual(["failed: other"], self.problems(record))
+
+    def test_refuses_a_check_the_list_does_not_know(self):
+        for part in ("checks", "skipped"):
+            record = passing("launch-person", "Linux")
+            record[part]["aRenamedCheck"] = "passed"
+            self.assertEqual(["aRenamedCheck is not in the list of launch-person"], self.problems(record), part)
+
+    def test_accepts_what_the_driver_says_it_left_out(self):
+        record = passing("launch-person", "Linux")
+        record["skipped"] = {"aGameStartedByLoomSurvives": "no Loom"}
+        self.assertEqual([], self.problems(record))
 
     def test_refuses_high_integrity_on_windows(self):
         record = passing("launch-person", "Windows")
@@ -147,11 +143,11 @@ class Steps(unittest.TestCase):
     def test_a_launch_job_ends_with_the_status_at_medium_integrity(self):
         self.assertEqual(5, self.launch("Windows", passing("launch-person", "Windows"), pwsh=5))
 
-    def modules(self, system, status):
+    def modules(self, system, status, report="<testsuite/>"):
         reports = self.root / "orchestrator/build/test-results/test"
         reports.mkdir(parents=True, exist_ok=True)
         for name in ("client.DetachedStartTest", "client.MultiMcTest$OnWindows", "client.NetworkDriveTest"):
-            (reports / f"TEST-moe.vitamin.minecraft.mcp.orchestrator.{name}.xml").write_text("<testsuite/>")
+            (reports / f"TEST-moe.vitamin.minecraft.mcp.orchestrator.{name}.xml").write_text(report)
         windows = system == "Windows"
         done = self.run_step("modules", "Test the modules", f"exit {0 if windows else status}\n", {
             "RUNNER_OS": system, "TASKS": ":orchestrator:test", "RECORD": "",
@@ -161,6 +157,21 @@ class Steps(unittest.TestCase):
     def test_a_module_job_passes_when_the_tests_pass(self):
         for system in ("Linux", "Windows"):
             self.assertEqual(0, self.modules(system, 0), system)
+
+    def test_a_module_job_fails_at_a_failed_test_although_the_command_passed(self):
+        for found in ("failure", "error"):
+            report = f'<testsuite>\n  <testcase>\n    <{found} message="no"/>\n  </testcase>\n</testsuite>\n'
+            for system in ("Linux", "Windows"):
+                self.assertNotEqual(0, self.modules(system, 0, report), (system, found))
+
+    def test_a_module_job_passes_although_a_test_printed_an_error_tag(self):
+        report = "<testsuite>\n  <system-out><![CDATA[read <error> of it]]></system-out>\n</testsuite>\n"
+        self.assertEqual(0, self.modules("Linux", 0, report))
+
+    def test_a_module_job_fails_without_any_report(self):
+        done = self.run_step("modules", "Test the modules", "exit 0\n", {
+            "RUNNER_OS": "Linux", "TASKS": ":orchestrator:test", "RECORD": "", "PWSH_STATUS": "0"})
+        self.assertNotEqual(0, done.returncode)
 
     def test_a_module_job_ends_with_the_status_of_the_tests(self):
         for system in ("Linux", "Windows"):
@@ -188,6 +199,14 @@ class AtMedium(unittest.TestCase):
             call = re.search(r"as_medium\.ps1 -Way .*?-Minutes (\d+)", text, re.DOTALL)
             self.assertIsNotNone(call, name)
             self.assertLessEqual(int(call[1]), limit - 15, name)
+
+    def test_the_private_home_is_opened_however_the_run_ends(self):
+        before, after = self.script().split("finally {")
+        self.assertIn('Set-Content -Encoding ascii "$lab\\open.cmd"', before)
+        self.assertLess(after.index("taskkill.exe"), after.index('Start-Process -FilePath "$lab\\open.cmd" -Credential $who'))
+        run = before.split("$lines = @('@echo off')")[1].split("open.cmd")[0]
+        self.assertNotIn("$PrivateHome", run.split("if ($PrivateHome)")[0])
+        self.assertNotIn("$lines += @(\n        \"rmdir", self.script().replace("\r\n", "\n"))
 
     def test_the_log_is_printed_however_the_wait_ends(self):
         script = self.script()

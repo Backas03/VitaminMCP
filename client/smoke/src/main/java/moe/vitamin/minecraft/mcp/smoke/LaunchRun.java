@@ -131,6 +131,8 @@ final class LaunchRun {
     }
 
     private void startedAgain(String reason) {
+        System.out.println("::warning::" + checks.running() + ": started the game once more after "
+                + reason.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"));
         checks.note("startedAgainAfterAStallInConfiguration", Map.of("check", checks.running(), "reason", reason));
     }
 
