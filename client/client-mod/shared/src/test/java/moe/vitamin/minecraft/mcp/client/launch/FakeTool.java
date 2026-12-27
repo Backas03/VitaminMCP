@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -57,7 +59,11 @@ public final class FakeTool implements AutoCloseable {
             if (event.getLevel() == Level.ERROR) {
                 waitForAReader();
             }
-            logged.add(event.getMessage().getFormattedMessage() + " " + event.getThrown());
+            StringWriter thrown = new StringWriter();
+            if (event.getThrown() != null) {
+                event.getThrown().printStackTrace(new PrintWriter(thrown, true));
+            }
+            logged.add(event.getMessage().getFormattedMessage() + " " + thrown);
         }
     };
 

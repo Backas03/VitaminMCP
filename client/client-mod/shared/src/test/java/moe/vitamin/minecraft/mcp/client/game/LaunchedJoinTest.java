@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -25,6 +26,7 @@ import moe.vitamin.minecraft.mcp.client.ClientControl;
 import moe.vitamin.minecraft.mcp.client.ClientMod;
 import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.launch.FakeTool;
+import moe.vitamin.minecraft.mcp.client.launch.LaunchedGame;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
@@ -125,7 +127,11 @@ class LaunchedJoinTest {
         assertEquals(1, asked.size());
         try (FakeTool tool = new FakeTool(folder)) {
             tool.launch();
-            assertEquals(SERVER, names.resolveAddress(ours).orElseThrow().asInetSocketAddress());
+            InetSocketAddress dialed = names.resolveAddress(ours).orElseThrow().asInetSocketAddress();
+            assertEquals("localhost/127.0.0.1", dialed.getAddress().toString());
+            assertEquals(SERVER, dialed);
+            assertEquals(ours.toString(), ServerAddress.parseString(ServerJoin.data(dialed).ip).toString());
+            assertDoesNotThrow(() -> LaunchedGame.dialing(dialed));
             assertEquals(1, asked.size());
             for (String other : List.of("127.0.0.1:25565", "192.0.2.7:" + FakeTool.SERVER_PORT)) {
                 assertEquals(Optional.empty(), names.resolveAddress(ServerAddress.parseString(other)));
