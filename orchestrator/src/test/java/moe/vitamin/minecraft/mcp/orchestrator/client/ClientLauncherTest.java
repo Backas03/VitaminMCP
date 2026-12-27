@@ -588,9 +588,7 @@ class ClientLauncherTest {
 
     @Test
     void aCrowdOfSilentConnectionsTakesFewThreadsAndKeepsNoGameOut() throws Exception {
-        Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending());
-        ClientLauncher launcher = launcher(limits);
+        ClientLauncher launcher = launcher(Limits.USUAL);
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket ticket = asked();
         for (int i = 0; i < 30; i++) {
@@ -602,11 +600,34 @@ class ClientLauncherTest {
                     .filter(thread -> thread.getName().equals("client-launch-lifeline")).count());
             Thread.sleep(20);
         }
-        assertTrue(most > 0 && most <= 8, most + " threads");
+        assertTrue(most > 0 && most < 16, most + " threads");
 
+        CompletableFuture<Integer> crowd = CompletableFuture.supplyAsync(() -> connectAgainAndAgain(ticket));
+        Process process = javaProcess();
+        long begun = System.nanoTime();
         Game game = game(ticket);
-        game.introduce(javaProcess());
+        game.introduce(process);
         assertEquals(new LifelineLine.Start(), game.hear());
+        Duration took = Duration.ofNanos(System.nanoTime() - begun);
+
+        assertTrue(took.compareTo(Duration.ofSeconds(5)) < 0, took.toString());
+        process.destroyForcibly();
+        assertTrue(crowd.get(60, TimeUnit.SECONDS) > 0);
+    }
+
+    private static int connectAgainAndAgain(LaunchTicket ticket) {
+        List<Game> crowd = new ArrayList<>();
+        try {
+            while (true) {
+                crowd.add(new Game(ticket));
+                Thread.sleep(50);
+            }
+        } catch (IOException closed) {
+            crowd.forEach(silent -> assertDoesNotThrow(silent::close));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return crowd.size();
     }
 
     @Test

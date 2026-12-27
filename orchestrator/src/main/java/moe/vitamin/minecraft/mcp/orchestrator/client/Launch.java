@@ -8,7 +8,9 @@ import java.net.SocketException;
 import java.nio.channels.FileChannel;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -46,6 +48,7 @@ final class Launch {
     private final Ending ending;
     private final Limits limits;
     private final Semaphore places = new Semaphore(CONNECTIONS_AT_ONCE);
+    private final Queue<Socket> strangers = new ArrayDeque<>();
     private final long begun = System.nanoTime();
 
     private Phase phase = Phase.WAITING_FOR_LAUNCHER;
@@ -186,15 +189,28 @@ final class Launch {
 
     private void listen() {
         while (!door.isClosed()) {
-            places.acquireUninterruptibly();
             try {
                 Socket visitor = door.accept();
+                makePlaceFor(visitor);
                 run("client-launch-lifeline", () -> serve(visitor));
             } catch (IOException failed) {
-                places.release();
                 rest();
             }
         }
+    }
+
+    private void makePlaceFor(Socket visitor) {
+        synchronized (this) {
+            if (strangers.size() == CONNECTIONS_AT_ONCE) {
+                ClientLauncher.discard(strangers.poll());
+            }
+            strangers.add(visitor);
+        }
+        places.acquireUninterruptibly();
+    }
+
+    private synchronized void forget(Socket visitor) {
+        strangers.remove(visitor);
     }
 
     private void rest() {
@@ -221,6 +237,7 @@ final class Launch {
             }
         } finally {
             ClientLauncher.discard(visitor);
+            forget(visitor);
             places.release();
         }
     }
@@ -230,6 +247,7 @@ final class Launch {
             return false;
         }
         lifeline = visitor;
+        strangers.remove(visitor);
         ClientLauncher.discard(door);
         notifyAll();
         return true;
