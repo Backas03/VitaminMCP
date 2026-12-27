@@ -150,7 +150,9 @@ Before the tag, fill in the table between the `client-versions` comments in
 Mark only what a run on the commit being released has passed, and keep the links to the runs in that
 issue. The table between the `client-launch` comments
 [below it](reference.md#starting-the-game-with-multimc) is filled in by hand: CI has no MultiMC and uses a
-stand-in for it. Write the MultiMC version you tried.
+stand-in for it. Write the MultiMC version you tried. On macOS, look at where the instances lie: if that is
+inside `MultiMC.app`, see whether the system's "App Management" permission lets VitaminMCP make its
+instance there.
 
 Between npm and the registry it waits until npm serves the new version: the registry checks the
 package by fetching that version from npm, and a version npm has just accepted is served only a
