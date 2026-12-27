@@ -587,6 +587,41 @@ The server needs the VitaminMCP plugin of release 4.0.0 or later, with two setti
   any command as the console, and the bots.
 - `local-handshake: true`, which is the default.
 
+### Read this before you switch it on
+
+- **The model can start the game at any time** while a session is open. VitaminMCP does not ask you each
+  time.
+- **The window of the game may take the focus** from what you are doing. What you type then goes to the
+  game.
+- **The game plays as you**, with the default account of MultiMC. If that worries you, make a test
+  account the default.
+- **The server learns the name and UUID of that account.** The server's plugins and log have them, and
+  so do the answers the model reads.
+- **These limits bind a model that only uses the tools.** VitaminMCP does not open the file in which
+  MultiMC keeps your accounts. An assistant that may run commands or edit files on this computer can
+  read and change that file, the settings of this section and everything in `~/.vitaminmcp`.
+- **A started game accepts the server's resource pack without asking you.** Through the address of a
+  pack, a server can make this computer send requests to addresses inside your network. The same is
+  true in step 5 for any server you allow and whose pack you accept.
+- **If you are playing on that server with the same account, you stay.** The new game is turned away
+  before it joins. If you join while the started game is on the server, the server puts the started game
+  out.
+- **The mod is checked before it is put in place, not again when the game reads it.** A program that
+  runs as your user could change it in between. The game, its libraries and Java are for MultiMC to
+  check.
+
+### Not as administrator
+
+**`client_launch` starts nothing with administrator rights**, because the game and its mods would get
+them too. The answer is `launch_failed`. That happens
+
+- when your MCP client was started as administrator. Start it normally.
+- when `MultiMC.exe` is set to run as administrator. Turn that off in the properties of the file.
+- on Windows with User Account Control (UAC) turned off, and in the built-in Administrator account.
+- as root on Linux and macOS.
+
+There is no switch for this. A game that you start yourself still works there, as in step 5.
+
 ### Switch it on
 
 Set these variables in the environment of the MCP server, and restart your MCP client:
@@ -660,7 +695,8 @@ The program and MultiMC's folders have to be on a disk of this computer. A netwo
 }
 ```
 
-In JSON, a backslash is written twice. `C:/Games/MultiMC/MultiMC.exe` works on Windows too.
+In JSON, a backslash is written twice. `C:/Games/MultiMC/MultiMC.exe` works on Windows too. A path with
+spaces stays as it is inside the quotes.
 
 **Claude Code without the plugin**, in a shell. If `vitaminmcp` is registered already, remove it first
 with `claude mcp remove vitaminmcp`:
@@ -670,7 +706,7 @@ claude mcp add vitaminmcp -e VITAMINMCP_CLIENT_LAUNCH=true -e "VITAMINMCP_CLIENT
 ```
 
 **Claude Code with the plugin**: the plugin brings its own entry, so put the variables into the `env`
-of `~/.claude/settings.json`, beside what is there:
+of `~/.claude/settings.json`, beside what is there. This switches the tool on in every project:
 
 ```json
 {
@@ -689,6 +725,17 @@ VITAMINMCP_CLIENT_LAUNCH = "true"
 VITAMINMCP_CLIENT_LAUNCHER = 'C:\Games\MultiMC\MultiMC.exe'
 ```
 
+**On Linux, the MCP server has to know your display.** Some clients, Codex among them, do not pass it on,
+and MultiMC cannot open a window then. In Codex, add this line under `[mcp_servers.vitaminmcp]`, above the
+`env` table:
+
+```toml
+env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"]
+```
+
+In another client that does not pass them on, write those of the four that you have into `env`, with their
+values. `echo "$DISPLAY"` in a terminal on your desktop shows the first one.
+
 ### Start the first game
 
 > **Prompt:** Connect to the Minecraft server on this machine, start my Minecraft client on it and show
@@ -699,13 +746,15 @@ VITAMINMCP_CLIENT_LAUNCHER = 'C:\Games\MultiMC\MultiMC.exe'
 2. It makes the instance `VitaminMCP <minecraft version>` in MultiMC, for the version of your server.
 3. MultiMC opens, unless it is open already. It downloads the game and starts it. The first start of
    each version takes the longest.
-4. **A game window opens and may take the focus from what you are doing.** The game joins the server,
-   and the model gets the first screenshot.
+4. The window of the game opens, the game joins the server, and the model gets the first screenshot.
 
 **MultiMC may need a click from you**: a first setup window, a new sign-in, an update. The model is
 told to ask you for it and not to click there itself. If no game has started after 60 seconds, it is
 told to send you to the MultiMC window. After 15 minutes the start fails. If MultiMC is still
-downloading then, let it finish and ask again. A game that appears after a failed start ends by itself.
+downloading then, let it finish and ask again.
+
+A game that appears after a failed start ends by itself, unless the mod in it is turned off. Such a game
+joins no server. Close it yourself.
 
 What the model sees while it waits is in
 [docs/usage.md](docs/usage.md#starting-the-game--client_launch).
@@ -719,37 +768,6 @@ What the model sees while it waits is in
 - When it leaves the server, it does not join again by itself. It never connects to another server,
   not even when the server sends it there.
 
-### Read this before you switch it on
-
-- **The game plays as you**, with the default account of MultiMC. If that worries you, make a test
-  account the default.
-- **The server learns the name and UUID of that account.** The server's plugins and log have them, and
-  so do the answers the model reads.
-- **These limits bind a model that only uses the tools.** VitaminMCP does not open the file in which
-  MultiMC keeps your accounts. An assistant that may run commands or edit files on this computer can
-  read and change that file, the settings of this section and everything in `~/.vitaminmcp`.
-- **A started game accepts the server's resource pack without asking you.** Through the address of a
-  pack, a server can make this computer send requests to addresses inside your network. The same is
-  true in step 5 for any server you allow and whose pack you accept.
-- **If you are playing on that server with the same account, you stay.** The new game is turned away
-  before it joins. If you join while the started game is on the server, the server puts the started game
-  out.
-- **The mod is checked before it is put in place, not again when the game reads it.** A program that
-  runs as your user could change it in between. The game, its libraries and Java are for MultiMC to
-  check.
-
-### Not as administrator
-
-**`client_launch` starts nothing with administrator rights**, because the game and its mods would get
-them too. The answer is `launch_failed`. That happens
-
-- when your MCP client was started as administrator. Start it normally.
-- when `MultiMC.exe` is set to run as administrator. Turn that off in the properties of the file.
-- on Windows with User Account Control (UAC) turned off, and in the built-in Administrator account.
-- as root on Linux and macOS.
-
-There is no switch for this. A game that you start yourself still works there, as in step 5.
-
 ### Let it control a started game
 
 Without `VITAMINMCP_CLIENT_CONTROL=true`, the model can only look. With it, `client_act` works in every
@@ -761,7 +779,8 @@ server. **[The warnings of step 5](#let-it-control-the-game) hold here too**, Es
 - **`control=false` in the mod's file of any `VitaminMCP` instance turns control off in every started
   game**, whatever its version. The file is `minecraft/config/vitaminmcp-client.properties` in the
   folder of the instance. The line counts from the next start, and within about 1.5 seconds in the
-  instance that is running.
+  instance that is running. If you delete that instance, the line goes with it, and control is no longer
+  turned off.
 
 ### When a start is refused
 
@@ -769,8 +788,8 @@ The answer starts with one of these words, followed by the reason:
 
 | Answer | What to do |
 |---|---|
-| `read_only` | Set `read-only: false` in the plugin's config and restart the server. To look without changing the server, start the game yourself |
-| `server_not_local` | The server of the session has to run on this computer, and you have to connect to it directly. If it was restarted, call `session_start` again. `local-handshake` must be `true` |
+| `read_only` | Set `read-only: false` in the plugin's config and restart the server. The same answer comes when the plugin does not answer: check that the server is running. To look without changing the server, start the game yourself |
+| `server_not_local` | The server of the session has to run on this computer, and under the same user, and you have to connect to it directly. One in Docker or in WSL does not count. If it was restarted, call `session_start` again. `local-handshake` must be `true` |
 | `agent_outdated` | Update the plugin on the server to 4.0.0 or later and restart the server |
 | `version_not_supported` | No client mod can join a server of this version. See [the list](docs/reference.md#starting-the-game-with-multimc) |
 | `player_online` | The account, or a game with the mod, is on that server already. Use the game that is open, or leave the server first |
@@ -783,7 +802,7 @@ The answer starts with one of these words, followed by the reason:
 | `download_failed` | Check that this computer reaches github.com. If the MCP server does not run through `npx`, set `VITAMINMCP_CLIENT_MOD_JARS` |
 | `checksum_mismatch` | The downloaded mod is not the released file, and was thrown away. Do not take the mod from anywhere else |
 | `game_exited` | You closed the game, or it crashed. The log in MultiMC says more |
-| `launch_failed` | The answer says why: administrator rights, no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes |
+| `launch_failed` | The answer says why: administrator rights, on Linux [no display](#switch-it-on), no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes. In the last case, close that game yourself |
 
 If `client_launch` is missing altogether, it is not switched on in the environment of this MCP server, the
 MCP server is a shared `--http` one, or it is older than 4.1.0.
