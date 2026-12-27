@@ -409,7 +409,7 @@ final class LaunchRun {
         site.server().run(List.of("kick " + player()));
         awaitNotOnServer(calls);
         checks.note("secondsFromKickToNotOnServer", Duration.ofNanos(System.nanoTime() - asked).toMillis() / 1000.0);
-        require("not_on_server".equals(calls.call().status()), "it did not stay not_on_server");
+        require("not_on_server".equals(calls.confirmed(limits.answers()).status()), "it did not stay not_on_server");
         require(!site.server().reaches("entity @a[name=" + player() + "]", limits.absent()),
                 "the game joined again by itself");
     }

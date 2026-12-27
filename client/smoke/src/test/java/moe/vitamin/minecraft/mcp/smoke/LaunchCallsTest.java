@@ -71,6 +71,23 @@ class LaunchCallsTest {
     }
 
     @Test
+    void asksAgainWhenTheGameCouldNotBeConfirmed() {
+        answers("joining", "not_confirmed", "ready");
+        assertEquals("ready", calls.until("ready", Duration.ofMinutes(1)).status());
+
+        answers("not_confirmed", "not_confirmed", "not_on_server");
+        assertEquals("not_on_server", calls.confirmed(Duration.ofMinutes(1)).status());
+    }
+
+    @Test
+    void failsWhenTheGameIsNeverConfirmed() {
+        answers("not_confirmed", "not_confirmed", "not_confirmed", "not_confirmed");
+
+        SmokeException failed = assertThrows(SmokeException.class, () -> calls.confirmed(Duration.ofSeconds(3)));
+        assertTrue(failed.getMessage().contains("not_confirmed"), failed.getMessage());
+    }
+
+    @Test
     void failsAtAStatusThatIsNotOnTheWayToTheWantedOne() {
         answers("starting", "not_on_server");
 

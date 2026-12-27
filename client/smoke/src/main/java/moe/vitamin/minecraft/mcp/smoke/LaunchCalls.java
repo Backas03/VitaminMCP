@@ -14,7 +14,9 @@ final class LaunchCalls {
 
     static final String TOOL = "client_launch";
     static final Duration ONE_CALL = Duration.ofSeconds(45);
-    private static final Set<String> PASSING = Set.of("waiting_for_launcher", "starting", "joining");
+    private static final String NOT_CONFIRMED = "not_confirmed";
+    private static final Set<String> PASSING =
+            Set.of("waiting_for_launcher", "starting", "joining", NOT_CONFIRMED);
 
     record Answer(Map<String, Object> facts, Mcp.Reply reply) {
 
@@ -64,6 +66,18 @@ final class LaunchCalls {
         Answer answer = new Answer(Json.object(Json.parse(reply.text())), reply);
         firstSeen.putIfAbsent(answer.status(), nanos.getAsLong());
         return answer;
+    }
+
+    Answer confirmed(Duration within) {
+        long deadline = nanos.getAsLong() + within.toNanos();
+        while (true) {
+            Answer answer = call();
+            if (!NOT_CONFIRMED.equals(answer.status())) {
+                return answer;
+            }
+            require(nanos.getAsLong() < deadline,
+                    "still " + NOT_CONFIRMED + " after " + within.toSeconds() + " s: " + answer.reply().text());
+        }
     }
 
     OptionalLong millisBetween(String from, String to) {
