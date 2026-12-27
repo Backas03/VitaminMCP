@@ -32,6 +32,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
 import moe.vitamin.minecraft.mcp.contract.client.ModConfigFile;
 import moe.vitamin.minecraft.mcp.orchestrator.client.StandInMultiMc;
@@ -411,12 +412,7 @@ class LaunchToolsTest {
         game.close();
 
         assertRefused("game_exited", launch(), "ask the person");
-        JsonNode next = launch();
-        while (next.toString().contains("\"busy: ")) {
-            Thread.sleep(10);
-            next = launch();
-        }
-        assertRefused("person_stopped", next, "Ask the person");
+        assertRefused("person_stopped", launchOnceItIsClosed(), "Ask the person");
         assertFalse(multimc.isAsked());
     }
 
@@ -458,6 +454,50 @@ class LaunchToolsTest {
 
         assertEquals("stopped", stopped.path("status").asText());
         assertTrue(stopped.path("message").asText().contains("login window"));
+    }
+
+    @Test
+    void aGameThatCannotBeEndedIsNotCalledClosed() throws Exception {
+        multimc.endless = true;
+        StandInMultiMc.Game game = onServer();
+        agent.online = false;
+
+        JsonNode stopped = said(launch("{\"stop\":true}"));
+
+        assertEquals("stopped", stopped.path("status").asText());
+        assertTrue(stopped.path("message").asText().contains("may still be open"));
+        assertTrue(stopped.path("message").asText().contains("Ask the person to close it"));
+        assertRefused("busy", launch(), "may still be open");
+        assertFalse(multimc.isAsked());
+
+        game.close();
+        assertEquals("waiting_for_launcher",
+                said(launchOnceItIsClosed()).path("status").asText());
+    }
+
+    @Test
+    void aGameThatWasTurnedAwayButCannotBeEndedIsSaidToo() throws Exception {
+        multimc.endless = true;
+        launch();
+        agent.online = true;
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER);
+        assertEquals(new LifelineLine.Refused("player_online"), game.hear());
+        assertThrows(IOException.class, game::hear);
+        agent.online = false;
+        until(() -> multimc.launcher.status().message().contains("may still be open"));
+
+        assertRefused("player_online", launch(), "may still be open");
+        assertRefused("busy", launch(), "may still be open");
+    }
+
+    private JsonNode launchOnceItIsClosed() throws InterruptedException {
+        JsonNode next = launch();
+        while (next.toString().contains("\"busy: ")) {
+            Thread.sleep(10);
+            next = launch();
+        }
+        return next;
     }
 
     @Test
@@ -582,6 +622,57 @@ class LaunchToolsTest {
         assertFalse(game.process.isAlive());
         String last = answers.toString(StandardCharsets.UTF_8).strip().lines().toList().getLast();
         assertEquals("stopped", said(MAPPER.readTree(last).path("result")).path("status").asText());
+    }
+
+    @Test
+    void aServerThatEndsDuringTheChecksStartsNothing() throws Exception {
+        CountDownLatch checking = new CountDownLatch(1);
+        CountDownLatch ended = new CountDownLatch(1);
+        agent.during = tool -> {
+            if ("server_info".equals(tool)) {
+                checking.countDown();
+                try {
+                    ended.await(PATIENCE, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        CompletableFuture<JsonNode> asked = CompletableFuture.supplyAsync(
+                () -> server.handle(call(7, "client_launch", "{}")));
+        assertTrue(checking.await(PATIENCE, TimeUnit.SECONDS));
+
+        server.letGo();
+        ended.countDown();
+
+        assertNull(asked.get(PATIENCE, TimeUnit.SECONDS));
+        assertNothingWasStarted();
+        agent.during = tool -> { };
+        assertRefused("launch_failed", launch(), "VitaminMCP is ending");
+    }
+
+    @Test
+    void aServerThatEndsWhileAStartIsPreparedLeavesNothingBehind() throws Exception {
+        serve(PATIENT, true);
+        multimc.mayPrepare = new CountDownLatch(1);
+        ByteArrayOutputStream answers = new ByteArrayOutputStream();
+        CompletableFuture<Void> running;
+        try (PipedOutputStream typed = new PipedOutputStream()) {
+            PipedInputStream input = new PipedInputStream(typed);
+            running = CompletableFuture.runAsync(() -> run(input, answers));
+            type(typed, 7, "client_launch", "{}");
+            assertTrue(multimc.preparing.tryAcquire(PATIENCE, TimeUnit.SECONDS));
+        }
+        multimc.mayPrepare.countDown();
+
+        running.get(PATIENCE, TimeUnit.SECONDS);
+
+        assertEquals("stopped", said(MAPPER.readTree(answers.toString(StandardCharsets.UTF_8))
+                .path("result")).path("status").asText());
+        try (Stream<Path> left = Files.list(LaunchTicket.directory())) {
+            assertEquals(List.of("launch.lock"),
+                    left.map(file -> file.getFileName().toString()).toList());
+        }
     }
 
     @Test
