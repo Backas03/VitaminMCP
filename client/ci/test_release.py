@@ -284,8 +284,14 @@ class Workflows(unittest.TestCase):
     def test_the_client_run_builds_and_collects_the_mod_jars_as_the_release_does(self):
         client = job(workflow("client.yml"), "client-mods")
         released = job(workflow("release.yml"), "build-client-mods")
+        tested = job(workflow("client.yml"), "mod")
+        self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", released)
+        self.assertIn('./gradlew ":${MC}:assemble" ":${MC}:test" --test-dry-run', tested)
+        self.assertIn("name: client-mod-jar-${{ matrix.mc }}", tested)
+        self.assertIn("needs: [changes, mod]", client)
+        self.assertIn("pattern: client-mod-jar-*", client)
+        self.assertNotIn("gradlew", client)
         for text in (client, released):
-            self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", text)
             self.assertIn("release.py collect --version", text)
         self.assertIn("needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke]",
                       job(workflow("client.yml"), "client"))
