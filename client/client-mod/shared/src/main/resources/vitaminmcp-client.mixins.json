@@ -38,6 +38,7 @@
     "PongMixin",
     "PredictedBlocksAccessor",
     "PredictionsAccessor",
+    "QuickPlayMixin",
     "RecipeChoicesAccessor",
     "RecipeSearchAccessor",
     "ReloadMixin",

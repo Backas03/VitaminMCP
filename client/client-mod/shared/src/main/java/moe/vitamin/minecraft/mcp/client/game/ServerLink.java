@@ -1,11 +1,9 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.net.UnknownHostException;
 import java.nio.file.Path;
-import java.util.List;
+import moe.vitamin.minecraft.mcp.client.access.AllowedServers;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.access.Stay;
@@ -30,8 +28,8 @@ public final class ServerLink {
     private final ServerAccess access;
     private final Whereabouts<GameConnection> whereabouts;
 
-    public ServerLink(Path configFile) {
-        this.access = new ServerAccess(configFile, ServerLink::lookUp,
+    public ServerLink(Path configFile, ServerAccess.Reader reader) {
+        this.access = new ServerAccess(configFile, reader, AllowedServers::lookUp,
                 task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-names").start(task));
         this.whereabouts = new Whereabouts<>(access);
     }
@@ -69,14 +67,6 @@ public final class ServerLink {
     public Place look() {
         Minecraft minecraft = Minecraft.getInstance();
         return whereabouts.look(kind(minecraft.screen), minecraft.level != null, minecraft.hasSingleplayerServer());
-    }
-
-    private static List<InetAddress> lookUp(String host) {
-        try {
-            return List.of(InetAddress.getAllByName(host));
-        } catch (UnknownHostException unknown) {
-            return List.of();
-        }
     }
 
     static Place.ScreenKind kind(Screen screen) {

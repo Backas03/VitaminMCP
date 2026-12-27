@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import moe.vitamin.minecraft.mcp.client.game.Dial;
 import moe.vitamin.minecraft.mcp.client.game.DialedConnection;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.KeyboardHandler;
@@ -48,6 +49,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.multiplayer.prediction.BlockStatePredictionHandler;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.quickplay.QuickPlay;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.network.Connection;
@@ -67,20 +69,21 @@ class MixinsApplyTest {
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
                 MultiPlayerGameMode.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
-                Font.class, itemModels, KeyboardHandler.class,
+                Font.class, itemModels, KeyboardHandler.class, QuickPlay.class,
                 Class.forName(GameVersion.atLeast("1.21.11")
                         ? "net.minecraft.util.Util$OS" : "net.minecraft.Util$OS"))) {
             for (Method method : target.getDeclaredMethods()) {
                 String name = method.getName();
-                if (name.startsWith("handler$") && name.contains(PREFIX)) {
+                if ((name.startsWith("handler$") || name.startsWith("localvar$")) && name.contains(PREFIX)) {
                     found.add(name.substring(name.indexOf(PREFIX) + PREFIX.length()));
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("blockBroken", "connecting", "copyOwn", "dropForeignButton",
+        Set<String> expected = new TreeSet<>(Set.of("acceptPack", "blockBroken", "connecting", "copyOwn", "dropForeignButton",
                 "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
                 "keepTheLook", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
-                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "markTitle",
+                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "joinOfTheTicket",
+                "markTitle",
                 "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
                 "staysActive", "takeOwnPong", "tick"));
@@ -99,7 +102,7 @@ class MixinsApplyTest {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}))) {
             InetSocketAddress address = (InetSocketAddress) server.getLocalSocketAddress();
             Connection connection = new Connection(PacketFlow.CLIENTBOUND);
-            ChannelFuture opening = dial(address, connection);
+            ChannelFuture opening = Dial.open(address, connection);
             try {
                 assertSame(address, ((DialedConnection) connection).vitaminmcp$dialed());
                 assertTrue(opening.await(10, TimeUnit.SECONDS));
@@ -151,19 +154,6 @@ class MixinsApplyTest {
                 implementsInvoker(BookEditScreen.class, "BookEditAccessor"));
         assertEquals(GameVersion.atLeast("26.1"),
                 implementsInvoker(Minecraft.class, "PickInvoker"));
-    }
-
-    private static ChannelFuture dial(InetSocketAddress address, Connection connection)
-            throws ReflectiveOperationException {
-        for (Method method : Connection.class.getMethods()) {
-            if (method.getName().equals("connect") && method.getReturnType() == ChannelFuture.class) {
-                Class<?> transport = method.getParameterTypes()[1];
-                Object plain = transport == boolean.class ? false
-                        : transport.getMethod("remote", boolean.class).invoke(null, false);
-                return (ChannelFuture) method.invoke(null, address, plain, connection);
-            }
-        }
-        throw new AssertionError("Connection has no connect method");
     }
 
     private static boolean implementsInvoker(Class<?> target, String invoker) {
