@@ -26,6 +26,7 @@ import moe.vitamin.minecraft.mcp.client.GameVersion;
 import moe.vitamin.minecraft.mcp.client.launch.FakeTool;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
@@ -88,12 +89,25 @@ class LaunchedJoinTest {
             tool.launch();
             Path saved = Files.createDirectory(folder.resolve("game"));
             GameObjects.set(fake.game, "gameDirectory", saved.toFile());
-            Method join = QuickPlay.class.getDeclaredMethod("joinMultiplayerWorld", Minecraft.class, String.class);
-            join.setAccessible(true);
-            join.invoke(null, fake.game, "00000000-0000-0000-0000-000000000000.vitaminmcp.invalid:1");
+            quickPlay("00000000-0000-0000-0000-000000000000.vitaminmcp.invalid:1");
             assertEquals(new LifelineLine.Joining(), tool.read());
             assertEquals(List.of(), List.of(saved.toFile().list()));
         }
+    }
+
+    @Test
+    void leavesTheQuickPlayOfThePersonToTheGame() throws Exception {
+        Path saved = Files.createDirectory(folder.resolve("game"));
+        GameObjects.set(fake.game, "gameDirectory", saved.toFile());
+        fake.show(ConnectScreen.class, "Connecting");
+        quickPlay("192.0.2.7:25566");
+        assertEquals(List.of("servers.dat"), List.of(saved.toFile().list()));
+    }
+
+    private void quickPlay(String address) throws ReflectiveOperationException {
+        Method join = QuickPlay.class.getDeclaredMethod("joinMultiplayerWorld", Minecraft.class, String.class);
+        join.setAccessible(true);
+        join.invoke(null, fake.game, address);
     }
 
     @Test
