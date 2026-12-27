@@ -371,6 +371,37 @@ class LaunchRunTest {
         assertEquals(List.of("writes"), run.checks().failed());
     }
 
+    private LaunchCalls answering(Mcp.Reply reply) {
+        return new LaunchCalls(new Mcp() {
+            @Override
+            public List<String> tools() {
+                return List.of();
+            }
+
+            @Override
+            public Mcp.Reply call(String tool, Map<String, Object> arguments) {
+                return reply;
+            }
+
+            @Override
+            public void close() {
+            }
+        }, "marker");
+    }
+
+    @Test
+    void passesARefusalForWantOfADisplayThatStartsNothing() {
+        run().noDisplay(answering(new Mcp.Reply(true, "launch_failed: neither DISPLAY nor WAYLAND_DISPLAY",
+                List.of())));
+    }
+
+    @Test
+    void failsAStartThatIsTakenWithoutADisplay() {
+        LaunchCalls taken = answering(new Mcp.Reply(false, "{\"status\":\"waiting_for_launcher\"}", List.of()));
+
+        assertThrows(SmokeException.class, () -> run().noDisplay(taken));
+    }
+
     @Test
     void endsAGameThatAnEarlierCheckLeftAndSaysSo() throws IOException {
         aliveGame();

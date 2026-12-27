@@ -342,7 +342,8 @@ final class SmokeMain {
             Supplier<McpClient> packaged = settings.launching().npmPackage() == null
                     ? null : () -> packagedServer(settings);
             LaunchRun run = new LaunchRun(spec,
-                    new LaunchRun.Servers(() -> launchingServer(settings), packaged), standIn,
+                    new LaunchRun.Servers(() -> launchingServer(settings), packaged,
+                            system.startsWith("Linux") ? () -> serverWithoutDisplay(settings) : null), standIn,
                     new LaunchRun.Site(server, port, agent, host), settings.home(), settings.out(),
                     system.startsWith("Linux") ? new XdotoolHands() : null,
                     system.startsWith("Windows") && !settings.launching().windowsMedium(),
@@ -374,6 +375,15 @@ final class SmokeMain {
         return McpClient.start(
                 List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
                 settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY, launchingEnvironment(settings));
+    }
+
+    private static McpClient serverWithoutDisplay(Settings settings) {
+        Map<String, String> environment = new LinkedHashMap<>(launchingEnvironment(settings));
+        environment.put("DISPLAY", "");
+        environment.put("WAYLAND_DISPLAY", "");
+        return McpClient.start(
+                List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
+                settings.home(), settings.out().resolve("mcp-no-display.log"), MCP_REPLY, environment);
     }
 
     private static McpClient packagedServer(Settings settings) {

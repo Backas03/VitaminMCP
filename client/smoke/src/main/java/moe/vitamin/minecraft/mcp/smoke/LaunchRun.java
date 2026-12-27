@@ -39,7 +39,7 @@ final class LaunchRun {
                 Duration.ofSeconds(90), Duration.ofSeconds(30));
     }
 
-    record Servers(Supplier<McpClient> jar, Supplier<McpClient> packaged) {
+    record Servers(Supplier<McpClient> jar, Supplier<McpClient> packaged, Supplier<McpClient> withoutDisplay) {
     }
 
     private static final String RAISED = "the runner has high integrity and the launcher refuses to start anything "
@@ -90,6 +90,15 @@ final class LaunchRun {
             return;
         }
         prepare();
+        if (servers.withoutDisplay() == null) {
+            checks.skip("noDisplayIsRefused", "only Linux names its display to a program in the environment");
+        } else {
+            check("noDisplayIsRefused", () -> {
+                try (McpClient mcp = session(servers.withoutDisplay())) {
+                    noDisplay(new LaunchCalls(mcp, SESSION));
+                }
+            });
+        }
         play("quickPlay");
         play("server");
     }
@@ -179,6 +188,24 @@ final class LaunchRun {
         }
     }
 
+    void noDisplay(LaunchCalls calls) {
+        int before = standIn.games().size();
+        Mcp.Reply reply = calls.raw(false);
+        require(reply.error() && reply.text().contains("launch_failed") && reply.text().contains("WAYLAND_DISPLAY"),
+                "expected a refusal for want of a display, got " + reply.text());
+        require(standIn.games().size() == before, "a game was started without a display");
+    }
+
+    private void toldFailureThenANewStart(LaunchCalls calls) {
+        calls.stop();
+        LaunchCalls.Answer again = calls.call();
+        require(List.of("waiting_for_launcher", "starting", "joining").contains(again.status()),
+                "after a told failure and a stop, a new call did not start anew: " + again.reply().text());
+        calls.until("ready", limits.ready());
+        calls.stop();
+        ended();
+    }
+
     private void slowJoin(LaunchCalls calls) {
         forgetDownloadedPacks();
         site.pack().hold();
@@ -231,6 +258,7 @@ final class LaunchRun {
             LaunchCalls calls = new LaunchCalls(mcp, SESSION);
             if (form.equals("quickPlay")) {
                 check("playerOnlineWithABotOfTheSameName", () -> playerOnline(mcp, calls));
+                check("aNewStartAfterAToldFailure", () -> toldFailureThenANewStart(calls));
             }
             byte[] serversDat = serversDatIfMade();
             LaunchCalls.Answer[] ready = new LaunchCalls.Answer[1];
@@ -441,6 +469,7 @@ final class LaunchRun {
             check("serverIs" + how + "OnceTheGameProcessIsStarted", () -> loading(killed));
             check("serverIs" + how + "WhileTheGameJoins", () -> joining(killed));
             check("serverIs" + how + "WhileTheGameIsPlayed", () -> playing(killed));
+            check("serverIs" + how + "WhileTheGameActs", () -> acting(killed));
             if (servers.packaged() == null) {
                 checks.skip("npxServerIs" + how, "no npm package was given to this run");
             } else {
@@ -519,6 +548,22 @@ final class LaunchRun {
         try {
             new LaunchCalls(mcp, SESSION).until("ready", limits.ready());
             site.server().awaitPlayer(player());
+        } finally {
+            end(mcp, killed);
+        }
+        endedByTheMod();
+        awaitAbsent();
+    }
+
+    private void acting(boolean killed) {
+        forget.run();
+        McpClient mcp = session();
+        try {
+            new LaunchCalls(mcp, SESSION).until("ready", limits.ready());
+            site.server().awaitPlayer(player());
+            Mcp.Pending held = mcp.begin(ActCalls.TOOL,
+                    ActCalls.arguments(SESSION, List.of(ActCalls.waitTicks(LONG_WAIT_TICKS))));
+            require(!held.done(), "the long action had already ended");
         } finally {
             end(mcp, killed);
         }
