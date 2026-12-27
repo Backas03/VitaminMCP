@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -27,7 +28,9 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -52,9 +55,11 @@ class LaunchToolsTest {
     private static final String TOKEN = "agent-token";
     private static final String JUMP = "{\"steps\":[{\"action\":\"jump\"}]}";
     private static final LaunchTools.Limits QUICK = new LaunchTools.Limits(
-            Duration.ofMillis(700), Duration.ofSeconds(20), Duration.ofMillis(20));
+            Duration.ofMillis(700), Duration.ofSeconds(20), Duration.ofMillis(20),
+            Duration.ofMinutes(5));
     private static final LaunchTools.Limits PATIENT = new LaunchTools.Limits(
-            Duration.ofSeconds(60), Duration.ofSeconds(90), Duration.ofMillis(20));
+            Duration.ofSeconds(60), Duration.ofSeconds(90), Duration.ofMillis(20),
+            Duration.ofMinutes(5));
 
     @TempDir
     Path temporary;
@@ -99,7 +104,7 @@ class LaunchToolsTest {
     @Test
     void theLimitsAreThoseOfTheDesign() {
         assertEquals(new LaunchTools.Limits(Duration.ofSeconds(25), Duration.ofSeconds(45),
-                Duration.ofMillis(250)), LaunchTools.Limits.USUAL);
+                Duration.ofMillis(250), Duration.ofSeconds(60)), LaunchTools.Limits.USUAL);
     }
 
     @Test
@@ -382,27 +387,271 @@ class LaunchToolsTest {
     }
 
     @Test
-    void aGameThatDoesNotArriveIsToldAfterAWholeWait() throws Exception {
+    void oneLateAnswerDoesNotTakeAGameOffTheServer() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        assertEquals("ready", said(launch()).path("status").asText());
+
+        AtomicInteger questions = new AtomicInteger();
+        agent.during = tool -> {
+            if ("state_query".equals(tool)) {
+                agent.stateQueryMillis = questions.getAndIncrement() == 0 ? 3_500 : 0;
+            }
+        };
+        assertEquals("ready", said(launch()).path("status").asText());
+        assertTrue(questions.get() > 1);
+
+        AtomicInteger hellos = new AtomicInteger();
+        mod.during = path -> {
+            if (ClientWire.HELLO.equals(path)) {
+                mod.silent = hellos.getAndIncrement() == 0 ? Set.of(path) : Set.of();
+            }
+        };
+        assertEquals("ready", said(launch()).path("status").asText());
+        assertTrue(hellos.get() > 1);
+    }
+
+    @Test
+    void withoutAnyAnswerItIsNotSaidThatTheGameLeft() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        assertEquals("ready", said(launch()).path("status").asText());
+
+        agent.broken = Set.of("state_query");
+        assertNotConfirmed("the agent of session 'lobby' did not say whether its player 'Backas' "
+                + "is on the server. Could not ask: {lobby=");
+        agent.broken = Set.of();
+        mod.silent = Set.of(ClientWire.HELLO);
+        assertNotConfirmed("it does not say where it is (timeout).");
+        mod.silent = Set.of();
+
+        agent.online = false;
+        JsonNode away = said(launch());
+        assertEquals("not_on_server", away.path("status").asText());
+        assertTrue(away.path("message").asText().contains("does not see its player"));
+
+        agent.broken = Set.of("state_query");
+        assertNotConfirmed("Could not ask: {lobby=");
+        agent.broken = Set.of();
+        assertEquals("not_on_server", said(launch()).path("status").asText());
+    }
+
+    private void assertNotConfirmed(String why) {
+        long from = System.nanoTime();
+        JsonNode answer = said(launch());
+        assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
+        assertEquals("not_confirmed", answer.path("status").asText(), answer.toString());
+        String message = answer.path("message").asText();
+        assertTrue(message.contains(why), message);
+        assertTrue(message.contains("Call client_launch again"), message);
+        assertFalse(message.contains("stop:true"), message);
+        assertEquals("lobby", answer.path("session").asText());
+    }
+
+    @Test
+    void aGameThatStillLoadsIsJoiningHoweverManyCallsItTakes() throws Exception {
+        serve(arrivingWithin(Duration.ofMillis(1)), true);
+        onServer();
+        assertStaysJoining();
+
+        StandInMod mod = mod();
+        agent.broken = Set.of("state_query");
+        assertStaysJoining();
+
+        agent.broken = Set.of();
+        for (String phase : List.of("connecting", "configuration")) {
+            mod.hello.put("phase", phase);
+            assertStaysJoining();
+        }
+    }
+
+    @Test
+    void aGameThatShowsItsTitleForAShortTimeIsJoining() throws Exception {
+        onServer();
+        mod().hello.put("phase", "title");
+
+        assertStaysJoining();
+    }
+
+    private void assertStaysJoining() {
+        for (int calls = 0; calls < 3; calls++) {
+            JsonNode answer = said(launch());
+            assertEquals("joining", answer.path("status").asText(), answer.toString());
+        }
+    }
+
+    @Test
+    void aCancelledCallDoesNotTakeTheGameOffItsWay() throws Exception {
         onServer();
         StandInMod mod = mod();
         mod.hello.put("phase", "title");
         assertEquals("joining", said(launch()).path("status").asText());
 
-        long from = System.nanoTime();
-        assertEquals("not_on_server", said(launch()).path("status").asText());
-        assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
+        cancelAt(ClientWire.HELLO, mod);
+
+        assertStaysJoining();
+    }
+
+    @Test
+    void whatACancelledCallSawWasNotTold() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        cancelAt(ClientWire.SCREENSHOT, mod);
+        mod.hello.put("phase", "title");
+
+        assertStaysJoining();
+    }
+
+    private void cancelAt(String path, StandInMod mod) {
+        mod.during = asked -> {
+            if (path.equals(asked)) {
+                server.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                        + "\"params\":{\"requestId\":7}}");
+            }
+        };
+        assertNull(server.handle(call(7, "client_launch", "{}")));
+        assertFalse(mod.asked(path).isEmpty());
+        mod.during = asked -> { };
+    }
+
+    @Test
+    void aGameThatNeverSetsOutIsToldAfterItsTimeAndANewOneGetsThatTimeAgain() throws Exception {
+        Duration arrival = Duration.ofMillis(1_500);
+        serve(arrivingWithin(arrival), true);
+        for (int games = 0; games < 2; games++) {
+            agent.online = false;
+            assertEquals("waiting_for_launcher",
+                    said(launchOnceItIsClosed()).path("status").asText());
+            StandInMultiMc.Game game = onServer();
+            mod().hello.put("phase", "title").putNull("server");
+
+            JsonNode away = assertNotOnServerAfter(arrival);
+
+            assertTrue(away.path("message").asText().contains("phase=title"), away.toString());
+            assertTrue(game.process.isAlive());
+            assertEquals("stopped", said(launch("{\"stop\":true}")).path("status").asText());
+        }
+    }
+
+    @Test
+    void theTimeOfAGameThatSetsOutBeginsAgain() throws Exception {
+        Duration arrival = Duration.ofMillis(1_500);
+        serve(arrivingWithin(arrival), true);
+        onServer();
+        StandInMod mod = mod();
+        mod.hello.put("phase", "title");
+        assertEquals("joining", said(launch()).path("status").asText());
+        Thread.sleep(arrival.toMillis());
+        mod.hello.put("phase", "connecting");
+        assertEquals("joining", said(launch()).path("status").asText());
+
+        mod.hello.put("phase", "title");
+
+        assertNotOnServerAfter(arrival);
+    }
+
+    @Test
+    void anotherPhaseAtTheNextCallBeginsTheTimeAgain() throws Exception {
+        assertTimeBeginsAgainAfter(hello -> hello.put("phase", "play"));
+    }
+
+    @Test
+    void anotherVisitAtTheNextCallBeginsTheTimeAgain() throws Exception {
+        assertTimeBeginsAgainAfter(
+                hello -> hello.put("visit", hello.path("visit").asLong() + 1));
+    }
+
+    private void assertTimeBeginsAgainAfter(Consumer<ObjectNode> change) throws Exception {
+        Duration arrival = Duration.ofMillis(2_500);
+        serve(arrivingWithin(arrival), true);
+        onServer();
+        agent.online = false;
+        StandInMod mod = mod();
+        mod.hello.put("phase", "title");
+        assertEquals("joining", said(launch()).path("status").asText());
+        Thread.sleep(arrival.toMillis());
+
+        change.accept(mod.hello);
+
+        assertEquals("joining", said(launch()).path("status").asText());
+        assertEquals("not_on_server", said(launchUntilItIsNotJoining()).path("status").asText());
     }
 
     @Test
     void aGameTheAgentDoesNotSeeIsNotReady() throws Exception {
+        Duration arrival = Duration.ofMillis(1_500);
+        serve(arrivingWithin(arrival), true);
         onServer();
         agent.online = false;
         mod();
-        assertEquals("joining", said(launch()).path("status").asText());
 
-        JsonNode away = said(launch());
-        assertEquals("not_on_server", away.path("status").asText());
+        JsonNode away = assertNotOnServerAfter(arrival);
+
         assertTrue(away.path("message").asText().contains("does not see its player"));
+    }
+
+    private JsonNode assertNotOnServerAfter(Duration arrival) {
+        long from = System.nanoTime();
+        JsonNode answer = said(launchUntilItIsNotJoining());
+        assertEquals("not_on_server", answer.path("status").asText(), answer.toString());
+        assertTrue(System.nanoTime() - from >= arrival.toNanos());
+        return answer;
+    }
+
+    private JsonNode launchUntilItIsNotJoining() {
+        JsonNode result = launch();
+        while ("joining".equals(said(result).path("status").asText())) {
+            result = launch();
+        }
+        return result;
+    }
+
+    @Test
+    void aGameThatWasTurnedAwayByTheServerIsToldAtOnce() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        for (String phase : List.of("disconnected", "title")) {
+            mod.hello.put("phase", phase);
+            assertEquals("not_on_server", said(launch()).path("status").asText());
+        }
+    }
+
+    @Test
+    void howLongAGameTakesIsSaid() throws Exception {
+        for (String message : messagesOfASlowGame()) {
+            assertTrue(message.contains("seconds so far. Call client_launch again"), message);
+        }
+    }
+
+    @Test
+    void afterItsTimeThePersonIsAskedToLookAtTheGame() throws Exception {
+        serve(arrivingWithin(Duration.ofMillis(1)), true);
+        for (String message : messagesOfASlowGame()) {
+            assertTrue(message.contains("seconds so far. Ask the person to look at the window of "
+                    + "the game"), message);
+            assertTrue(message.contains("stop:true"), message);
+            assertTrue(message.contains("Call client_launch again"), message);
+        }
+    }
+
+    private List<String> messagesOfASlowGame() throws Exception {
+        launch();
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        String starting = messageOfTheSecondCall("starting");
+        game.join();
+        return List.of(starting, messageOfTheSecondCall("joining"));
+    }
+
+    private String messageOfTheSecondCall(String status) {
+        assertFalse(said(launch()).path("message").asText().contains("so far"));
+        JsonNode slow = said(launch());
+        assertEquals(status, slow.path("status").asText(), slow.toString());
+        return slow.path("message").asText();
+    }
+
+    private static LaunchTools.Limits arrivingWithin(Duration arrival) {
+        return new LaunchTools.Limits(QUICK.answer(), QUICK.whole(), QUICK.poll(), arrival);
     }
 
     @Test
@@ -525,7 +774,8 @@ class LaunchToolsTest {
 
     @Test
     void aPictureThatFailsOrTakesTooLongDoesNotHideThatTheGameIsReady() throws Exception {
-        serve(new LaunchTools.Limits(QUICK.answer(), Duration.ofSeconds(5), QUICK.poll()), true);
+        serve(new LaunchTools.Limits(QUICK.answer(), Duration.ofSeconds(5), QUICK.poll(),
+                QUICK.arrival()), true);
         onServer();
         StandInMod mod = mod();
         mod.refusal = "no frame";
@@ -545,21 +795,47 @@ class LaunchToolsTest {
 
     @Test
     void aGameThatLeavesBeforeItsPictureIsNotShownElsewhere() throws Exception {
+        String why = whyNoPictureAfter(
+                mod -> mod.hello.put("phase", "title").putNull("server"));
+
+        assertTrue(why.contains("not_paired: the game is not in play on the server any more "
+                + "(phase=title)."), why);
+    }
+
+    @Test
+    void onlyTheAnswerOfTheAgentSaysThatTheGameLeftTheServer() throws Exception {
+        String why = whyNoPictureAfter(mod -> agent.online = false);
+
+        assertTrue(why.contains("not_paired: the game left the server"), why);
+        assertFalse(why.contains("Could not ask"), why);
+    }
+
+    @Test
+    void anAgentThatIsTooSlowForThePictureDoesNotMakeTheGameLeave() throws Exception {
+        String why = whyNoPictureAfter(mod -> agent.stateQueryMillis = 3_000);
+
+        assertTrue(why.contains("not_paired: the agent did not confirm that the game is on the "
+                + "server. Could not ask: {lobby="), why);
+        assertFalse(why.contains("left"), why);
+    }
+
+    private String whyNoPictureAfter(Consumer<StandInMod> change) throws Exception {
         onServer();
         StandInMod mod = mod();
         mod.during = path -> {
             if (ClientWire.HELLO.equals(path) && mod.asked(ClientWire.HELLO).size() > 1) {
-                mod.hello.put("phase", "title").putNull("server");
+                change.accept(mod);
             }
         };
 
         JsonNode result = launch();
 
         String why = said(result).path("noPicture").asText();
-        assertTrue(why.contains("not_paired: the game left the server"), result.toString());
         assertFalse(why.contains("scenario"), why);
+        assertEquals("ready", said(result).path("status").asText());
         assertEquals("lobby", said(result).path("session").asText());
         assertEquals(1, result.path("content").size());
+        return why;
     }
 
     @Test
@@ -715,9 +991,7 @@ class LaunchToolsTest {
     void theControlsAreGivenBackWhileAGameStillTakesItsTimeToClose() throws Exception {
         StandInMultiMc.Game game = slowGame();
         StandInMod mod = actingMod();
-        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(
-                () -> server.handle(call(9, "client_act", JUMP)));
-        until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+        CompletableFuture<JsonNode> act = act(mod);
 
         assertControlsDoNotWaitFor(game, mod, CompletableFuture.runAsync(server::letGo));
         act.get(PATIENCE, TimeUnit.SECONDS);
@@ -727,15 +1001,46 @@ class LaunchToolsTest {
     void aClosedServerGivesTheControlsBackInTheSameWay() throws Exception {
         StandInMultiMc.Game game = slowGame();
         StandInMod mod = actingMod();
-        CompletableFuture<Void> running;
+
+        assertControlsDoNotWaitFor(game, mod, runUntilItActs(mod));
+    }
+
+    @Test
+    void aGameThatDoesNotAnswerForTheControlsIsClosedAtOnce() throws Exception {
+        StandInMultiMc.Game game = slowGame();
+        StandInMod mod = actingMod();
+        mod.actIsSilent = true;
+        act(mod);
+
+        assertGameDoesNotWaitForItsControls(
+                game, mod, CompletableFuture.runAsync(server::letGo));
+    }
+
+    @Test
+    void aClosedServerClosesThatGameAtOnceToo() throws Exception {
+        StandInMultiMc.Game game = slowGame();
+        StandInMod mod = actingMod();
+        mod.actIsSilent = true;
+
+        assertGameDoesNotWaitForItsControls(game, mod, runUntilItActs(mod));
+    }
+
+    private CompletableFuture<JsonNode> act(StandInMod mod) throws Exception {
+        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(
+                () -> server.handle(call(9, "client_act", JUMP)));
+        until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+        return act;
+    }
+
+    private CompletableFuture<Void> runUntilItActs(StandInMod mod) throws Exception {
         try (PipedOutputStream typed = new PipedOutputStream()) {
             PipedInputStream input = new PipedInputStream(typed);
-            running = CompletableFuture.runAsync(() -> run(input, new ByteArrayOutputStream()));
+            CompletableFuture<Void> running = CompletableFuture.runAsync(
+                    () -> run(input, new ByteArrayOutputStream()));
             type(typed, 9, "client_act", JUMP);
             until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+            return running;
         }
-
-        assertControlsDoNotWaitFor(game, mod, running);
     }
 
     private StandInMultiMc.Game slowGame() throws Exception {
@@ -760,6 +1065,18 @@ class LaunchToolsTest {
         assertTrue(mod.released.tryAcquire(10, TimeUnit.SECONDS));
         assertFalse(ending.isDone());
         assertTrue(game.process.isAlive());
+
+        multimc.mayEnd.countDown();
+
+        ending.get(PATIENCE, TimeUnit.SECONDS);
+        assertFalse(game.process.isAlive());
+    }
+
+    private void assertGameDoesNotWaitForItsControls(StandInMultiMc.Game game, StandInMod mod,
+            CompletableFuture<Void> ending) throws Exception {
+        assertTimeoutPreemptively(Duration.ofSeconds(4),
+                () -> assertThrows(IOException.class, game::hear));
+        assertTrue(mod.released.tryAcquire(10, TimeUnit.SECONDS));
 
         multimc.mayEnd.countDown();
 
