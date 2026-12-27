@@ -53,6 +53,16 @@ class SystemToolTest {
     }
 
     @Test
+    void onlyTheNameOfAVolumeIsAVolume() {
+        assertTrue(SystemTool.isVolume("\\\\?\\Volume{4460cadc-6ebe-4c7a-b391-eb419a2440ee}\\"));
+        for (String other : new String[] {"", "지정된 파일을 찾을 수 없습니다.", "The system cannot find the file specified.",
+            "C:\\", "\\\\server\\share\\", "\\\\?\\Volume{}\\", "\\\\?\\UNC\\server\\share\\",
+            "\\\\?\\Volume{4460cadc-6ebe-4c7a-b391-eb419a2440ee}\\\nand more"}) {
+            assertFalse(SystemTool.isVolume(other), other);
+        }
+    }
+
+    @Test
     void thisSystemAnswers() {
         assertDoesNotThrow(SystemTool::hasOrdinaryRights);
     }

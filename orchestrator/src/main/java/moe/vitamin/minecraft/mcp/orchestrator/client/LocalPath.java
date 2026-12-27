@@ -1,7 +1,6 @@
 package moe.vitamin.minecraft.mcp.orchestrator.client;
 
 import java.io.IOException;
-import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -28,22 +27,25 @@ final class LocalPath {
 
     static Path real(String what, Path existing) throws LaunchException {
         Path real;
-        boolean remote;
+        boolean here;
         try {
             real = existing.toRealPath();
-            remote = isShare(real) || isRemote(Files.getFileStore(real));
+            here = SystemTool.WINDOWS
+                    ? !isShare(real) && SystemTool.isDisk(real.getRoot())
+                    : !isNetwork(Files.getFileStore(real).type());
         } catch (IOException unreadable) {
             throw new LaunchException(LaunchError.LAUNCHER_NOT_FOUND,
                     what + " cannot be read: " + existing + ". Tell the person.", unreadable);
         }
-        if (remote) {
-            throw refused(what + " is on a network drive. Only a folder on this computer is used.");
+        if (!here) {
+            throw refused(what + " is on a network drive or on a drive letter that is no disk of this computer: " + real
+                    + ". Only a folder on a disk of this computer is used.");
         }
         return real;
     }
 
-    static boolean isRemote(FileStore store) {
-        return NETWORK.contains(store.type().toLowerCase(Locale.ROOT)) || store.toString().contains("(" + SHARE);
+    static boolean isNetwork(String fileSystem) {
+        return NETWORK.contains(fileSystem.toLowerCase(Locale.ROOT));
     }
 
     private static Path parse(String what, String value) throws LaunchException {

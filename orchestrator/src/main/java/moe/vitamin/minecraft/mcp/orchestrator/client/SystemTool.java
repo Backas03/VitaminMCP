@@ -25,6 +25,8 @@ final class SystemTool {
 
     private static final Pattern INTEGRITY_LEVEL = Pattern.compile("(?<![\\w-])S-1-16-\\d+(?![\\w-])");
     private static final Set<String> MEDIUM = Set.of("S-1-16-8192", "S-1-16-8448");
+    private static final Pattern VOLUME =
+            Pattern.compile("\\\\\\\\\\?\\\\Volume\\{[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}}\\\\");
     private static final int LONGEST_ANSWER = 256 * 1024;
     private static final int DOS_HEADER = 64;
     private static final int PLACE_OF_THE_NEXT_HEADER = 60;
@@ -76,6 +78,15 @@ final class SystemTool {
             ByteBuffer next = read(in, Integer.toUnsignedLong(first.getInt(PLACE_OF_THE_NEXT_HEADER)), Integer.BYTES);
             return next.remaining() == Integer.BYTES && next.getInt(0) == PE;
         }
+    }
+
+    static boolean isDisk(Path root) throws IOException {
+        Answer answer = run(new ProcessBuilder(path("mountvol"), root.toString(), "/L"), "", LIMIT);
+        return answer.ended() && answer.exit() == 0 && isVolume(answer.text());
+    }
+
+    static boolean isVolume(String answer) {
+        return VOLUME.matcher(answer).matches();
     }
 
     static Instant startOfAProcessNow() throws IOException {

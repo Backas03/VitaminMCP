@@ -6,14 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileAttributeView;
-import java.nio.file.attribute.FileStoreAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -127,6 +123,12 @@ class MultiMcTest {
     class OnWindows {
 
         @Test
+        void onlyADriveLetterOfAVolumeIsADisk() throws IOException {
+            assertTrue(SystemTool.isDisk(stage.root.getRoot()));
+            assertFalse(SystemTool.isDisk(stage.root));
+        }
+
+        @Test
         void aShareIsRefusedByItsName() throws Exception {
             assertTrue(notFound("\\\\no-such-server\\share\\MultiMC.exe", null).getMessage().contains("network"));
             assertTrue(notFound(stage.executable.toString(), "//no-such-server/share").getMessage().contains("network"));
@@ -138,13 +140,13 @@ class MultiMcTest {
     }
 
     @Test
-    void aNetworkDriveIsToldFromADisk() throws IOException {
-        assertTrue(LocalPath.isRemote(new Store("NTFS", "data (\\\\server\\share)")));
-        assertTrue(LocalPath.isRemote(new Store("nfs4", "/home (server:/home)")));
-        assertTrue(LocalPath.isRemote(new Store("CIFS", "/mnt (//server/share)")));
-        assertFalse(LocalPath.isRemote(new Store("NTFS", "System (C:)")));
-        assertFalse(LocalPath.isRemote(new Store("ext4", "/ (/dev/sda1)")));
-        assertFalse(LocalPath.isRemote(Files.getFileStore(stage.root)));
+    void aNetworkFileSystemIsToldFromADisk() throws IOException {
+        for (String network : List.of("nfs", "nfs4", "CIFS", "smbfs", "webdav", "fuse.sshfs")) {
+            assertTrue(LocalPath.isNetwork(network), network);
+        }
+        for (String disk : List.of("ext4", "apfs", "btrfs", "NTFS", Files.getFileStore(stage.root).type())) {
+            assertFalse(LocalPath.isNetwork(disk), disk);
+        }
     }
 
     @Test
@@ -207,71 +209,5 @@ class MultiMcTest {
     private static void change(Path file, String text, int seconds) throws IOException {
         Files.writeString(file, text);
         Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis() + seconds * 1000L));
-    }
-
-    private static final class Store extends FileStore {
-
-        private final String type;
-        private final String description;
-
-        private Store(String type, String description) {
-            this.type = type;
-            this.description = description;
-        }
-
-        @Override
-        public String name() {
-            return "store";
-        }
-
-        @Override
-        public String type() {
-            return type;
-        }
-
-        @Override
-        public boolean isReadOnly() {
-            return false;
-        }
-
-        @Override
-        public long getTotalSpace() {
-            return 0;
-        }
-
-        @Override
-        public long getUsableSpace() {
-            return 0;
-        }
-
-        @Override
-        public long getUnallocatedSpace() {
-            return 0;
-        }
-
-        @Override
-        public boolean supportsFileAttributeView(Class<? extends FileAttributeView> view) {
-            return false;
-        }
-
-        @Override
-        public boolean supportsFileAttributeView(String name) {
-            return false;
-        }
-
-        @Override
-        public <V extends FileStoreAttributeView> V getFileStoreAttributeView(Class<V> view) {
-            return null;
-        }
-
-        @Override
-        public Object getAttribute(String attribute) {
-            return Optional.empty();
-        }
-
-        @Override
-        public String toString() {
-            return description;
-        }
     }
 }
