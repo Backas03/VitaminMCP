@@ -117,6 +117,18 @@ class LaunchedJoinTest {
     }
 
     @Test
+    void aGameThatStillLoadsEndsWithoutWaitingForItsLoop() throws Exception {
+        try (FakeTool tool = new FakeTool(folder)) {
+            tool.launch();
+            new ClientMod().onInitializeClient();
+            GameObjects.set(fake.game, "running", true);
+            tool.hangUp();
+            assertEquals("stop", tool.nextEnd());
+            assertTrue(fake.game.isRunning());
+        }
+    }
+
+    @Test
     void aGameOfThePersonAsksNobody() throws Exception {
         new ClientMod().onInitializeClient();
         fake.show(TitleScreen.class, "Title");

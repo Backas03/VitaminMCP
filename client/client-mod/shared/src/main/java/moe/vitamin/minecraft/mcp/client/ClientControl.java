@@ -148,9 +148,6 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     static void start(boolean harness, Consumer<Diagnosis> log) throws IOException {
         ClientControl control = new ClientControl(harness);
         LaunchedGame launched = control.launched;
-        if (launched != null) {
-            launched.stopWith(() -> Minecraft.getInstance().stop());
-        }
         byte[] secret = new byte[TOKEN_BYTES];
         new SecureRandom().nextBytes(secret);
         String token = HexFormat.of().formatHex(secret);
@@ -282,8 +279,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void tick() {
-        if (launched != null && Minecraft.getInstance().screen instanceof TitleScreen) {
-            launched.join(ServerJoin::to);
+        if (launched != null) {
+            launched.stopWith(() -> Minecraft.getInstance().stop());
+            if (Minecraft.getInstance().screen instanceof TitleScreen) {
+                launched.join(ServerJoin::to);
+            }
         }
         input.tick();
     }

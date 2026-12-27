@@ -296,6 +296,7 @@ class ClientControlTest {
             Files.writeString(tool.ticket.home(), "a file where the folder should be");
             new ClientMod().onInitializeClient();
             assertEquals(new LifelineLine.Refused("mod_failed"), tool.read());
+            assertEquals("stop", tool.nextEnd());
             assertEquals("kill", tool.nextEnd());
         }
     }
