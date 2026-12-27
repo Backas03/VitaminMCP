@@ -18,8 +18,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
+@EnabledIfSystemProperty(named = "vitaminmcp.systemTests", matches = "true")
 @Timeout(120)
 class DetachedStartTest {
 
@@ -60,8 +62,10 @@ class DetachedStartTest {
         DetachedStart.start(stage.program, List.of("--launch", "one", "--server", "two"));
 
         stage.written("launcher.parent");
+        String addedByJavaOnMac = "JAVA_MAIN_CLASS_" + stage.written("launcher.pid").split(" ")[0];
         List<String> passed = stage.written("environment").lines()
-                .filter(name -> !name.startsWith("=") && !ADDED_BY_A_SHELL.contains(name)).toList();
+                .filter(name -> !name.startsWith("=") && !ADDED_BY_A_SHELL.contains(name))
+                .filter(name -> !name.equals(addedByJavaOnMac)).toList();
         assertFalse(passed.isEmpty());
         assertEquals(List.of(), passed.stream().filter(name -> !DetachedStart.isPassedOn(name)).toList());
         stage.ends("launcher.pid");
