@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
@@ -60,6 +61,7 @@ final class Launch {
     private long personStopUntil;
     private Instant asked;
     private Socket lifeline;
+    private boolean talking;
     private ProcessHandle game;
     private Player player;
     private UUID instanceId;
@@ -136,7 +138,7 @@ final class Launch {
         if (finish(Phase.STOPPED, null)) {
             release();
         }
-        awaitRelease();
+        waitUntil(() -> settled);
         return answer();
     }
 
@@ -225,7 +227,11 @@ final class Launch {
         try {
             visitor.setTcpNoDelay(true);
             if (receive(visitor) instanceof LifelineLine.GameSecret offered && takes(offered, visitor)) {
-                talk(visitor);
+                try {
+                    talk(visitor);
+                } finally {
+                    stopTalking();
+                }
             }
         } catch (LaunchException refused) {
             refuse(visitor, refused);
@@ -247,10 +253,16 @@ final class Launch {
             return false;
         }
         lifeline = visitor;
+        talking = true;
         strangers.remove(visitor);
         ClientLauncher.discard(door);
         notifyAll();
         return true;
+    }
+
+    private synchronized void stopTalking() {
+        talking = false;
+        notifyAll();
     }
 
     private void talk(Socket visitor) throws IOException, LaunchException {
@@ -287,16 +299,14 @@ final class Launch {
                 LaunchError.LAUNCH_FAILED, "The program that answered is not a game that was started for this call, so it "
                         + "was refused. Tell the person."));
         synchronized (this) {
+            game = process;
+            player = new Player(told.player(), told.name());
             if (!hasEnded()) {
-                game = process;
-                player = new Player(told.player(), told.name());
                 phase = Phase.STARTING;
-                changed();
-                return true;
             }
+            changed();
+            return !hasEnded();
         }
-        ending.end(process, limits.ending());
-        return false;
     }
 
     private synchronized void announce(LifelineLine.Instance line) throws LaunchException {
@@ -403,6 +413,7 @@ final class Launch {
         ProcessHandle started;
         synchronized (this) {
             ClientLauncher.discard(lifeline);
+            waitUntil(() -> !talking || game != null);
             started = game;
         }
         ClientLauncher.discard(door);
@@ -439,9 +450,9 @@ final class Launch {
         }
     }
 
-    private synchronized void awaitRelease() {
+    private synchronized void waitUntil(BooleanSupplier reached) {
         boolean interrupted = false;
-        while (!settled) {
+        while (!reached.getAsBoolean()) {
             try {
                 wait();
             } catch (InterruptedException later) {

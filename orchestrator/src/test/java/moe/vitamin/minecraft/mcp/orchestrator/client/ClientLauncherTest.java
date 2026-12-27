@@ -641,6 +641,55 @@ class ClientLauncherTest {
         return crowd.size();
     }
 
+    private FileChannel lock() throws IOException {
+        return FileChannel.open(stage.root.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+
+    private Launch launch(ServerSocket door, LaunchTicket ticket, FileChannel lock, ClientLauncher.Ending ending)
+            throws Exception {
+        Launch launch = new Launch(request("a", false, NOBODY), MultiMc.find(stage.executable.toString(), null),
+                OwnInstance.prepare(stage.instances, "1.21.8"), Optional.empty(), ticket, door, lock,
+                this::ask, ending, QUICK);
+        opened.add(launch::stop);
+        launch.begin();
+        assertFalse(asks.poll(SOON.toSeconds(), TimeUnit.SECONDS).isEmpty());
+        return launch;
+    }
+
+    @Test
+    void aGameThatNamesItselfWhileItIsStoppedIsEndedAndToldAsWell() throws Exception {
+        ServerSocket door = new ServerSocket(0, 5, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
+        LaunchTicket ticket = LaunchTicket.create(door.getLocalPort(), 25565, false, stage.home);
+        FileChannel lock = lock();
+        BlockingQueue<Long> ended = new LinkedBlockingQueue<>();
+        Launch launch = launch(door, ticket, lock, (game, patience) -> {
+            ended.add(game.pid());
+            return false;
+        });
+        Game game = game(ticket);
+        game.say(new LifelineLine.GameSecret(ticket.gameSecret()));
+        game.hear();
+        Process process = javaProcess();
+
+        Status stopped;
+        synchronized (launch) {
+            game.say(told(process));
+            Thread.sleep(1000);
+            stopped = launch.stop();
+        }
+
+        assertTrue(stopped.message().contains("may still be open"), stopped.message());
+        assertEquals(List.of(process.pid()), List.copyOf(ended));
+        assertTrue(lock.isOpen());
+        process.destroyForcibly();
+        gone(process);
+        long until = System.nanoTime() + SOON.toNanos();
+        while (lock.isOpen() && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertFalse(lock.isOpen());
+    }
+
     @Test
     void oneFailedAcceptDoesNotCloseTheDoor() throws Exception {
         ServerSocket door = new ServerSocket(0, 5, InetAddress.getByAddress(new byte[] {127, 0, 0, 1})) {
@@ -656,14 +705,7 @@ class ClientLauncherTest {
             }
         };
         LaunchTicket ticket = LaunchTicket.create(door.getLocalPort(), 25565, false, stage.home);
-        FileChannel lock = FileChannel.open(stage.root.resolve("lock"),
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        Launch launch = new Launch(request("a", false, NOBODY), MultiMc.find(stage.executable.toString(), null),
-                OwnInstance.prepare(stage.instances, "1.21.8"), Optional.empty(), ticket, door, lock,
-                this::ask, GameProcess::end, QUICK);
-        opened.add(launch::stop);
-        launch.begin();
-        asks.poll(SOON.toSeconds(), TimeUnit.SECONDS);
+        launch(door, ticket, lock(), GameProcess::end);
         Thread.sleep(300);
 
         Game game = game(ticket);
