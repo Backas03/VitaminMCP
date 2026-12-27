@@ -37,6 +37,7 @@ final class LaunchTools implements AutoCloseable {
     private static final String JOINING = "joining";
     private static final String READY = "ready";
     private static final String NOT_ON_SERVER = "not_on_server";
+    private static final String NOT_CONFIRMED = "not_confirmed";
     private static final String STOPPED = "stopped";
     private static final String FAILED = "failed";
     private static final Set<String> PASSING = Set.of(WAITING, STARTING, JOINING);
@@ -132,9 +133,10 @@ final class LaunchTools implements AutoCloseable {
                 + "waiting_for_launcher: MultiMC was asked and has not started the game yet; pass "
                 + "on to the person what 'message' asks of them. starting and joining: go on "
                 + "calling, and pass on what 'message' asks too. not_on_server: the game is open "
-                + "but not on that server; it never joins again by itself. stopped: "
-                + "nothing is waited for any more; 'message' says whether a game may still be "
-                + "open. "
+                + "but not on that server; it never joins again by itself. not_confirmed: the "
+                + "game or the server gave no answer in time, which does not mean that the game "
+                + "left; call again. stopped: nothing is waited for any more; 'message' says "
+                + "whether a game may still be open. "
                 + "The game uses the default account of MultiMC, which cannot be chosen here. It "
                 + "joins only a server that runs on this computer now and whose agent is not "
                 + "read-only, and it is turned away while that player is on the server. One game "
@@ -321,9 +323,11 @@ final class LaunchTools implements AutoCloseable {
                 throw failed(now, call);
             }
             Seen seen = seen(now, sessions, clients);
-            if (last || !seen.status().equals(told) || !PASSING.contains(seen.status())) {
+            boolean confirmed = !NOT_CONFIRMED.equals(seen.status());
+            if (last || confirmed && (!seen.status().equals(told)
+                    || !PASSING.contains(seen.status()))) {
                 ToolResult result = described(now, seen, sessions, clients, from);
-                if (!call.cancelled() && !seen.status().equals(told)) {
+                if (confirmed && !call.cancelled() && !seen.status().equals(told)) {
                     told = seen.status();
                     toldSince = System.nanoTime();
                 }
@@ -375,15 +379,19 @@ final class LaunchTools implements AutoCloseable {
             return new Seen(READY, "The game is on the server.", own.pairedBy(),
                     own.hello().control());
         }
+        boolean wasThere = READY.equals(told) || NOT_ON_SERVER.equals(told);
+        if (!own.known() && wasThere) {
+            return new Seen(NOT_CONFIRMED, "Whether the game is on the server could not be "
+                    + "confirmed, because " + own.why() + " That does not mean that it left. "
+                    + "Call client_launch again to ask once more.", null, false);
+        }
         ClientHello hello = own.hello();
-        if (hello != null
-                && (hello.in(ClientPhase.CONNECTING) || hello.in(ClientPhase.CONFIGURATION))) {
+        if (!own.known() || hello.in(ClientPhase.CONNECTING)
+                || hello.in(ClientPhase.CONFIGURATION)) {
             strayed = null;
             return onItsWay(JOINING, now);
         }
-        boolean disconnected = hello != null && hello.in(ClientPhase.DISCONNECTED);
-        boolean wasThere = READY.equals(told) || NOT_ON_SERVER.equals(told);
-        if (disconnected || wasThere || neverSetOut(own)) {
+        if (hello.in(ClientPhase.DISCONNECTED) || wasThere || neverSetOut(hello)) {
             return new Seen(NOT_ON_SERVER, "The game is open, but " + own.why()
                     + " It does not join again by itself, because the person may have left on "
                     + "purpose. client_inspect with what='diagnostics' and client '" + instanceId
@@ -393,13 +401,8 @@ final class LaunchTools implements AutoCloseable {
         return onItsWay(JOINING, now);
     }
 
-    private boolean neverSetOut(ClientTools.Own own) {
-        if (!own.known()) {
-            strayed = null;
-            return false;
-        }
+    private boolean neverSetOut(ClientHello seen) {
         long now = System.nanoTime();
-        ClientHello seen = own.hello();
         if (strayed == null || strayed.visit() != seen.visit()
                 || !strayed.phase().equals(seen.phase())) {
             strayed = seen;

@@ -676,10 +676,14 @@ final class ClientTools {
         Map<String, String> failures = new LinkedHashMap<>();
         Session joined = sessions.get(session);
         String pairedBy = pair(hello, session, Map.of(session, joined), failures).pairedBy();
+        boolean known = failures.isEmpty();
+        String player = "its player '"
+                + ClientReport.printable(hello.player().name(), MAX_NAME_CHARS) + "'";
         return new Own(hello, pairedBy, pairedBy != null ? null : "the agent of session '"
-                + session + "' does not see its player '" + ClientReport.printable(
-                        hello.player().name(), MAX_NAME_CHARS) + "'." + notAsked(failures),
-                failures.isEmpty());
+                + session + "' " + (known
+                        ? "does not see " + player + "."
+                        : "did not say whether " + player + " is on the server."
+                                + notAsked(failures)), known);
     }
 
     ToolResult pictureWithin(String client, String session, Map<String, Session> sessions,

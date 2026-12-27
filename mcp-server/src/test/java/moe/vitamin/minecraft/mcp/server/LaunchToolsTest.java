@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -383,6 +384,68 @@ class LaunchToolsTest {
 
         mod.hello.put("phase", "play");
         assertEquals("ready", said(launch()).path("status").asText());
+    }
+
+    @Test
+    void oneLateAnswerDoesNotTakeAGameOffTheServer() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        assertEquals("ready", said(launch()).path("status").asText());
+
+        AtomicInteger questions = new AtomicInteger();
+        agent.during = tool -> {
+            if ("state_query".equals(tool)) {
+                agent.stateQueryMillis = questions.getAndIncrement() == 0 ? 3_500 : 0;
+            }
+        };
+        assertEquals("ready", said(launch()).path("status").asText());
+        assertTrue(questions.get() > 1);
+
+        AtomicInteger hellos = new AtomicInteger();
+        mod.during = path -> {
+            if (ClientWire.HELLO.equals(path)) {
+                mod.silent = hellos.getAndIncrement() == 0 ? Set.of(path) : Set.of();
+            }
+        };
+        assertEquals("ready", said(launch()).path("status").asText());
+        assertTrue(hellos.get() > 1);
+    }
+
+    @Test
+    void withoutAnyAnswerItIsNotSaidThatTheGameLeft() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        assertEquals("ready", said(launch()).path("status").asText());
+
+        agent.broken = Set.of("state_query");
+        assertNotConfirmed("the agent of session 'lobby' did not say whether its player 'Backas' "
+                + "is on the server. Could not ask: {lobby=");
+        agent.broken = Set.of();
+        mod.silent = Set.of(ClientWire.HELLO);
+        assertNotConfirmed("it does not say where it is (timeout).");
+        mod.silent = Set.of();
+
+        agent.online = false;
+        JsonNode away = said(launch());
+        assertEquals("not_on_server", away.path("status").asText());
+        assertTrue(away.path("message").asText().contains("does not see its player"));
+
+        agent.broken = Set.of("state_query");
+        assertNotConfirmed("Could not ask: {lobby=");
+        agent.broken = Set.of();
+        assertEquals("not_on_server", said(launch()).path("status").asText());
+    }
+
+    private void assertNotConfirmed(String why) {
+        long from = System.nanoTime();
+        JsonNode answer = said(launch());
+        assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
+        assertEquals("not_confirmed", answer.path("status").asText(), answer.toString());
+        String message = answer.path("message").asText();
+        assertTrue(message.contains(why), message);
+        assertTrue(message.contains("Call client_launch again"), message);
+        assertFalse(message.contains("stop:true"), message);
+        assertEquals("lobby", answer.path("session").asText());
     }
 
     @Test
