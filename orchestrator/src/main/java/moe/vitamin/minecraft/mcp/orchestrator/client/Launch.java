@@ -66,6 +66,7 @@ final class Launch {
     private long personStopUntil;
     private Instant asked;
     private Started launcher;
+    private boolean closedBeforeTheGame;
     private Socket lifeline;
     private boolean talking;
     private ProcessHandle game;
@@ -150,13 +151,11 @@ final class Launch {
         return answer();
     }
 
-    boolean endsUntaken() {
-        synchronized (this) {
-            if (phase != Phase.NOT_TAKEN || lifeline != null) {
-                return false;
-            }
-            finish(Phase.STOPPED, null);
+    synchronized boolean endsUntaken() {
+        if (phase != Phase.NOT_TAKEN || lifeline != null) {
+            return false;
         }
+        finish(Phase.STOPPED, null);
         release();
         return true;
     }
@@ -209,7 +208,8 @@ final class Launch {
     }
 
     private void watch(MultiMc.StartSign sign, Started started) throws InterruptedException {
-        long until = System.nanoTime() + limits.launcher().toNanos();
+        long from = System.nanoTime();
+        long until = from + limits.launcher().toNanos();
         Long endedSince = null;
         while (System.nanoTime() < until) {
             if (!pause(limits.poll())) {
@@ -228,9 +228,12 @@ final class Launch {
             } else if (exit.isPresent() && multimc.isMacApp()) {
                 endedSince = endedSince == null ? System.nanoTime() : endedSince;
                 if (System.nanoTime() - endedSince >= limits.handover().toNanos()) {
-                    move(Phase.WAITING_FOR_LAUNCHER, Phase.NOT_TAKEN);
+                    seeTheEnd(endedSince - from > limits.longestHandover().toNanos());
                 }
             }
+        }
+        if (endsUntaken()) {
+            return;
         }
         failWithoutLifeline(isWaiting()
                 ? new LaunchException(LaunchError.LAUNCH_FAILED, "MultiMC did not start the game within "
@@ -435,12 +438,8 @@ final class Launch {
         }
     }
 
-    private void failWithoutLifeline(LaunchException why) {
-        boolean finished;
-        synchronized (this) {
-            finished = lifeline == null && finish(Phase.FAILED, why);
-        }
-        if (finished) {
+    private synchronized void failWithoutLifeline(LaunchException why) {
+        if (lifeline == null && finish(Phase.FAILED, why)) {
             release();
         }
     }
@@ -545,6 +544,12 @@ final class Launch {
         }
     }
 
+    private synchronized void seeTheEnd(boolean afterAWhile) {
+        if (move(Phase.WAITING_FOR_LAUNCHER, Phase.NOT_TAKEN)) {
+            closedBeforeTheGame = afterAWhile;
+        }
+    }
+
     private synchronized boolean isLifeline(Socket visitor) {
         return lifeline == visitor;
     }
@@ -588,6 +593,10 @@ final class Launch {
     }
 
     private String notTaken() {
+        if (closedBeforeTheGame) {
+            return "MultiMC was closed before it started the game. If the person still wants the game, call again: that "
+                    + "makes a new request.";
+        }
         return "It looks as if MultiMC did not take the request. On a Mac that is so while it is open already"
                 + (earlier.filter(Started::isRunning).isPresent()
                         ? ", and the one that VitaminMCP started earlier still is. It may be at work or wait for the person, "

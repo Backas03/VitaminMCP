@@ -133,11 +133,11 @@ final class LaunchTools implements AutoCloseable {
                 + "25 seconds, and other tools wait meanwhile. Call again with the same session "
                 + "until 'status' is 'ready', which comes with the first screenshot. "
                 + "waiting_for_launcher: MultiMC was asked and has not started the game yet; pass "
-                + "on to the person what 'message' asks of them. not_taken: on a Mac, a MultiMC "
-                + "that is open takes no request; ask the person to quit it, and call again once "
-                + "they did, which makes a new request. starting and joining: go on "
-                + "calling, and pass on what 'message' asks too. not_on_server: the game is open "
-                + "but not on that server; it never joins again by itself. not_confirmed: the "
+                + "on to the person what 'message' asks of them. not_taken: on a Mac, MultiMC takes "
+                + "no request while it is open, or it was closed before the game started; do what "
+                + "'message' says, and the next call makes a new request. starting and joining: "
+                + "go on calling, and pass on what 'message' asks too. not_on_server: the game is "
+                + "open but not on that server; it never joins again by itself. not_confirmed: the "
                 + "game or the server gave no answer in time, which does not mean that the game "
                 + "left; call again, and pass on what 'message' asks too. stopped: nothing is "
                 + "waited for any more; 'message' says whether a game may still be open. "
@@ -176,7 +176,7 @@ final class LaunchTools implements AutoCloseable {
                             + game.session() + "' at " + game.address() + ". Only one is started "
                             + "at a time. " + goOnWith(sessions.get(game.session())));
                 }
-                if (now.phase() == ClientLauncher.Phase.NOT_TAKEN) {
+                if (now.phase() == ClientLauncher.Phase.NOT_TAKEN && NOT_TAKEN.equals(told)) {
                     start(name, session, sessions, clients, call);
                 }
             }

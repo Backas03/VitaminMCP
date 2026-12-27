@@ -40,6 +40,7 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
 import moe.vitamin.minecraft.mcp.contract.client.ModConfigFile;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher;
 import moe.vitamin.minecraft.mcp.orchestrator.client.StandInMultiMc;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -268,6 +269,25 @@ class LaunchToolsTest {
         String message = lost.path("message").asText();
         assertTrue(message.contains("quit MultiMC with Cmd+Q"), message);
         assertFalse(message.contains("go on waiting"), message);
+    }
+
+    @Test
+    void aMultiMcThatWasClosedBetweenTwoCallsIsNotOpenedAgainBeforeThatIsTold() throws Exception {
+        assertEquals("waiting_for_launcher", said(launch()).path("status").asText());
+        multimc.request();
+        Thread.sleep(StandInMultiMc.LONGEST_HANDOVER.plusMillis(500));
+        multimc.exit = OptionalInt.of(0);
+        until(() -> multimc.launcher.status().phase() == ClientLauncher.Phase.NOT_TAKEN);
+
+        JsonNode closed = said(launch());
+
+        assertEquals("not_taken", closed.path("status").asText(), closed.toString());
+        String message = closed.path("message").asText();
+        assertTrue(message.contains("MultiMC was closed") && message.contains("call again"), message);
+        assertFalse(message.contains("Cmd+Q"), message);
+        assertFalse(multimc.isAsked());
+        multimc.exit = OptionalInt.empty();
+        assertStartsAnew();
     }
 
     @Test
