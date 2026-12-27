@@ -491,6 +491,22 @@ class LaunchToolsTest {
     }
 
     @Test
+    void whatTheServerSaysIsCleanedAndCutInARefusal() {
+        String noise = "\u202e\u0007\n" + "x".repeat(5_000);
+        agent.version = "1.21.9 (MC: 1.21.9" + noise.replace("\n", "") + ")";
+        assertCleaned("version_not_supported", launch());
+        agent.serverInfoFailure = "went wrong" + noise;
+        assertCleaned("read_only", launch());
+    }
+
+    private static void assertCleaned(String code, JsonNode result) {
+        assertRefused(code, result);
+        String text = result.path("content").path(0).path("text").asText();
+        assertTrue(text.length() < 1_200, text.length() + " characters");
+        assertFalse(text.matches("(?s).*[\\p{Cc}\\p{Cf}].*"), text);
+    }
+
+    @Test
     void aModOfAnotherReleaseIsNotStarted() throws IOException {
         jar("1.21.8", "4.0.9");
 

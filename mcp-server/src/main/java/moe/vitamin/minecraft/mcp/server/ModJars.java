@@ -263,7 +263,8 @@ final class ModJars {
                 .filter(available::contains)
                 .reduce((older, newer) -> newer)
                 .orElseThrow(() -> LaunchTools.refused("version_not_supported", "The server runs "
-                        + "Minecraft " + serverVersion + ", and no client mod can join that. There "
+                        + "Minecraft " + ClientReport.printable(serverVersion, 64)
+                        + ", and no client mod can join that. There "
                         + "are client mods for " + available + "."));
     }
 

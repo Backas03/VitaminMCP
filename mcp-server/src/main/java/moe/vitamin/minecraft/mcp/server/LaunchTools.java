@@ -251,7 +251,8 @@ final class LaunchTools implements AutoCloseable {
             throw refused("read_only", "A player who joins changes the server: join events, "
                     + "first-join rewards, saved player data. So the agent of session '" + name
                     + "' has to allow changes first: "
-                    + readOnly.substring(readOnly.indexOf(": ") + 2) + THEIR_OWN_GAME);
+                    + ClientReport.printable(readOnly.substring(readOnly.indexOf(": ") + 2), 500)
+                    + THEIR_OWN_GAME);
         }
         String version = Session.minecraftVersionOf(info);
         if (version == null) {
