@@ -543,6 +543,53 @@ jobs:
             }
           }
 
+  libraries:
+    name: Libraries of the versions without a cache
+    needs: changes
+    if: >-
+      needs.changes.outputs.client == 'true' &&
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/real-client')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Look for the libraries of these build files
+        id: kept
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          lookup-only: true
+
+      - uses: actions/setup-java@v5
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+
+      - name: Download the libraries of every version, without the game files
+        if: steps.kept.outputs.cache-hit != 'true'
+        working-directory: client/client-mod
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          bash ../ci/retry-downloads.sh ./gradlew assemble test --test-dry-run --no-daemon
+          bash ../ci/retry-downloads.sh ./gradlew downloadMarkerClient -x downloadAssets --no-daemon
+
+      - name: Keep them for the jobs of the versions without a cache
+        if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+
   mod:
     name: Mod tests ${{ matrix.mc }}
     needs: changes
@@ -566,8 +613,20 @@ jobs:
             21
             25
 
+      - name: Restore the libraries of the versions without a cache
+        id: shared
+        if: ${{ !matrix.cache }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: client-libs-
+
       - name: Restore the downloaded game and libraries
         id: downloads
+        if: matrix.cache || steps.shared.outputs.cache-matched-key == ''
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -725,8 +784,20 @@ jobs:
             "https://fill-data.papermc.io/v1/objects/${VELOCITY_SHA256}/${VELOCITY_FILE}"
           echo "${VELOCITY_SHA256}  velocity.jar" | sha256sum -c -
 
+      - name: Restore the libraries of the versions without a cache
+        id: shared
+        if: ${{ !matrix.cache }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: client-libs-
+
       - name: Restore the downloaded game and libraries
         id: downloads
+        if: matrix.cache || steps.shared.outputs.cache-matched-key == ''
         uses: actions/cache/restore@v6
         with:
           path: |

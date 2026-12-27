@@ -302,6 +302,30 @@ class Workflows(unittest.TestCase):
     def test_a_change_of_the_bot_runner_runs_the_client_jobs(self):
         self.assertIn("|bot/bot-runner-node|", job(workflow("client.yml"), "changes"))
 
+    def step(self, text, name):
+        found = [part for part in text.split("\n      - ") if part.startswith("name: " + name + "\n")]
+        self.assertEqual(1, len(found), name)
+        return found[0]
+
+    def test_every_version_without_a_cache_of_its_own_gets_the_shared_libraries(self):
+        client = workflow("client.yml")
+        without = [entry["mc"] for entry in client_matrix.mods(CI.parents[1]) if not entry["cache"]]
+        self.assertTrue(without)
+        libraries = job(client, "libraries")
+        self.assertNotIn("CLIENT_VERSIONS", libraries)
+        self.assertIn("./gradlew assemble test --test-dry-run", libraries)
+        self.assertIn("./gradlew downloadMarkerClient -x downloadAssets", libraries)
+        saved = self.step(libraries, "Keep them for the jobs of the versions without a cache")
+        paths = saved.split("path: |\n")[1].split("key: ")[0]
+        key = saved.split("key: ")[1].splitlines()[0]
+        for name in ("mod", "smoke"):
+            text = job(client, name)
+            restored = self.step(text, "Restore the libraries of the versions without a cache")
+            self.assertIn("if: ${{ !matrix.cache }}", restored, name)
+            self.assertIn("path: |\n" + paths, restored, name)
+            self.assertIn("key: " + key + "\n", restored, name)
+            self.assertIn("restore-keys: client-libs-", restored, name)
+
     def test_the_client_run_builds_and_collects_the_mod_jars_as_the_release_does(self):
         client = job(workflow("client.yml"), "client-mods")
         released = job(workflow("release.yml"), "build-client-mods")
