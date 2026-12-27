@@ -399,6 +399,22 @@ class LaunchToolsTest {
     }
 
     @Test
+    void aFailureThatWasToldDoesNotComeBackAfterAStop() throws Exception {
+        launch();
+        agent.online = true;
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER);
+        assertTrue(game.isGone());
+        assertRefused("player_online", launch(), StandInAgent.PLAYER);
+        agent.online = false;
+
+        assertEquals("stopped", said(launch("{\"stop\":true}")).path("status").asText());
+
+        assertEquals("waiting_for_launcher", said(launch()).path("status").asText());
+        game();
+    }
+
+    @Test
     void stopClosesTheGame() throws Exception {
         assertEquals("stopped", said(launch("{\"stop\":true}")).path("status").asText());
         StandInMultiMc.Game game = onServer();

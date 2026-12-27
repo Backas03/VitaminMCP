@@ -174,7 +174,9 @@ final class LaunchTools implements AutoCloseable {
         if (now.phase() == ClientLauncher.Phase.FAILED) {
             throw refused(now.failure().orElseThrow());
         }
-        told = STOPPED;
+        if (launcher.status().phase() != ClientLauncher.Phase.FAILED) {
+            told = STOPPED;
+        }
         return ToolResult.of(MAPPER.createObjectNode()
                 .put("status", STOPPED).put("message", now.message()));
     }
