@@ -8,6 +8,7 @@ BASE = ["1.21.1", "1.21.8", "26.1.2"]
 LINUX = "ubuntu-24.04"
 SYSTEMS = [LINUX, "windows-2025", "macos-15", "macos-15-intel"]
 CHECKS = ["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]
+LAUNCHES = ["launch", "launch-ends", "launch-person"]
 PICTURES = ["capture", "control", "attach"]
 OTHER_SYSTEMS_VERSIONS = ["1.21.8", "26.1.2"]
 PRODUCT = "1.21.8"
@@ -70,12 +71,15 @@ def smoke(root, full, os=None, mc=None, checks=None, shards=None):
     unknown = [version for version in mc or [] if version not in known]
     if unknown:
         raise Refused(f"there is no mod folder for {', '.join(unknown)}")
+    strange = [check for check in checks or [] if check not in CHECKS + LAUNCHES]
+    if strange:
+        raise Refused(f"there is no check {', '.join(strange)}")
     chosen = mc or [version for version in known if full or version in BASE]
     entries = [
         {"os": system, "mc": version, "check": check, "shard": shard, "cache": version in BASE}
         for system in os or SYSTEMS
         for version in chosen
-        for check in checks or CHECKS
+        for check in CHECKS if not checks or check in checks
         for shard in shards or [1]
         if runs(system, version, check)
     ]
@@ -95,7 +99,7 @@ def launches(root, full, os=None, mc=None, checks=None):
         played = linux if system == LINUX else product if windows else others
         entries += [{"os": system, "mc": version, "check": "launch"} for version in played]
         entries += [{"os": system, "mc": version, "check": check}
-                    for check in ("launch-ends", "launch-person") for version in product]
+                    for check in LAUNCHES[1:] for version in product]
     return [entry for entry in entries
             if (not os or entry["os"] in os) and (not mc or entry["mc"] in mc)
             and (not checks or entry["check"] in checks)]

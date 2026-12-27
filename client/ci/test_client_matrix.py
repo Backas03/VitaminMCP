@@ -2,6 +2,7 @@ import os
 import io
 import contextlib
 import json
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -125,6 +126,19 @@ class Matrix(unittest.TestCase):
         printed = self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_CHECK": '["launch-ends"]'})
         self.assertIn("smoke=[]\n", printed)
         self.assertIn('"check":"launch-ends"', printed)
+
+    def test_a_dispatch_as_the_form_offers_it_runs_what_a_push_to_master_runs(self):
+        tree(self.root, NINE)
+        form = (Path(__file__).resolve().parents[2] / ".github/workflows/client.yml").read_text(encoding="utf-8")
+        offered = {f"WANTED_{name.upper()}": re.search(rf"(?ms)^      {name}:\n.*?^        default: '(.*?)'$", form)[1]
+                   for name in ("os", "mc", "check", "shards")}
+        self.assertIn("launch-person", offered["WANTED_CHECK"])
+        self.assertEqual(self.listed({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/master"}),
+                         self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", **offered}))
+
+    def test_a_check_that_does_not_exist_is_refused(self):
+        tree(self.root, NINE)
+        self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_CHECK": '["act", "lunch"]'}, status=1)
 
     def test_a_dispatch_that_runs_nothing_at_all_is_refused(self):
         tree(self.root, NINE)
