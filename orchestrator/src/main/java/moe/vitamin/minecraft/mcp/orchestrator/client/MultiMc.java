@@ -76,6 +76,10 @@ record MultiMc(Path executable, Optional<Path> givenData, Path instances) {
         return arguments;
     }
 
+    boolean isMacApp() {
+        return isMacApp(executable);
+    }
+
     static String instanceSettings(String name) {
         return """
                 InstanceType=OneSix
@@ -173,9 +177,11 @@ record MultiMc(Path executable, Optional<Path> givenData, Path instances) {
 
     private static Path dataBeside(Path executable) {
         Path folder = executable.getParent();
-        Path contents = folder.getParent();
-        boolean bundled = folder.endsWith("MacOS") && contents != null && contents.endsWith("Contents");
-        return bundled ? contents.resolveSibling("Data") : folder;
+        return isMacApp(executable) ? folder.getParent().resolveSibling("Data") : folder;
+    }
+
+    private static boolean isMacApp(Path executable) {
+        return executable.getParent().endsWith(Path.of("Contents", "MacOS"));
     }
 
     private static Path instancesOf(Path data, Path settings) throws LaunchException {

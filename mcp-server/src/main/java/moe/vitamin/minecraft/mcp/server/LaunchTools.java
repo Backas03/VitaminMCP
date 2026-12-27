@@ -33,6 +33,7 @@ final class LaunchTools implements AutoCloseable {
     private static final List<String> DISPLAYS = List.of("DISPLAY", "WAYLAND_DISPLAY");
 
     private static final String WAITING = "waiting_for_launcher";
+    private static final String NOT_TAKEN = "not_taken";
     private static final String STARTING = "starting";
     private static final String JOINING = "joining";
     private static final String READY = "ready";
@@ -132,7 +133,9 @@ final class LaunchTools implements AutoCloseable {
                 + "25 seconds, and other tools wait meanwhile. Call again with the same session "
                 + "until 'status' is 'ready', which comes with the first screenshot. "
                 + "waiting_for_launcher: MultiMC was asked and has not started the game yet; pass "
-                + "on to the person what 'message' asks of them. starting and joining: go on "
+                + "on to the person what 'message' asks of them. not_taken: on a Mac, a MultiMC "
+                + "that is open takes no request; ask the person to quit it, and call again once "
+                + "they did, which makes a new request. starting and joining: go on "
                 + "calling, and pass on what 'message' asks too. not_on_server: the game is open "
                 + "but not on that server; it never joins again by itself. not_confirmed: the "
                 + "game or the server gave no answer in time, which does not mean that the game "
@@ -172,6 +175,9 @@ final class LaunchTools implements AutoCloseable {
                     throw refused("busy", "The game that is open was started for session '"
                             + game.session() + "' at " + game.address() + ". Only one is started "
                             + "at a time. " + goOnWith(sessions.get(game.session())));
+                }
+                if (now.phase() == ClientLauncher.Phase.NOT_TAKEN) {
+                    start(name, session, sessions, clients, call);
                 }
             }
         }
@@ -351,6 +357,7 @@ final class LaunchTools implements AutoCloseable {
             ClientTools clients) {
         return switch (now.phase()) {
             case WAITING_FOR_LAUNCHER -> new Seen(WAITING, now.message(), null, false);
+            case NOT_TAKEN -> new Seen(NOT_TAKEN, now.message(), null, false);
             case STARTING -> onItsWay(STARTING, now);
             case JOINING -> now.instanceId()
                     .map(id -> inGame(now, id, sessions, clients))

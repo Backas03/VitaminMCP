@@ -56,7 +56,8 @@ class ClientLauncherTest {
 
     private static final Limits QUICK = new Limits(
             Duration.ofMillis(100), Duration.ofMillis(50), Duration.ofSeconds(60), Duration.ofSeconds(30),
-            Duration.ofSeconds(30), Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofMillis(300));
+            Duration.ofSeconds(30), Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofMillis(300),
+            Duration.ofMillis(400));
     private static final Duration SOON = Duration.ofSeconds(20);
     private static final UUID PLAYER = UUID.fromString("0f9b7a52-3c41-4d8e-9a6b-1c2d3e4f5a6b");
     private static final PlayerCheck NOBODY = (player, name) -> false;
@@ -179,7 +180,7 @@ class ClientLauncherTest {
     void theLimitsAreThoseOfTheDesign() {
         assertEquals(new Limits(Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(60),
                 Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(5), Duration.ofSeconds(10),
-                Duration.ofSeconds(8)), Limits.USUAL);
+                Duration.ofSeconds(8), Duration.ofSeconds(5)), Limits.USUAL);
     }
 
     @Test
@@ -295,7 +296,7 @@ class ClientLauncherTest {
     @Test
     void aConnectionThatSaysTooLittleIsClosedAfterTheWholeTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending());
+                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket ticket = asked();
@@ -322,7 +323,7 @@ class ClientLauncherTest {
     @Test
     void afterTheSecretTheGameHasToNameItselfInTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                Duration.ofMillis(500), QUICK.playerCheck(), QUICK.ending());
+                Duration.ofMillis(500), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket ticket = asked();
@@ -408,7 +409,7 @@ class ClientLauncherTest {
     void aServerThatDoesNotAnswerCountsAsARefusal() throws Exception {
         CountDownLatch never = new CountDownLatch(1);
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                QUICK.line(), Duration.ofMillis(300), QUICK.ending());
+                QUICK.line(), Duration.ofMillis(300), QUICK.ending(), QUICK.handover());
         List<PlayerCheck> checks = List.of(
                 (player, name) -> {
                     throw new IOException("no answer");
@@ -813,7 +814,7 @@ class ClientLauncherTest {
     @Test
     void stopBeforeTheRequestWentOutKeepsItFromGoingOut() throws Exception {
         Limits limits = new Limits(Duration.ofSeconds(2), QUICK.poll(), QUICK.person(), QUICK.launcher(),
-                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending());
+                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
 
@@ -825,7 +826,7 @@ class ClientLauncherTest {
     @Test
     void aLauncherThatIgnoresTheRequestFailsAfterTheWholeTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), Duration.ofMillis(500), Duration.ofSeconds(4),
-                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending());
+                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
         ClientLauncher launcher = launcher(limits);
         Status begun = launcher.begin(request("a", false, NOBODY));
         assertTrue(begun.message().contains("Ask the person to look at MultiMC"), begun.message());
@@ -844,7 +845,7 @@ class ClientLauncherTest {
     @Test
     void aGameWithoutOurModFailsAfterItsOwnTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(),
-                Duration.ofMillis(500), QUICK.line(), QUICK.playerCheck(), QUICK.ending());
+                Duration.ofMillis(500), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
         asked();
@@ -897,9 +898,90 @@ class ClientLauncherTest {
         launcher.begin(request("a", false, NOBODY));
         asked();
 
-        Status later = launcher.await(Duration.ofMillis(1200));
+        Status later = launcher.await(QUICK.handover().multipliedBy(3));
 
         assertEquals(Phase.WAITING_FOR_LAUNCHER, later.phase(), later.message());
+    }
+
+    private ClientLauncher onAMac() throws IOException {
+        Path app = stage.root.resolve("MultiMC.app");
+        Path program = Stage.program(Files.createDirectories(app.resolve("Contents").resolve("MacOS")).resolve("MultiMC"),
+                Stage.windowsProgram());
+        Files.writeString(Files.createDirectory(app.resolve("Data")).resolve("multimc.cfg"),
+                "InstanceDir=" + stage.instances.toString().replace("\\", "\\\\") + "\n");
+        ClientLauncher launcher = new ClientLauncher(program.toString(), null, () -> true, (executable, arguments) -> {
+            asks.add(arguments);
+            return () -> exit;
+        }, GameProcess::end, QUICK);
+        launchers.add(launcher);
+        return launcher;
+    }
+
+    private LaunchTicket notTaken(ClientLauncher launcher) throws Exception {
+        exit = OptionalInt.of(0);
+        launcher.begin(request("a", false, NOBODY));
+        LaunchTicket ticket = asked();
+        Status told = until(launcher, Phase.NOT_TAKEN);
+        assertTrue(told.failure().isEmpty());
+        assertTrue(told.message().contains("quit MultiMC with Cmd+Q") && told.message().contains("call again"),
+                told.message());
+        launcher.await(Duration.ZERO);
+        return ticket;
+    }
+
+    @Test
+    void theCallAfterARequestThatNobodyTookMakesANewOne() throws Exception {
+        ClientLauncher launcher = onAMac();
+        LaunchTicket lost = notTaken(launcher);
+        refused(launcher, request("b", false, NOBODY), LaunchError.BUSY);
+        assertEquals(null, asks.poll(300, TimeUnit.MILLISECONDS));
+        exit = OptionalInt.empty();
+
+        Status again = launcher.begin(request("a", false, NOBODY));
+
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, again.phase());
+        LaunchTicket ticket = asked();
+        assertFalse(lost.launchId().equals(ticket.launchId()));
+        assertThrows(ConnectException.class, () -> game(lost));
+        joined(ticket, javaProcess());
+        until(launcher, Phase.JOINING);
+    }
+
+    @Test
+    void aRequestThatNobodyTookCanBeStopped() throws Exception {
+        ClientLauncher launcher = onAMac();
+        notTaken(launcher);
+
+        assertEquals(Phase.STOPPED, launcher.stop().phase());
+
+        exit = OptionalInt.empty();
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("b", false, NOBODY)).phase());
+        asked();
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.await(QUICK.handover().multipliedBy(3)).phase());
+    }
+
+    @Test
+    void aGameThatComesAllTheSameIsLetInAndNoOtherIsAskedFor() throws Exception {
+        ClientLauncher launcher = onAMac();
+        LaunchTicket ticket = notTaken(launcher);
+        startSign();
+        until(launcher, Phase.STARTING);
+        assertEquals(Phase.STARTING, launcher.begin(request("a", false, NOBODY)).phase());
+
+        joined(ticket, javaProcess());
+
+        until(launcher, Phase.JOINING);
+        assertEquals(Phase.JOINING, launcher.begin(request("a", false, NOBODY)).phase());
+        assertEquals(null, asks.poll(300, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
+    void aGameThatComesWithoutAStartSignIsLetInToo() throws Exception {
+        ClientLauncher launcher = onAMac();
+
+        joined(notTaken(launcher), javaProcess());
+
+        until(launcher, Phase.JOINING);
     }
 
     private String failedStart(ClientLauncher.Starter starter) throws Exception {

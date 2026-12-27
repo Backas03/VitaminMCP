@@ -57,6 +57,7 @@ public final class ClientLauncher implements AutoCloseable {
 
     public enum Phase {
         WAITING_FOR_LAUNCHER,
+        NOT_TAKEN,
         STARTING,
         JOINING,
         STOPPED,
@@ -109,11 +110,13 @@ public final class ClientLauncher implements AutoCloseable {
             Duration connection,
             Duration line,
             Duration playerCheck,
-            Duration ending) {
+            Duration ending,
+            Duration handover) {
 
         static final Limits USUAL = new Limits(
                 Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofMinutes(15),
-                Duration.ofMinutes(2), Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(8));
+                Duration.ofMinutes(2), Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(8),
+                Duration.ofSeconds(5));
     }
 
     private final String launcher;
@@ -145,10 +148,10 @@ public final class ClientLauncher implements AutoCloseable {
         if (closed) {
             throw new LaunchException(LaunchError.LAUNCH_FAILED, "VitaminMCP is ending, so no game is started.");
         }
+        if (launch != null && launch.isFor(request.session()) && !launch.endsUntaken()) {
+            return launch.answer();
+        }
         if (launch != null && !launch.isOver()) {
-            if (launch.isFor(request.session())) {
-                return launch.answer();
-            }
             throw new LaunchException(LaunchError.BUSY, launch.isStillOpen()
                     ? Launch.STILL_OPEN
                     : "A game started for another session is still open, or the last one is still closing. Stop that one or "

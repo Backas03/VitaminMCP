@@ -43,9 +43,11 @@ public final class StandInMultiMc {
     private final BlockingQueue<UUID> asks = new LinkedBlockingQueue<>();
 
     public StandInMultiMc(Path folder) throws IOException {
-        instances = Files.createDirectories(folder.resolve("instances"));
-        Files.writeString(folder.resolve("multimc.cfg"), "InstanceDir=instances\n");
-        Path program = Files.write(folder.resolve("MultiMC.exe"),
+        Path contents = folder.resolve("MultiMC.app").resolve("Contents");
+        Path data = contents.resolveSibling("Data");
+        instances = Files.createDirectories(data.resolve("instances"));
+        Files.writeString(data.resolve("multimc.cfg"), "InstanceDir=instances\n");
+        Path program = Files.write(Files.createDirectories(contents.resolve("MacOS")).resolve("MultiMC"),
                 ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
                         .put(0, new byte[] {'M', 'Z'})
                         .putInt(60, 80)
@@ -66,7 +68,7 @@ public final class StandInMultiMc {
                         && GameProcess.end(game, patience),
                 new ClientLauncher.Limits(Duration.ofMillis(1), Duration.ofMillis(20),
                         Duration.ofSeconds(60), LONGEST, LONGEST, Duration.ofSeconds(5),
-                        Duration.ofSeconds(5), Duration.ofMillis(300)));
+                        Duration.ofSeconds(5), Duration.ofMillis(300), Duration.ofMillis(100)));
     }
 
     private static boolean isOpen(CountDownLatch gate) {
