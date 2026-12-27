@@ -828,7 +828,7 @@ class ClientLauncherTest {
                 QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending());
         ClientLauncher launcher = launcher(limits);
         Status begun = launcher.begin(request("a", false, NOBODY));
-        assertFalse(begun.message().contains("Tell the person"), begun.message());
+        assertTrue(begun.message().contains("Ask the person to look at MultiMC"), begun.message());
         UUID launchId = LaunchAddress.launchId(asks.poll(20, TimeUnit.SECONDS).getLast()).orElseThrow();
         Status waiting = launcher.await(Duration.ofMillis(900));
         assertEquals(Phase.WAITING_FOR_LAUNCHER, waiting.phase());

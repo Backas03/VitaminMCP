@@ -132,6 +132,7 @@ class LaunchToolsTest {
         assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
         assertEquals("waiting_for_launcher", waiting.path("status").asText());
         assertTrue(waiting.path("message").asText().contains("Call client_launch again"));
+        assertTrue(waiting.path("message").asText().contains("look at MultiMC"));
         assertTrue(waiting.has("elapsedSeconds"));
         assertEquals(-1, Files.mismatch(jars.resolve("vitaminmcp-client-mod-1.21.8.jar"),
                 multimc.onlyFile("minecraft/mods/*.jar")));

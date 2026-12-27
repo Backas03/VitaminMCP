@@ -528,8 +528,9 @@ final class Launch {
     private String message() {
         return switch (phase) {
             case WAITING_FOR_LAUNCHER -> elapsed().compareTo(limits.person()) < 0
-                    ? "MultiMC was asked to start \"" + instance.title() + "\" and has not started the game yet."
-                            + unfinishedInstances()
+                    ? "MultiMC was asked to start \"" + instance.title() + "\" and has not started the game yet. "
+                            + "Ask the person to look at MultiMC: it may be downloading the game, ask them to sign in, or "
+                            + "wait for a click." + unfinishedInstances()
                     : "MultiMC has not started the game after " + elapsed().toSeconds() + " seconds. " + lookAtMultiMc();
             case STARTING -> "The game is starting.";
             case JOINING -> "The game is joining the server.";
