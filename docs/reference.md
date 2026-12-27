@@ -328,7 +328,7 @@ Any other version is refused with `version_not_supported`. 1.21.x needs Java 21,
 |---|---|---|---|---|---|
 | Windows | yes | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
 | Linux | yes, with Qt 5 installed | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
-| macOS (Apple silicon) | yes | no, quit MultiMC first | not checked yet | 5.0.4344 | 1.21.8 |
+| macOS (Apple silicon) | yes | no, quit MultiMC first | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
 
 MultiMC had no account in these checks, and asked for one when it started the instance. The game itself was
 checked on every system with a stand-in for MultiMC. **Still open on every system: a game that a real
