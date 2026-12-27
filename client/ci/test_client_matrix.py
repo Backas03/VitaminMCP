@@ -1,6 +1,10 @@
+import os
+import io
+import contextlib
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import client_matrix
@@ -109,6 +113,32 @@ class Matrix(unittest.TestCase):
                              [e["os"] for e in jobs(entries, check)])
         self.assertEqual(["1.21.1", "1.21.8", "26.1.2"],
                          [e["mc"] for e in jobs(entries, "launch", os="ubuntu-24.04")])
+
+    def test_a_dispatched_run_starts_only_the_launch_checks_it_was_asked_for(self):
+        tree(self.root, NINE)
+        entries = client_matrix.launches(self.root, full=True, os=["macos-15"], mc=["26.1.2"], checks=["launch"])
+        self.assertEqual([{"os": "macos-15", "mc": "26.1.2", "check": "launch"}], entries)
+        self.assertEqual([], client_matrix.launches(self.root, full=True, checks=["act"]))
+
+    def test_a_dispatch_of_launch_checks_alone_has_no_smoke_job_and_is_not_refused(self):
+        tree(self.root, NINE)
+        printed = self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_CHECK": '["launch-ends"]'})
+        self.assertIn("smoke=[]\n", printed)
+        self.assertIn('"check":"launch-ends"', printed)
+
+    def test_a_dispatch_that_runs_nothing_at_all_is_refused(self):
+        tree(self.root, NINE)
+        self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_OS": '["windows-2025"]',
+                     "WANTED_CHECK": '["pairing"]'}, status=1)
+
+    def listed(self, environment, status=0):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(client_matrix, "problems", lambda root: []), \
+                mock.patch.object(client_matrix, "differences", lambda root: []):
+            self.assertEqual(status, client_matrix.main(self.root))
+        return out.getvalue()
 
     def test_the_release_waits_for_every_launch_job(self):
         tree(self.root, NINE)

@@ -84,7 +84,7 @@ def smoke(root, full, os=None, mc=None, checks=None, shards=None):
     return entries
 
 
-def launches(root, full):
+def launches(root, full, os=None, mc=None, checks=None):
     known = versions(root)
     linux = [version for version in known if full or version in BASE]
     others = [version for version in OTHER_SYSTEMS_VERSIONS if version in known]
@@ -96,7 +96,9 @@ def launches(root, full):
         entries += [{"os": system, "mc": version, "check": "launch"} for version in played]
         entries += [{"os": system, "mc": version, "check": check}
                     for check in ("launch-ends", "launch-person") for version in product]
-    return entries
+    return [entry for entry in entries
+            if (not os or entry["os"] in os) and (not mc or entry["mc"] in mc)
+            and (not checks or entry["check"] in checks)]
 
 
 def mods(root):
@@ -156,14 +158,16 @@ def main(root="."):
         event = os.environ.get("GITHUB_EVENT_NAME", "")
         full = (event == "workflow_dispatch"
                 or (event == "push" and os.environ.get("GITHUB_REF") == "refs/heads/master"))
-        entries = smoke(root, full, chosen("WANTED_OS"), chosen("WANTED_MC"), chosen("WANTED_CHECK"),
-                        chosen("WANTED_SHARDS"))
+        wanted = chosen("WANTED_OS"), chosen("WANTED_MC"), chosen("WANTED_CHECK")
+        launched = launches(root, full, *wanted)
+        only_launch = bool(wanted[2]) and not set(wanted[2]) & set(CHECKS)
+        entries = [] if only_launch and launched else smoke(root, full, *wanted, chosen("WANTED_SHARDS"))
     except (Refused, ValueError) as refused:
         print(f"::error::{refused}", file=sys.stderr)
         return 1
     print(f"smoke={json.dumps(entries, separators=(',', ':'))}")
     print(f"mods={json.dumps(mods(root), separators=(',', ':'))}")
-    print(f"launch={json.dumps(launches(root, full), separators=(',', ':'))}")
+    print(f"launch={json.dumps(launched, separators=(',', ':'))}")
     return 0
 
 

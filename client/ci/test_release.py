@@ -284,6 +284,24 @@ class Workflows(unittest.TestCase):
         self.assertIsNone(permissions(job(text, "build-client-mods"), "    "))
         self.assertEqual(2, text.count(": write\n"))
 
+    def gate(self, results, smoke, launch):
+        text = job(workflow("client.yml"), "client")
+        script = "\n".join(line[10:] for line in text.split("        run: |\n")[1].splitlines())
+        return subprocess.run([shutil.which("bash"), "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "RESULTS": results, "CLIENT": "true", "SMOKE": smoke,
+                                   "LAUNCH": launch}).returncode
+
+    def test_the_gate_accepts_a_skip_only_for_a_list_that_asked_for_nothing(self):
+        self.assertEqual(0, self.gate("success success", "[{}]", "[{}]"))
+        self.assertEqual(0, self.gate("success skipped", "[]", "[{}]"))
+        self.assertEqual(0, self.gate("skipped skipped", "[]", "[]"))
+        self.assertEqual(1, self.gate("success skipped", "[{}]", "[{}]"))
+        self.assertEqual(1, self.gate("skipped skipped", "[]", "[{}]"))
+        self.assertEqual(1, self.gate("failure success", "[{}]", "[{}]"))
+
+    def test_a_change_of_the_bot_runner_runs_the_client_jobs(self):
+        self.assertIn("|bot/bot-runner-node|", job(workflow("client.yml"), "changes"))
+
     def test_the_client_run_builds_and_collects_the_mod_jars_as_the_release_does(self):
         client = job(workflow("client.yml"), "client-mods")
         released = job(workflow("release.yml"), "build-client-mods")

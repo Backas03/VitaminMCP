@@ -31,9 +31,9 @@ on:
         default: ''
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; every check but pairing runs on Linux with every version and pairing there with 1.21.1, 1.21.8 and 26.1.2; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
+        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose, act, launch, launch-ends or launch-person; every check but pairing runs on Linux with every version and pairing there with 1.21.1, 1.21.8 and 26.1.2; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
         required: false
-        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]'
+        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act", "launch", "launch-ends", "launch-person"]'
         type: string
 
 permissions:
@@ -78,7 +78,7 @@ jobs:
           client=true
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git diff --name-only "${BASE}...HEAD" > changed.txt
-            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|npm|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
+            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|bot/bot-runner-node|orchestrator|npm|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
               client=false
             fi
           fi
@@ -631,7 +631,7 @@ jobs:
   smoke:
     name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})
     needs: [changes, jars]
-    if: needs.changes.outputs.client == 'true'
+    if: needs.changes.outputs.client == 'true' && needs.changes.outputs.smoke != '[]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -858,7 +858,7 @@ jobs:
   launch:
     name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }}
     needs: [changes, jars, client-mods]
-    if: needs.changes.outputs.client == 'true'
+    if: needs.changes.outputs.client == 'true' && needs.changes.outputs.launch != '[]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -1042,13 +1042,21 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           CLIENT: ${{ needs.changes.outputs.client }}
+          SMOKE: ${{ needs.changes.outputs.smoke }}
+          LAUNCH: ${{ needs.changes.outputs.launch }}
         run: |
           echo "$RESULTS"
           case " $RESULTS " in
             *" failure "*|*" cancelled "*) exit 1 ;;
           esac
           if [ "$CLIENT" = "true" ]; then
-            case " $RESULTS " in
-              *" skipped "*) exit 1 ;;
-            esac
+            asked_for_nothing=0
+            for list in "$SMOKE" "$LAUNCH"; do
+              if [ "$list" = "[]" ]; then asked_for_nothing=$((asked_for_nothing + 1)); fi
+            done
+            skipped=0
+            for result in $RESULTS; do
+              if [ "$result" = "skipped" ]; then skipped=$((skipped + 1)); fi
+            done
+            if [ "$skipped" -gt "$asked_for_nothing" ]; then exit 1; fi
           fi
