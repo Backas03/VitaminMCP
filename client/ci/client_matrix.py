@@ -84,6 +84,22 @@ def smoke(root, full, os=None, mc=None, checks=None, shards=None):
     return entries
 
 
+def launches(root, full):
+    known = versions(root)
+    linux = [version for version in known if full or version in BASE]
+    others = [version for version in OTHER_SYSTEMS_VERSIONS if version in known]
+    product = [PRODUCT] if PRODUCT in known else []
+    entries = []
+    for system in SYSTEMS:
+        windows = system.startswith("windows")
+        played = linux if system == LINUX else product if windows else others
+        entries += [{"os": system, "mc": version, "check": "launch"} for version in played]
+        if not windows:
+            entries += [{"os": system, "mc": version, "check": check}
+                        for check in ("launch-ends", "launch-person") for version in product]
+    return entries
+
+
 def mods(root):
     return [{"mc": version, "cache": version in BASE} for version in versions(root)]
 
@@ -91,7 +107,8 @@ def mods(root):
 def expected_jobs(root):
     return (FIXED_JOBS
             + [f"Mod tests {entry['mc']}" for entry in mods(root)]
-            + [f"{e['check']} {e['mc']} on {e['os']} ({e['shard']})" for e in smoke(root, full=True)])
+            + [f"{e['check']} {e['mc']} on {e['os']} ({e['shard']})" for e in smoke(root, full=True)]
+            + [f"{e['check']} {e['mc']} on {e['os']}" for e in launches(root, full=True)])
 
 
 def read(root, name):
@@ -147,6 +164,7 @@ def main(root="."):
         return 1
     print(f"smoke={json.dumps(entries, separators=(',', ':'))}")
     print(f"mods={json.dumps(mods(root), separators=(',', ':'))}")
+    print(f"launch={json.dumps(launches(root, full), separators=(',', ':'))}")
     return 0
 
 

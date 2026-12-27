@@ -56,6 +56,7 @@ jobs:
       client: ${{ steps.diff.outputs.client }}
       smoke: ${{ steps.matrix.outputs.smoke }}
       mods: ${{ steps.matrix.outputs.mods }}
+      launch: ${{ steps.matrix.outputs.launch }}
     steps:
       - name: Refuse a repeat count that would run nothing
         run: |
@@ -164,6 +165,13 @@ jobs:
             build-logic/src/main/kotlin/vitaminmcp.java-conventions.gradle.kts)
           python3 client/ci/release.py collect --version "$version"
           python3 client/ci/release.py no-test-plugin --dist build/dist/client-mods
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: client-mods
+          path: build/dist/client-mods
+          retention-days: 3
+          if-no-files-found: error
 
   unit:
     name: Judge and driver tests
@@ -847,9 +855,141 @@ jobs:
             !smoke-out/**/home/clients/**
           if-no-files-found: warn
 
+  launch:
+    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }}
+    needs: [changes, jars, client-mods]
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.launch) }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            25
+            21
+
+      - name: Install Xvfb, a window manager, xdotool and llvmpipe
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool libgl1-mesa-dri libglx-mesa0 libgl1
+
+      - name: Fetch the MCP server and the agent plugin
+        uses: actions/download-artifact@v5
+        with:
+          name: client-jars
+          path: jars
+
+      - name: Fetch the client mods
+        uses: actions/download-artifact@v5
+        with:
+          name: client-mods
+          path: mods
+
+      - name: Download the pinned Paper server, the bot runner and the driver
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          pin=$(jq -r --arg mc "$MC" '.[$mc] | "\(.file) \(.sha256)"' client/ci/paper.json | tr -d '\r')
+          PAPER_FILE="${pin% *}"
+          PAPER_SHA256="${pin#* }"
+          $CURL -A vitaminmcp-ci -o paper.jar \
+            "https://fill-data.papermc.io/v1/objects/${PAPER_SHA256}/${PAPER_FILE}"
+          if command -v sha256sum > /dev/null; then
+            echo "${PAPER_SHA256}  paper.jar" | sha256sum -c -
+          else
+            echo "${PAPER_SHA256}  paper.jar" | shasum -a 256 -c -
+          fi
+          (cd bot/bot-runner-node && npm ci)
+          arch="${RUNNER_ARCH}"
+          if [ "$arch" = "ARM64" ]; then arch=arm64; fi
+          java21="JAVA_HOME_21_${arch}"
+          JAVA_HOME="${!java21}" bash client/ci/retry-downloads.sh ./gradlew -p client/smoke classes pack --no-daemon
+
+      - name: Set up the stand-in launcher with an offline game
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          python3 client/ci/stand_in.py prepare --work "$RUNNER_TEMP/stand-in" --loader 0.20.1 --minecraft "$MC"
+
+      - name: Run the launch check
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+          CHECK: ${{ matrix.check }}
+        run: |
+          set -euo pipefail
+          path() {
+            if [ "$RUNNER_OS" = "Windows" ]; then cygpath -m "$1"; else echo "$1"; fi
+          }
+          arch="${RUNNER_ARCH}"
+          if [ "$arch" = "ARM64" ]; then arch=arm64; fi
+          java21="JAVA_HOME_21_${arch}"
+          java25="JAVA_HOME_25_${arch}"
+          server_home="${!java21}"
+          case "$MC" in 26.*) server_home="${!java25}" ;; esac
+          export JAVA_HOME="${!java21}"
+          wrap=()
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
+          fi
+          out="$(path "$PWD")/smoke-out/run-1"
+          status=0
+          ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke smoke --no-daemon \
+            "-Pmc=${MC}" "-Pchecks=${CHECK}" -Pcommands=stdin -Peula=true \
+            "-Pmarker.out=${out}" \
+            "-Pserver.jar=$(path "$PWD/paper.jar")" \
+            "-Pserver.dir=$(path "$RUNNER_TEMP")/server" \
+            "-Pserver.java=$(path "$server_home")/bin/java" \
+            "-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" \
+            "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")" \
+            "-Plauncher=$(path "$RUNNER_TEMP")/stand-in/launcher/MultiMC" \
+            "-Pmod.jars=$(path "$PWD/mods")" \
+            "-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")" || status=$?
+          if [ -f smoke-out/run-1/smoke.json ]; then
+            {
+              echo '```json'
+              cat smoke-out/run-1/smoke.json
+              echo
+              echo '```'
+              jq -r '.skipped // {} | to_entries[] | "- not run: \(.key): \(.value)"' smoke-out/run-1/smoke.json
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.check }}-${{ matrix.os }}-${{ matrix.mc }}
+          path: |
+            smoke-out
+            !smoke-out/**/home/agents/**
+            !smoke-out/**/home/clients/**
+            ${{ runner.temp }}/stand-in/launcher/stand-in.log
+            ${{ runner.temp }}/stand-in/launcher/instances/*/minecraft/logs/latest.log
+          if-no-files-found: warn
+
   client:
     name: Client gate
-    needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke]
+    needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke, launch]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

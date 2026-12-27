@@ -93,6 +93,27 @@ class Matrix(unittest.TestCase):
             self.assertEqual(["1.21.1", "1.21.8", "26.1.2"],
                              [e["mc"] for e in jobs(entries, check, os="ubuntu-24.04")])
 
+    def test_checks_the_launch_tool_with_every_version_on_linux_and_two_on_each_mac(self):
+        tree(self.root, NINE)
+        entries = client_matrix.launches(self.root, full=True)
+        self.assertEqual(NINE, [e["mc"] for e in jobs(entries, "launch", os="ubuntu-24.04")])
+        for system in ("macos-15", "macos-15-intel"):
+            self.assertEqual(["1.21.8", "26.1.2"], [e["mc"] for e in jobs(entries, "launch", os=system)])
+        self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "launch", os="windows-2025")])
+
+    def test_runs_the_ends_and_the_persons_game_apart_from_the_play(self):
+        tree(self.root, NINE)
+        entries = client_matrix.launches(self.root, full=False)
+        for check in ("launch-ends", "launch-person"):
+            self.assertEqual(["ubuntu-24.04", "macos-15", "macos-15-intel"],
+                             [e["os"] for e in jobs(entries, check)])
+        self.assertEqual(["1.21.1", "1.21.8", "26.1.2"],
+                         [e["mc"] for e in jobs(entries, "launch", os="ubuntu-24.04")])
+
+    def test_the_release_waits_for_every_launch_job(self):
+        tree(self.root, NINE)
+        self.assertIn("launch-ends 1.21.8 on macos-15", client_matrix.expected_jobs(self.root))
+
     def test_only_the_three_versions_keep_a_cache(self):
         tree(self.root, NINE)
         self.assertEqual({"1.21.1", "1.21.8", "26.1.2"},

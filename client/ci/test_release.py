@@ -224,7 +224,9 @@ class Proof(unittest.TestCase):
         self.jobs = [{"name": name, "conclusion": "success"} for name in
                      ["Client gate", "Mod tests 1.21.8", "Mod tests 26.1.2"]
                      + [f"{check} {mc} on ubuntu-22.04 (1)" for mc in ("1.21.8", "26.1.2")
-                        for check in client_matrix.CHECKS]]
+                        for check in client_matrix.CHECKS]
+                     + [f"{check} 1.21.8 on ubuntu-22.04" for check in ("launch", "launch-ends", "launch-person")]
+                     + ["launch 26.1.2 on ubuntu-22.04"]]
         self.assertEqual(7, self.proof())
 
     def test_refuses_a_tag_with_the_mod_and_no_job_list(self):
@@ -254,6 +256,7 @@ class Proof(unittest.TestCase):
         self.assertIn(f"    name: {driver}${{{{ matrix.part }}}})\n", workflow)
         self.assertIn(f"    name: {modules}${{{{ matrix.os }}}}\n", workflow)
         self.assertIn("    name: Mod tests ${{ matrix.mc }}\n", workflow)
+        self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }}\n", workflow)
         self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})\n",
                       workflow)
 
@@ -293,7 +296,7 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("gradlew", client)
         for text in (client, released):
             self.assertIn("release.py collect --version", text)
-        self.assertIn("needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke]",
+        self.assertIn("needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke, launch]",
                       job(workflow("client.yml"), "client"))
 
 
