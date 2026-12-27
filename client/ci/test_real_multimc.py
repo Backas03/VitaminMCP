@@ -84,6 +84,24 @@ class RealMultiMcTest(unittest.TestCase):
             self.assertIn("missing libX", report)
             self.assertIn("exit=127", report)
 
+    def test_measures_the_path_of_the_socket_as_qt_builds_it(self):
+        folder = "/private/var/folders/ab/" + "c" * 30 + "/T"
+        self.assertEqual(109, real_multimc.socket_path_length(folder))
+
+    def test_sees_a_request_that_reached_the_open_multimc_in_its_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder, "MultiMC-0.log")
+            self.assertEqual(0, real_multimc.launches_in(log))
+            log.write_text('1 D Task "LaunchController(0x1)" starting for the first time\n')
+            self.assertEqual(1, real_multimc.launches_in(log))
+
+    def test_asks_an_open_multimc_in_the_two_ways_that_are_documented(self):
+        program = Path("x/MultiMC.app/Contents/MacOS/MultiMC")
+        ways = real_multimc.requests_of(program, "probe", {"TMPDIR": "/tmp"})
+        self.assertEqual([str(program), "--launch", "probe"], ways["the program"])
+        self.assertEqual(["open", "-n", "--env", "TMPDIR=/tmp", str(Path("x/MultiMC.app")), "--args", "--launch",
+                          "probe"], ways["open -n --args"])
+
     def test_finds_the_program_of_each_system(self):
         for system, inside in (("linux", "MultiMC/MultiMC"), ("win32", "MultiMC/MultiMC.exe"),
                                ("darwin", "MultiMC.app/Contents/MacOS/MultiMC")):
