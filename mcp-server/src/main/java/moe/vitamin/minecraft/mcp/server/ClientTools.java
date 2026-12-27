@@ -690,7 +690,8 @@ final class ClientTools {
         ScreenshotRequest request = new ScreenshotRequest((int) Math.max(1, Math.min(
                 settled.toMillis(), ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS)),
                 ScreenshotRequest.ANNOTATE_NONE);
-        Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions));
+        Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions))
+                .forAStartedGame();
         ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
                 System.nanoTime() + limit.toNanos());
         FutureTask<ToolResult> work = new FutureTask<>(
@@ -701,10 +702,7 @@ final class ClientTools {
         try {
             return work.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
-            String why = e.getCause().getMessage();
-            throw new IllegalStateException(why != null && why.startsWith(NOT_PAIRED)
-                    ? NOT_PAIRED + ": the game left the server before its picture was taken."
-                    : why, e);
+            throw new IllegalStateException(e.getCause().getMessage(), e);
         } catch (TimeoutException e) {
             throw new IllegalStateException(NO_TIME_LEFT, e);
         } catch (InterruptedException e) {
@@ -715,15 +713,19 @@ final class ClientTools {
         }
     }
 
-    private record Asked(String client, String session, boolean onlyPaired,
+    private record Asked(String client, String session, boolean onlyPaired, boolean started,
             Map<String, Session> sessions, Map<String, String> failures) {
+
+        private Asked forAStartedGame() {
+            return new Asked(client, session, onlyPaired, true, sessions, failures);
+        }
     }
 
     private Asked asked(String client, String session, boolean onlyPaired,
             Map<String, Session> sessions) {
         remembered.values().removeIf(pair -> !sessions.containsValue(pair.identity()));
         return new Asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session, onlyPaired,
-                sessions, new LinkedHashMap<>());
+                false, sessions, new LinkedHashMap<>());
     }
 
     private static <T> T said(Supplier<T> work) {
@@ -772,11 +774,23 @@ final class ClientTools {
             throw new IllegalStateException(disallowed(hello)
                     ? ClientError.SERVER_NOT_ALLOWED.wire() + ": client '" + hello.instanceId()
                             + "' is on a server its mod does not allow. " + ADD_THE_SERVER
+                    : asked.started() ? NOT_PAIRED + ": " + whyNotThere(asked, hello)
                     : NOT_PAIRED + ": client '" + hello.instanceId() + "' is not on session '"
                             + asked.session() + "', which this scenario runs on. Leave 'client' "
                             + "out to use the one that is." + notAsked(asked.failures()));
         }
         return chosen;
+    }
+
+    private static String whyNotThere(Asked asked, ClientHello hello) {
+        if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
+            return "the game is not in play on the server any more (phase="
+                    + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").";
+        }
+        return asked.failures().containsKey(asked.session())
+                ? "the agent did not confirm that the game is on the server."
+                        + notAsked(asked.failures())
+                : "the game left the server before its picture was taken.";
     }
 
     private Chosen again(Asked asked, Chosen before, String noun) {

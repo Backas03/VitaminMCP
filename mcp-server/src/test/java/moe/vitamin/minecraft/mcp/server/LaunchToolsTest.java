@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -545,21 +546,47 @@ class LaunchToolsTest {
 
     @Test
     void aGameThatLeavesBeforeItsPictureIsNotShownElsewhere() throws Exception {
+        String why = whyNoPictureAfter(
+                mod -> mod.hello.put("phase", "title").putNull("server"));
+
+        assertTrue(why.contains("not_paired: the game is not in play on the server any more "
+                + "(phase=title)."), why);
+    }
+
+    @Test
+    void onlyTheAnswerOfTheAgentSaysThatTheGameLeftTheServer() throws Exception {
+        String why = whyNoPictureAfter(mod -> agent.online = false);
+
+        assertTrue(why.contains("not_paired: the game left the server"), why);
+        assertFalse(why.contains("Could not ask"), why);
+    }
+
+    @Test
+    void anAgentThatIsTooSlowForThePictureDoesNotMakeTheGameLeave() throws Exception {
+        String why = whyNoPictureAfter(mod -> agent.stateQueryMillis = 3_000);
+
+        assertTrue(why.contains("not_paired: the agent did not confirm that the game is on the "
+                + "server. Could not ask: {lobby="), why);
+        assertFalse(why.contains("left"), why);
+    }
+
+    private String whyNoPictureAfter(Consumer<StandInMod> change) throws Exception {
         onServer();
         StandInMod mod = mod();
         mod.during = path -> {
             if (ClientWire.HELLO.equals(path) && mod.asked(ClientWire.HELLO).size() > 1) {
-                mod.hello.put("phase", "title").putNull("server");
+                change.accept(mod);
             }
         };
 
         JsonNode result = launch();
 
         String why = said(result).path("noPicture").asText();
-        assertTrue(why.contains("not_paired: the game left the server"), result.toString());
         assertFalse(why.contains("scenario"), why);
+        assertEquals("ready", said(result).path("status").asText());
         assertEquals("lobby", said(result).path("session").asText());
         assertEquals(1, result.path("content").size());
+        return why;
     }
 
     @Test
