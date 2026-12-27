@@ -186,7 +186,9 @@ public final class FakeTool implements AutoCloseable {
         door.close();
         gameLog().removeAppender(log.getName());
         System.setProperty("user.home", homeBefore);
-        assertFalse(logged.toString().contains(TOKEN), logged.toString());
+        for (String secret : List.of(TOKEN, ticket.gameSecret(), ticket.serverSecret())) {
+            assertFalse(logged.toString().contains(secret), logged.toString());
+        }
     }
 
     private static void forgetTheGame() throws ReflectiveOperationException {
