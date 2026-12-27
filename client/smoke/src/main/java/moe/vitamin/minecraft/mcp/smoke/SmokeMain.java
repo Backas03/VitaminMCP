@@ -339,7 +339,7 @@ final class SmokeMain {
                 Transport server = paper(spec, settings, settings.serverDirectory().resolve("a"), port, agent,
                         "server-a.log", List.of("require-resource-pack=true", "resource-pack=" + host.url(),
                                 "accepts-transfers=true"), false)) {
-            Supplier<McpClient> packaged = settings.launching().npmPackage() == null
+            Supplier<Mcp> packaged = settings.launching().npmPackage() == null
                     ? null : () -> packagedServer(settings);
             LaunchRun run = new LaunchRun(spec,
                     new LaunchRun.Servers(() -> launchingServer(settings), packaged,

@@ -21,6 +21,7 @@
     "HudChecksTest",
     "JudgeTest",
     "LaunchCallsTest",
+    "LaunchRunOrderTest",
     "LaunchRunTest",
     "McpClientTest",
     "MenuChecksTest",

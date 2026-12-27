@@ -146,11 +146,13 @@ final class McpClient implements Mcp {
         return new Reply(Boolean.TRUE.equals(result.get("isError")), text.toString(), images);
     }
 
-    List<ProcessHandle> processes() {
+    @Override
+    public List<ProcessHandle> processes() {
         return Stream.concat(Stream.of(process.toHandle()), process.descendants()).toList();
     }
 
-    void kill() {
+    @Override
+    public void kill() {
         process.destroyForcibly();
         try {
             process.waitFor(30, TimeUnit.SECONDS);

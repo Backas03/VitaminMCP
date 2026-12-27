@@ -12,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 
-final class PackHost implements AutoCloseable {
+final class PackHost implements AutoCloseable, LaunchRun.Pack {
 
     private static final String ONLY = "/pack.zip";
 
@@ -38,11 +38,13 @@ final class PackHost implements AutoCloseable {
         server.start();
     }
 
-    void hold() {
+    @Override
+    public void hold() {
         gate = new CountDownLatch(1);
     }
 
-    void release() {
+    @Override
+    public void release() {
         gate.countDown();
     }
 
@@ -63,7 +65,8 @@ final class PackHost implements AutoCloseable {
         return "http://127.0.0.1:" + server.getAddress().getPort() + path;
     }
 
-    List<String> requests() {
+    @Override
+    public List<String> requests() {
         return List.copyOf(requests);
     }
 

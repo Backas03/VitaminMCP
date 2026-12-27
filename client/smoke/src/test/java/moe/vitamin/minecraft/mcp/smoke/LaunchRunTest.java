@@ -24,7 +24,8 @@ class LaunchRunTest {
 
     private static final String PLAYER = "MarkerClient";
     private static final LaunchRun.Limits SHORT = new LaunchRun.Limits(Duration.ofSeconds(2),
-            Duration.ofMillis(300), Duration.ofMillis(200), Duration.ofMillis(300), Duration.ZERO);
+            Duration.ofMillis(300), Duration.ofMillis(200), Duration.ofMillis(300), Duration.ZERO,
+            Duration.ofSeconds(1), Duration.ofMillis(100));
 
     @TempDir
     Path folder;
@@ -74,7 +75,7 @@ class LaunchRunTest {
             if (condition.startsWith("execute ") || !condition.startsWith("entity @a[name=")) {
                 throw new SmokeException("syntax error after execute if: " + condition);
             }
-            return online.contains(condition.substring("entity @a[name=".length(), condition.length() - 1));
+            return online.contains(condition.substring("entity @a[name=".length()).split("[,\\]]")[0]);
         }
 
         @Override
@@ -334,6 +335,7 @@ class LaunchRunTest {
 
     @Test
     void pressesEscWhileTheLongActionRunsUntilItEnds() {
+        online.add(PLAYER);
         int[] taps = {0};
         hands = counting(taps);
 
@@ -344,6 +346,7 @@ class LaunchRunTest {
 
     @Test
     void failsWhenTheLongActionEndsAsIfNothingHadHappened() {
+        online.add(PLAYER);
         int[] taps = {0};
         hands = counting(taps);
         Mcp mcp = acting(new Mcp.Reply(false, "{}", List.of()), 1, taps);
@@ -403,13 +406,24 @@ class LaunchRunTest {
     }
 
     @Test
+    void doesNotPressEscBeforeTheLongActionIsSeenToRun() {
+        int[] taps = {0};
+        hands = counting(taps);
+        Mcp mcp = acting(new Mcp.Reply(true, "cancelled: the person pressed Esc", List.of()), 1, taps);
+
+        SmokeException failed = assertThrows(SmokeException.class, () -> run().escapeStops(mcp));
+        assertTrue(failed.getMessage().contains("not known to run"), failed.getMessage());
+        assertEquals(0, taps[0]);
+    }
+
+    @Test
     void endsAGameThatAnEarlierCheckLeftAndSaysSo() throws IOException {
         aliveGame();
         LaunchRun run = run();
         List<Long> ended = new ArrayList<>();
         run.kill = ended::add;
 
-        run.check("next", () -> {
+        run.starting("next", () -> {
         });
 
         assertEquals(List.of(ProcessHandle.current().pid()), ended);
