@@ -323,7 +323,7 @@ Dialogs exist from Minecraft 1.21.6 on, so clicking through one needs that versi
 
 Any other version is refused with `version_not_supported`. 1.21.x needs Java 21, and 26.1.x Java 25.
 
-<!-- client-launch: begin. To be filled in for release 4.1.0, by hand with a real MultiMC. -->
+<!-- client-launch: begin. Filled in for release 4.1.0. -->
 
 | System | A real MultiMC starts the instance | Also when MultiMC is open already | A game with a signed-in account | Version of MultiMC | Minecraft |
 |---|---|---|---|---|---|
