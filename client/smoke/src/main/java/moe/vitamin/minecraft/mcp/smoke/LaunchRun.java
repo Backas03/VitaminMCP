@@ -122,6 +122,8 @@ final class LaunchRun {
                 require(Boolean.TRUE.equals(ready[0].facts().get("control")),
                         "control is off: " + ready[0].reply().text());
                 site.server().awaitPlayer(player());
+                require(gameLogText().contains(WINDOW_LINE), "the game log has no '" + WINDOW_LINE
+                        + "', so a window that opens would go unseen");
             });
             if (ready[0] == null) {
                 checks.skip(form + "Rest", "the game did not get ready");
@@ -388,14 +390,18 @@ final class LaunchRun {
         return standIn.instance().resolve("minecraft").resolve("logs").resolve("latest.log");
     }
 
-    private void windowNeverOpened() {
+    private String gameLogText() {
         try {
-            String log = Files.readString(gameLog(), java.nio.charset.StandardCharsets.ISO_8859_1);
-            require(log.contains(ENDS_LINE), "the game log does not say the mod ended the game");
-            require(!log.contains(WINDOW_LINE), "the game had opened its window before it ended");
+            return Files.readString(gameLog(), java.nio.charset.StandardCharsets.ISO_8859_1);
         } catch (IOException e) {
             throw new SmokeException("cannot read the game log: " + e);
         }
+    }
+
+    private void windowNeverOpened() {
+        String log = gameLogText();
+        require(log.contains(ENDS_LINE), "the game log does not say the mod ended the game");
+        require(!log.contains(WINDOW_LINE), "the game had opened its window before it ended");
     }
 
     void persons() {
