@@ -33,6 +33,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 class LaunchedGameTest {
 
@@ -316,6 +317,15 @@ class LaunchedGameTest {
         LaunchedGame seen = tool.launch();
         Files.writeString(tool.config, "allowed-servers=localhost\ncontrol=true\n");
         assertEquals(new ModConfig(ModConfig.load(tool.config).allowedServers(), false), seen.config(tool.config));
+    }
+
+    @Test
+    void theSearchForSecretsReadsAWholeException() throws Exception {
+        IOException logged = new IOException("no server");
+        logged.addSuppressed(new IOException("no line", new IOException("read " + tool.ticket.gameSecret())));
+        LoggerFactory.getLogger("vitaminmcp-client").error("It ends", logged);
+        assertThrows(AssertionError.class, tool::close);
+        tool.logged.clear();
     }
 
     @Test
