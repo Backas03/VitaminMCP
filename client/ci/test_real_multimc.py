@@ -102,6 +102,40 @@ class RealMultiMcTest(unittest.TestCase):
         self.assertEqual(["open", "-n", "--env", "TMPDIR=/tmp", str(Path("x/MultiMC.app")), "--args", "--launch",
                           "probe"], ways["open -n --args"])
 
+    WAITS = (False, '{"status":"waiting_for_launcher","message":"MultiMC was asked. Ask the person to look at MultiMC"}')
+    UNTAKEN = (False, '{"status":"not_taken","message":"Ask the person to quit MultiMC with Cmd+Q"}')
+    ENDS = (True, "launch_failed: MultiMC ended with code 127 before it started the game.")
+
+    def test_wants_not_taken_from_a_mac_with_an_open_multimc_only(self):
+        self.assertEqual([], real_multimc.request_faults(True, True, self.UNTAKEN))
+        self.assertEqual([], real_multimc.request_faults(True, False, self.WAITS))
+        self.assertEqual([], real_multimc.request_faults(False, True, self.WAITS))
+        for mac, opened, answer in ((True, True, self.WAITS), (True, False, self.UNTAKEN),
+                                    (False, True, self.UNTAKEN), (False, False, self.UNTAKEN)):
+            self.assertEqual(1, len(real_multimc.request_faults(mac, opened, answer)), (mac, opened))
+
+    def test_wants_the_first_answer_to_name_multimc_and_ask_for_a_look(self):
+        silent = (False, '{"status":"waiting_for_launcher","message":"MultiMC was asked."}')
+        self.assertEqual(1, len(real_multimc.request_faults(False, False, silent)))
+
+    def test_wants_launch_failed_with_the_code_from_a_multimc_that_cannot_run(self):
+        self.assertEqual([], real_multimc.cannot_run_faults(self.ENDS))
+        for answer in (self.WAITS, (True, "launch_failed: MultiMC was not started."), (True, "busy: code 127")):
+            self.assertEqual(1, len(real_multimc.cannot_run_faults(answer)), answer)
+
+    def test_counts_multimc_itself_and_not_the_shell_that_waits_for_it(self):
+        listed = ("  7 /w/MultiMC/MultiMC -d /w/MultiMC\n"
+                  "  8 sh -c exec 2>/dev/null; \"$@\" sh /w/MultiMC/MultiMC --launch a\n"
+                  "  9 /w/MultiMC/bin/MultiMC -d /w/MultiMC\n"
+                  " 10 /usr/bin/python3 real_multimc.py /w\n"
+                  " 11 /bin/bash /w/MultiMC/MultiMC\n")
+        self.assertEqual([7, 9], real_multimc.multimc_in(listed, "/w/MultiMC"))
+
+    def test_finds_the_shell_and_the_zombie_that_are_left(self):
+        listed = ("  8 S sh -c x sh /w/MultiMC/MultiMC\n  9 Z [sh] <defunct>\n 10 Z [MultiMC] <defunct>\n"
+                  " 11 S /usr/bin/python3 real_multimc.py /w\n 12 Z [chrome] <defunct>\n")
+        self.assertEqual(3, len(real_multimc.leftovers_in(listed, "/w/MultiMC")))
+
     def test_finds_the_program_of_each_system(self):
         for system, inside in (("linux", "MultiMC/MultiMC"), ("win32", "MultiMC/MultiMC.exe"),
                                ("darwin", "MultiMC.app/Contents/MacOS/MultiMC")):

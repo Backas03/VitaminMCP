@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import secrets
 import shutil
 import socket
@@ -87,9 +88,73 @@ def running(program):
                                 capture_output=True, text=True).stdout
         return [int(line.split('","')[1]) for line in listed.splitlines() if line.startswith('"MultiMC.exe"')]
     listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    root = str(program.parent)
-    return [int(line.split()[0]) for line in listed.splitlines()
-            if line.split(None, 1)[1:] and root in line.split(None, 1)[1] and "real_multimc" not in line]
+    return multimc_in(listed, str(program.parent))
+
+
+def multimc_in(listed, root):
+    itself = re.compile(re.escape(root) + r"/(bin/)?MultiMC( |$)")
+    lines = [line.split(None, 1) for line in listed.splitlines()]
+    return [int(line[0]) for line in lines if len(line) == 2 and itself.match(line[1])]
+
+
+def leftovers_in(listed, root):
+    found = []
+    for line in listed.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) != 3 or "real_multimc" in parts[2]:
+            continue
+        zombie = parts[1].startswith("Z") and ("MultiMC" in parts[2] or parts[2].startswith("[sh]"))
+        if zombie or root in parts[2]:
+            found.append(line.strip())
+    return found
+
+
+def leftovers(program):
+    if WINDOWS:
+        return running(program)
+    listed = subprocess.run(["ps", "-axo", "pid=,stat=,command="], capture_output=True, text=True).stdout
+    return leftovers_in(listed, str(program.parent))
+
+
+def message_of(answer):
+    try:
+        return json.loads(answer[1]).get("message", "")
+    except (ValueError, AttributeError):
+        return ""
+
+
+def request_faults(mac, opened, answer):
+    wanted = "not_taken" if mac and opened else "waiting_for_launcher"
+    asked = "quit MultiMC" if wanted == "not_taken" else "look at MultiMC"
+    if status_in(answer) != wanted:
+        return [f"a new request with MultiMC {'open' if opened else 'closed'} wanted {wanted}: {answer[1]}"]
+    return [] if asked in message_of(answer) else [f"the answer does not say '{asked}': {answer[1]}"]
+
+
+def cannot_run_faults(answer):
+    error, text = answer
+    if error and "launch_failed" in text and "code 127" in text:
+        return []
+    return [f"a MultiMC that cannot run wanted launch_failed with code 127 at once: {text}"]
+
+
+def quit_and_ask_again(record, mcp, program, data):
+    app = program.parents[2]
+    try:
+        asked = subprocess.run(["osascript", "-e", f'tell application "{app}" to quit'], capture_output=True,
+                               text=True, timeout=60)
+        record.say(f"asked MultiMC to quit: exit={asked.returncode} {asked.stderr.strip()[-300:]}")
+    except subprocess.TimeoutExpired:
+        record.say("asked MultiMC to quit: no answer in 60 s")
+    if not until(30, lambda: not running(program)):
+        return ["MultiMC did not quit when asked as with Cmd+Q"]
+    answer = mcp.tool(record, "client_launch", {"session": "lab"})
+    arrived = until(30, lambda: launches_in(data / "MultiMC-0.log") > 0)
+    record.say(f"after quitting, the new request arrived: {'yes' if arrived else 'no'}")
+    faults = request_faults(True, False, answer)
+    return faults if arrived else [*faults, "the request after quitting left no LaunchController in the log"]
+
+
 
 
 def close(record, program):
@@ -436,26 +501,50 @@ def scenario(record, work, program, jar, agent, mods, runner, version, already_o
         mcp = Mcp(jar, environment_of(home, program, mods, runner), record.folder / f"mcp-{version}.log")
         session = mcp.tool(record, "session_start", {"session": "lab", "mcpPort": server.agent_port})
         launches = []
+        found = []
+        opened = bool(running(program))
         for call in (1, 2):
             launches.append(mcp.tool(record, "client_launch", {"session": "lab"}))
+            if call == 1:
+                found += request_faults(MAC, opened, launches[0])
+            elif not MAC and status_in(launches[-1]) == "not_taken":
+                found.append(f"not_taken away from a Mac: {launches[-1][1]}")
             record.say(f"processes: {running(program)}")
             picture(record, f"{version}-call-{call}")
         if already_open:
             reached = launches_in(data / "MultiMC-0.log") > launched
             record.say(f"request reached the open MultiMC: {'yes' if reached else 'no'}")
+            if MAC:
+                found += quit_and_ask_again(record, mcp, program, data)
         keep(record, data, f"{version}-waiting")
         mcp.tool(record, "client_launch", {"session": "lab", "stop": True})
         record.say(f"processes after stop: {running(program)}")
         picture(record, f"{version}-after-stop")
         open_before = len(running(program))
+        traces = launches_in(data / "MultiMC-0.log")
         launches.append(mcp.tool(record, "client_launch", {"session": "lab"}))
+        found += request_faults(MAC, bool(open_before), launches[-1])
+        traced = until(30, lambda: launches_in(data / "MultiMC-0.log") > traces)
+        record.say(f"second request left a trace in the log: {'yes' if traced else 'no'}")
         handed_over = until(30, lambda: len(running(program)) == max(open_before, 1))
         record.say(f"processes after a second start: {running(program)} one-launcher-again={handed_over}")
         picture(record, f"{version}-second-start")
         mcp.tool(record, "client_launch", {"session": "lab", "stop": True})
         keep(record, data, f"{version}-end")
         instances_of(record, data, version)
-        return shortfalls(shown, session, launches, own_instances(data))
+        before_the_end = running(program)
+        mcp.close()
+        mcp = None
+        lives = running(program)
+        record.say(f"after the MCP server ended: MultiMC before={before_the_end} now={lives}")
+        if before_the_end and not lives:
+            found.append("MultiMC ended with the MCP server")
+        close(record, program)
+        gone = until(30, lambda: not leftovers(program))
+        record.say(f"after MultiMC ended: left={leftovers(program)}")
+        if not gone:
+            found.append(f"something is left after MultiMC ended: {leftovers(program)}")
+        return found + shortfalls(shown, session, launches, own_instances(data))
     finally:
         if mcp:
             mcp.close()
@@ -477,11 +566,17 @@ def ends_at_once(record, work, program, jar, agent, mods, runner):
         close(record, program)
         mcp = Mcp(jar, environment_of(home, program, mods, runner), record.folder / "mcp-without-qt.log")
         session = mcp.tool(record, "session_start", {"session": "lab", "mcpPort": server.agent_port})
+        answers = []
         for _ in (1, 2):
-            mcp.tool(record, "client_launch", {"session": "lab"})
+            answers.append(mcp.tool(record, "client_launch", {"session": "lab"}))
             record.say(f"processes: {running(program)}")
         mcp.tool(record, "client_launch", {"session": "lab", "stop": True})
-        return [f"session_start failed: {session[1]}"] if session[0] else []
+        gone = until(30, lambda: not leftovers(program))
+        record.say(f"after MultiMC ended: left={leftovers(program)}")
+        found = [] if gone else [f"something is left after MultiMC ended: {leftovers(program)}"]
+        if session[0]:
+            return [*found, f"session_start failed: {session[1]}"]
+        return found + cannot_run_faults(answers[0])
     finally:
         if mcp:
             mcp.close()
