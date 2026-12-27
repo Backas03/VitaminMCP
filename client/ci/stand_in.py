@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 CONFIG = "stand-in.json"
 LOG = "stand-in.log"
 STARTED = "stand-in.started"
+GAMES = "stand-in.games"
+HOLD = "stand-in.hold"
 NOT_IMITATED = (
     "a launcher that is already open: MultiMC hands the request to it, here every call is a process of its own",
     "two requests for one instance: MultiMC does not start a running instance again, here a second game starts",
@@ -83,20 +85,44 @@ def end_started(data, end=None, own=None):
             note(data, f"left process group {group} alone, it belongs to somebody else now")
 
 
+def write_options(folder, options):
+    file = folder / "options.txt"
+    kept = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+    names = {option.partition(":")[0] for option in options}
+    lines = [line for line in kept if line.partition(":")[0] not in names] + options
+    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def with_old_server_arguments(main, version, host, port):
+    loader = next((folder.name for folder in sorted((main / "versions").iterdir())
+                   if folder.name.startswith("fabric-") and f"-{version}-" in f"{folder.name}-"), None)
+    if loader is None:
+        raise ValueError(f"no installed Fabric version of Minecraft {version} in {main}")
+    name = f"server-arguments-{version}"
+    (main / "versions" / name).mkdir(exist_ok=True)
+    (main / "versions" / name / f"{name}.json").write_text(json.dumps(
+        {"id": name, "inheritsFrom": loader, "arguments": {"game": ["--server", host, "--port", port]}}),
+        encoding="utf-8")
+    return name
+
+
 def game_command(config, instance, server, memory):
     pack = json.loads((instance / "mmc-pack.json").read_text(encoding="utf-8"))
     versions = {entry["uid"]: entry["version"] for entry in pack["components"] if not entry.get("disabled")}
     minecraft = versions["net.minecraft"]
     if int(minecraft.split(".")[0]) < 26 and "net.fabricmc.intermediary" not in versions:
         raise ValueError(f"Minecraft {minecraft} with Fabric needs the net.fabricmc.intermediary component")
+    version = f"fabric:{minecraft}:{versions['net.fabricmc.fabric-loader']}"
+    host, _, port = (server or "").rpartition(":")
+    old_form = server and config.get("form") == "server"
+    if old_form:
+        version = with_old_server_arguments(Path(config["main"]), minecraft, host, port)
     command = list(config["portablemc"]) + [
-        "--main-dir", config["main"], "start",
-        f"fabric:{versions['net.minecraft']}:{versions['net.fabricmc.fabric-loader']}",
+        "--main-dir", config["main"], "start", version,
         "--mc-dir", str(game_folder(instance)), "--jvm-policy", "mojang",
         "--username", PLAYER, "--uuid", UUID, f"--jvm-arg=-Xmx{memory}M"]
     command += [f"--jvm-arg={argument}" for argument in config.get("jvm", [])]
-    if server:
-        host, _, port = server.rpartition(":")
+    if server and not old_form:
         command += ["--join-server", host, "--join-server-port", port]
     return command
 
@@ -130,8 +156,13 @@ def launch(data, arguments):
     if not folder.is_dir():
         note(data, f"made the game folder {folder.name}, as MultiMC does before it starts the game")
     (folder / "server-resource-packs").mkdir(parents=True, exist_ok=True)
+    if config.get("options"):
+        write_options(folder, config["options"])
+    while (data / HOLD).exists():
+        time.sleep(0.1)
     game = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env={**os.environ, **config.get("environment", {})})
+    record(data, f"started {game.pid}")
     with open(data / LOG, "ab") as log:
         for line in game.stdout:
             if SECRET.search(line):
@@ -140,7 +171,14 @@ def launch(data, arguments):
                 mark_launched(instance, int(time.time() * 1000))
             log.write(line)
             log.flush()
-    return game.wait()
+    code = game.wait()
+    record(data, f"ended {game.pid} {code}")
+    return code
+
+
+def record(data, line):
+    with open(data / GAMES, "a", encoding="utf-8") as file:
+        file.write(line + "\n")
 
 
 def download(url, file, digest):

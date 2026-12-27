@@ -38,6 +38,10 @@ class StandInTest(unittest.TestCase):
             {"uid": "net.fabricmc.intermediary", "version": "1.21.8"},
             {"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"}]}))
 
+    def configure(self, **more):
+        file = self.data / stand_in.CONFIG
+        file.write_text(json.dumps({**json.loads(file.read_text()), **more}))
+
     def launch(self, *arguments):
         return subprocess.run([sys.executable, str(Path(stand_in.__file__)), "--data", str(self.data), *arguments],
                               capture_output=True, text=True, timeout=60)
@@ -150,6 +154,45 @@ class StandInTest(unittest.TestCase):
         stand_in.end_started(self.data, end, 7)
         self.assertEqual([42], ended)
         self.assertIn("41", (self.data / stand_in.LOG).read_text())
+
+    def test_writes_the_options_it_is_given_over_those_of_the_instance(self):
+        self.configure(options=["overrideWidth:1280", "onboardAccessibility:false"])
+        folder = self.instance / "minecraft"
+        folder.mkdir()
+        (folder / "options.txt").write_text("overrideWidth:800\nsoundCategory_master:0.0\n")
+        self.launch("--launch", "ours")
+        self.assertEqual(["soundCategory_master:0.0", "overrideWidth:1280", "onboardAccessibility:false"],
+                         (folder / "options.txt").read_text().splitlines())
+
+    def test_gives_the_address_as_server_and_port_when_asked_for_the_old_form(self):
+        self.configure(form="server")
+        version = self.data / "main/versions/fabric-1.21.8-0.20.1"
+        version.mkdir(parents=True)
+        self.launch("--launch", "ours", "--server", "abc.vitaminmcp.invalid:1")
+        asked = json.loads(self.asked.read_text())
+        self.assertNotIn("--join-server", asked)
+        name = asked[asked.index("start") + 1]
+        written = json.loads((self.data / "main/versions" / name / f"{name}.json").read_text())
+        self.assertEqual("fabric-1.21.8-0.20.1", written["inheritsFrom"])
+        self.assertEqual(["--server", "abc.vitaminmcp.invalid", "--port", "1"], written["arguments"]["game"])
+
+    def test_records_which_game_it_started_and_how_it_ended(self):
+        self.launch("--launch", "ours")
+        lines = (self.data / stand_in.GAMES).read_text().splitlines()
+        self.assertEqual(["started", "ended"], [line.split()[0] for line in lines])
+        self.assertEqual("0", lines[1].split()[2])
+
+    def test_starts_no_game_while_it_is_held(self):
+        (self.data / stand_in.HOLD).write_text("")
+        held = subprocess.Popen([sys.executable, str(Path(stand_in.__file__)), "--data", str(self.data),
+                                 "--launch", "ours"])
+        self.addCleanup(held.kill)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            held.wait(2)
+        self.assertFalse(self.asked.exists())
+        (self.data / stand_in.HOLD).unlink()
+        self.assertEqual(0, held.wait(60))
+        self.assertTrue(self.asked.exists())
 
     def test_has_a_pinned_archive_for_every_runner(self):
         pinned = json.loads((stand_in.HERE / "portablemc.json").read_text(encoding="utf-8"))
