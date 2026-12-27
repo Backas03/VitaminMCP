@@ -729,7 +729,7 @@ that ends in `ready` also takes the first screenshot, and can take up to 45 seco
 | `status` | Meaning | What to do |
 |---|---|---|
 | `waiting_for_launcher` | MultiMC was asked, and has not started the game yet | Ask the person to look at MultiMC, then call again. It may be downloading the game, ask them to sign in, or wait for a click that only they may make. After 60 seconds `message` names the common reasons |
-| `not_taken` | on a Mac: MultiMC was open already and did not take the request | Ask the person to quit MultiMC with Cmd+Q. Closing its window may not be enough. If it is still at work or asks them to sign in, they finish that first. Then call again, which makes a new request. A game that starts all the same is used |
+| `not_taken` | on a Mac: MultiMC was open already and did not take the request, or it was closed before the game started. `message` says which | If it was closed, ask whether they still want the game, then call again. If it was open, ask the person to quit MultiMC with Cmd+Q. Closing its window may not be enough. If it is still at work or asks them to sign in, they finish that first. Then call again, which makes a new request. A game that starts all the same is used |
 | `starting` | the game is loading | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `joining` | the game is on its way to the server | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `ready` | the server's agent sees the player. The first screenshot is in the answer | Go on with `client_inspect` |
