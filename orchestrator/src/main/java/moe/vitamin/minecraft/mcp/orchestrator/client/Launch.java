@@ -9,7 +9,9 @@ import java.nio.channels.FileChannel;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -26,6 +28,7 @@ import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Limits;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Phase;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Player;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Request;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Started;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Starter;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Status;
 
@@ -155,9 +158,10 @@ final class Launch {
                 }
                 asked = now;
             }
-            starter.start(multimc.executable(),
-                    multimc.arguments(instance.name(), LaunchAddress.of(ticket.launchId())));
-            watch(sign);
+            try (Started launcher = starter.start(multimc.executable(),
+                    multimc.arguments(instance.name(), LaunchAddress.of(ticket.launchId())))) {
+                watch(sign, launcher);
+            }
         } catch (UnknownStartException | RuntimeException unclear) {
             failWithoutLifeline(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was "
                     + "started, because starting it gave no clear answer. Tell the person to look whether it is open."
@@ -170,15 +174,22 @@ final class Launch {
         }
     }
 
-    private void watch(MultiMc.StartSign sign) throws InterruptedException {
+    private void watch(MultiMc.StartSign sign, Started launcher) throws InterruptedException {
         long until = System.nanoTime() + limits.launcher().toNanos();
         while (System.nanoTime() < until) {
             if (!pause(limits.poll())) {
                 return;
             }
-            if (isWaiting() && sign.isGiven()) {
+            if (!isWaiting()) {
+                continue;
+            }
+            OptionalInt exit = launcher.exit();
+            if (sign.isGiven()) {
                 until = System.nanoTime() + limits.connection().toNanos();
                 move(Phase.WAITING_FOR_LAUNCHER, Phase.STARTING);
+            } else if (exit.isPresent() && exit.getAsInt() != 0) {
+                failWithoutLifeline(endedWith(exit.getAsInt()));
+                return;
             }
         }
         failWithoutLifeline(isWaiting()
@@ -525,6 +536,14 @@ final class Launch {
             case STOPPED -> afterStop();
             case FAILED -> toldFailure().getMessage();
         };
+    }
+
+    private static LaunchException endedWith(int exit) {
+        return new LaunchException(LaunchError.LAUNCH_FAILED, "MultiMC ended with code "
+                + (exit < 0 ? "0x" + Integer.toHexString(exit).toUpperCase(Locale.ROOT) : exit) + " before it started the "
+                + "game. Someone may have closed a window of it, such as the one for signing in, or it cannot run here. Ask "
+                + "the person to start MultiMC by hand, do what it asks, and quit it; then call again. On Linux, starting it "
+                + "in a terminal shows which library is missing.");
     }
 
     private LaunchException toldFailure() {

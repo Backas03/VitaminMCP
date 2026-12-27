@@ -16,6 +16,7 @@ import java.nio.file.PathMatcher;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -37,6 +38,7 @@ public final class StandInMultiMc {
     public final Semaphore preparing = new Semaphore(0);
     public volatile CountDownLatch mayPrepare = new CountDownLatch(0);
     public volatile boolean endless;
+    public volatile OptionalInt exit = OptionalInt.empty();
     public volatile CountDownLatch mayEnd = new CountDownLatch(0);
     private final BlockingQueue<UUID> asks = new LinkedBlockingQueue<>();
 
@@ -56,8 +58,10 @@ public final class StandInMultiMc {
                     preparing.release();
                     return isOpen(mayPrepare);
                 },
-                (executable, arguments) -> asks.add(
-                        LaunchAddress.launchId(arguments.getLast()).orElseThrow()),
+                (executable, arguments) -> {
+                    asks.add(LaunchAddress.launchId(arguments.getLast()).orElseThrow());
+                    return () -> exit;
+                },
                 (game, patience) -> isOpen(mayEnd) && !endless
                         && GameProcess.end(game, patience),
                 new ClientLauncher.Limits(Duration.ofMillis(1), Duration.ofMillis(20),
@@ -100,10 +104,14 @@ public final class StandInMultiMc {
         }
     }
 
-    public Game game() throws Exception {
+    public UUID request() throws InterruptedException {
         UUID launchId = asks.poll(SOON.toSeconds(), TimeUnit.SECONDS);
         assertNotNull(launchId, "MultiMC was not asked for a game");
-        return new Game(LaunchTicket.take(launchId), java());
+        return launchId;
+    }
+
+    public Game game() throws Exception {
+        return new Game(LaunchTicket.take(request()), java());
     }
 
     public static final class Game implements AutoCloseable {

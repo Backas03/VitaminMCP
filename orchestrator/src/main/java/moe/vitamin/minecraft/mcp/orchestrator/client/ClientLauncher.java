@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
@@ -83,7 +84,16 @@ public final class ClientLauncher implements AutoCloseable {
 
     @FunctionalInterface
     interface Starter {
-        void start(Path executable, List<String> arguments) throws IOException;
+        Started start(Path executable, List<String> arguments) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Started extends AutoCloseable {
+        OptionalInt exit();
+
+        @Override
+        default void close() {
+        }
     }
 
     @FunctionalInterface

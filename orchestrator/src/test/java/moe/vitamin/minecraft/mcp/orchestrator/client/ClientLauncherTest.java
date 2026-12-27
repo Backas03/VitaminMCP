@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
@@ -66,6 +67,7 @@ class ClientLauncherTest {
     private final BlockingQueue<List<String>> asks = new LinkedBlockingQueue<>();
     private final List<ClientLauncher> launchers = new ArrayList<>();
     private final List<AutoCloseable> opened = new ArrayList<>();
+    private volatile OptionalInt exit = OptionalInt.empty();
     private Stage stage;
 
     @BeforeEach
@@ -98,9 +100,10 @@ class ClientLauncherTest {
         return launcher;
     }
 
-    private void ask(Path executable, List<String> arguments) {
+    private ClientLauncher.Started ask(Path executable, List<String> arguments) {
         assertEquals(stage.executable, executable);
         asks.add(arguments);
+        return () -> exit;
     }
 
     private Request request(String session, boolean control, PlayerCheck check) {
@@ -849,6 +852,54 @@ class ClientLauncherTest {
 
         String failed = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
         assertTrue(failed.contains("ask the person to close it"), failed);
+    }
+
+    @Test
+    void aLauncherThatEndsWithAnErrorIsAFailedStartAtOnce() throws Exception {
+        for (int code : new int[] {127, 1, 0xC0000135}) {
+            exit = OptionalInt.of(code);
+            ClientLauncher launcher = launcher(QUICK);
+            launcher.begin(request("a", false, NOBODY));
+
+            String failed = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
+
+            for (String told : List.of("ended with code " + (code < 0 ? "0xC0000135" : code) + " ",
+                    "start MultiMC by hand", "in a terminal")) {
+                assertTrue(failed.contains(told), failed);
+            }
+            UUID launchId = LaunchAddress.launchId(asks.poll(20, TimeUnit.SECONDS).getLast()).orElseThrow();
+            launcher.stop();
+            assertThrows(NoSuchFileException.class, () -> LaunchTicket.take(launchId));
+        }
+        exit = OptionalInt.empty();
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher(QUICK).begin(request("a", false, NOBODY)).phase());
+    }
+
+    @Test
+    void howTheLauncherEndsAfterItStartedTheGameDoesNotMatter() throws Exception {
+        ClientLauncher launcher = launcher(QUICK);
+        launcher.begin(request("a", false, NOBODY));
+        LaunchTicket ticket = asked();
+        startSign();
+        exit = OptionalInt.of(1);
+        until(launcher, Phase.STARTING);
+        launcher.await(Duration.ZERO);
+
+        assertEquals(Phase.STARTING, launcher.await(Duration.ofMillis(500)).phase());
+        joined(ticket, javaProcess());
+        until(launcher, Phase.JOINING);
+    }
+
+    @Test
+    void aLauncherThatHandsTheRequestOverIsWaitedFor() throws Exception {
+        exit = OptionalInt.of(0);
+        ClientLauncher launcher = launcher(QUICK);
+        launcher.begin(request("a", false, NOBODY));
+        asked();
+
+        Status later = launcher.await(Duration.ofMillis(1200));
+
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, later.phase(), later.message());
     }
 
     private String failedStart(ClientLauncher.Starter starter) throws Exception {

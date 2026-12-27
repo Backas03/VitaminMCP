@@ -25,16 +25,20 @@ final class StartAndLeave {
     static int start(InputStream request, OutputStream answer) throws IOException {
         List<String> command = List.of(new String(request.readAllBytes(), StandardCharsets.UTF_8).split("\n"));
         try {
-            new ProcessBuilder(command)
-                    .directory(new File(command.getFirst()).getParentFile())
-                    .redirectInput(NOTHING)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
+            start(command);
         } catch (IOException refused) {
             answer.write(refused.getMessage().getBytes(StandardCharsets.UTF_8));
             return REFUSED;
         }
         return 0;
+    }
+
+    static Process start(List<String> command) throws IOException {
+        return new ProcessBuilder(command)
+                .directory(new File(command.getFirst()).getParentFile())
+                .redirectInput(NOTHING)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start();
     }
 }

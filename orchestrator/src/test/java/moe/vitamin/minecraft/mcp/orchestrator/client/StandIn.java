@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -52,6 +53,7 @@ public final class StandIn {
         switch (args[0]) {
             case "sleep" -> Thread.sleep(LONGEST);
             case "talk" -> talk();
+            case "leave" -> System.exit(Integer.parseInt(args[1]));
             case "resident" -> resident();
             case "game" -> game(args[1]);
             case "server" -> server(args[1].equals("detached") ? DetachedStart::start : StandIn::startDirectly);
@@ -69,12 +71,13 @@ public final class StandIn {
         return files;
     }
 
-    static void startDirectly(Path executable, List<String> arguments) throws IOException {
-        new ProcessBuilder(java(gameClassPath(), arguments.toArray(String[]::new)))
+    static ClientLauncher.Started startDirectly(Path executable, List<String> arguments) throws IOException {
+        Process launcher = new ProcessBuilder(java(gameClassPath(), arguments.toArray(String[]::new)))
                 .directory(executable.getParent().toFile())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();
+        return () -> launcher.isAlive() ? OptionalInt.empty() : OptionalInt.of(launcher.exitValue());
     }
 
     static Path program(Path launcherFolder) throws IOException {

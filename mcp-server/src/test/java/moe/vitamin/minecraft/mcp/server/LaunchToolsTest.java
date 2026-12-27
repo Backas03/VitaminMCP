@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -222,6 +223,26 @@ class LaunchToolsTest {
     private static void assertBusyWithoutASession(JsonNode result) {
         assertRefused("busy", result, "127.0.0.1:" + PORT, "stop:true");
         assertFalse(result.toString().contains("with that session"), result.toString());
+    }
+
+    @Test
+    void aMultiMcThatEndsWithAnErrorIsToldAtOnce() throws Exception {
+        serve(PATIENT, false);
+        multimc.exit = OptionalInt.of(127);
+
+        long from = System.nanoTime();
+        assertRefused("launch_failed", launch(), "code 127", "start MultiMC by hand");
+
+        assertTrue(System.nanoTime() - from < PATIENT.answer().toNanos() / 2);
+        multimc.request();
+        multimc.exit = OptionalInt.empty();
+        assertStartsAnew();
+    }
+
+    private void assertStartsAnew() throws Exception {
+        CompletableFuture<JsonNode> next = CompletableFuture.supplyAsync(this::launch);
+        game().introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        assertEquals("starting", status(next));
     }
 
     @Test
