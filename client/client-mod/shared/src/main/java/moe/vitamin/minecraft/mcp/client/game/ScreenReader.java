@@ -170,22 +170,20 @@ public final class ScreenReader {
                 : null;
     }
 
-    static ClientState.Screen read(Minecraft minecraft, boolean hudTruncated) {
+    static ClientState.Screen read(Minecraft minecraft) {
         return minecraft.screen == null ? null : read(minecraft.screen, minecraft.getWindow().getGuiScale(),
                 stack -> stack.getTooltipLines(
-                        Item.TooltipContext.of(minecraft.level), minecraft.player, TooltipFlag.NORMAL),
-                hudTruncated);
+                        Item.TooltipContext.of(minecraft.level), minecraft.player, TooltipFlag.NORMAL));
     }
 
     static ClientState.Screen read(
-            Screen screen, double scale, Function<ItemStack, List<Component>> tooltips, boolean hudTruncated) {
-        return read(screen, scale, tooltips, hudTruncated, System::nanoTime);
+            Screen screen, double scale, Function<ItemStack, List<Component>> tooltips) {
+        return read(screen, scale, tooltips, System::nanoTime);
     }
 
     static ClientState.Screen read(
-            Screen screen, double scale, Function<ItemStack, List<Component>> tooltips, boolean hudTruncated,
-            LongSupplier nanos) {
-        boolean[] cut = {hudTruncated};
+            Screen screen, double scale, Function<ItemStack, List<Component>> tooltips, LongSupplier nanos) {
+        boolean[] cut = {false};
         long started = nanos.getAsLong();
         BooleanSupplier late = () -> nanos.getAsLong() - started > TOOLTIP_NANOS;
         List<ClientState.Slot> slots =
