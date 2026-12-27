@@ -149,10 +149,11 @@ Before the tag, fill in the table between the `client-versions` comments in
 [reference.md](reference.md#real-client-versions) and the link to the issue of this release under it.
 Mark only what a run on the commit being released has passed, and keep the links to the runs in that
 issue. The table between the `client-launch` comments
-[below it](reference.md#starting-the-game-with-multimc) is filled in by hand: CI has no MultiMC and uses a
-stand-in for it. Write the MultiMC version you tried. On macOS, look at where the instances lie: if that is
-inside `MultiMC.app`, see whether the system's "App Management" permission lets VitaminMCP make its
-instance there.
+[below it](reference.md#starting-the-game-with-multimc) is filled in by hand: `client.yml` has no MultiMC and
+uses a stand-in for it. Try a game that a real MultiMC starts with a signed-in account, on each system you
+have, and write the MultiMC version you tried. On macOS the instances lie inside `MultiMC.app`, in `Data`:
+see whether the system's "App Management" permission lets VitaminMCP make its instance
+there.
 
 Between npm and the registry it waits until npm serves the new version: the registry checks the
 package by fetching that version from npm, and a version npm has just accepted is served only a
