@@ -5,6 +5,7 @@ import java.net.URI;
 import java.util.List;
 import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
+import java.util.function.LongSupplier;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.input.Hands;
@@ -37,10 +38,13 @@ public final class GameHands implements Hands {
     private static final String RIGHT_CLICK = "key.mouse.right";
     private static final double CLOSE_ENOUGH = 1.0E-6;
 
+    static final long LABEL_NANOS = 200_000_000;
+
     private final GameInput input = new GameInput();
     private final ToggleKeys toggles = new ToggleKeys();
     private final IntPredicate humanHolds;
     private final IntConsumer heldByHuman;
+    private final LongSupplier nanos;
 
     private volatile boolean taken;
     private volatile String opening;
@@ -51,14 +55,16 @@ public final class GameHands implements Hands {
     private double cursorY;
     private Screen aimedOn;
     private Pointing.Widget widget;
+    private long labelNanos;
     private String puttingDown;
     private ClientLevel world;
     private BlockPos watched;
     private boolean brokeWatched;
 
-    public GameHands(IntPredicate humanHolds, IntConsumer heldByHuman) {
+    public GameHands(IntPredicate humanHolds, IntConsumer heldByHuman, LongSupplier nanos) {
         this.humanHolds = humanHolds;
         this.heldByHuman = heldByHuman;
+        this.nanos = nanos;
     }
 
     public static boolean heldInWindow(int button) {
@@ -111,6 +117,7 @@ public final class GameHands implements Hands {
     public void take(String holder) {
         Minecraft minecraft = Minecraft.getInstance();
         opening = null;
+        labelNanos = 0;
         taken = true;
         ((KeyboardHandlerInvoker) minecraft.keyboardHandler).vitaminmcp$crashKeyHeldSince(-1);
         if (!holder.equals(owner)) {
@@ -536,7 +543,12 @@ public final class GameHands implements Hands {
     @Override
     public void pointAtWidget(String label, Integer index) {
         Screen screen = requireScreen("There is nothing with a label to click.");
-        widget = Pointing.widget(screen, label, index);
+        long started = nanos.getAsLong() - labelNanos;
+        try {
+            widget = Pointing.widget(screen, label, index, () -> nanos.getAsLong() - started > LABEL_NANOS);
+        } finally {
+            labelNanos = nanos.getAsLong() - started;
+        }
         pointGui(widget.x(), widget.y());
     }
 

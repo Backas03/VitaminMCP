@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.game;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.client.capture.PlainText;
 import moe.vitamin.minecraft.mcp.client.mixin.RecipeChoicesAccessor;
 import moe.vitamin.minecraft.mcp.client.mixin.RecipeSearchAccessor;
@@ -37,8 +38,13 @@ final class Pointing {
     private Pointing() {
     }
 
-    static Widget widget(Screen screen, String label, Integer index) {
-        List<Widget> found = labelled(screen, label);
+    static Widget widget(Screen screen, String label, Integer index, BooleanSupplier late) {
+        List<Widget> found = new ArrayList<>();
+        if (!collect(screen, label, List.of(), found, late)) {
+            throw Crosshair.mismatch("Finding labels took too long in this request, so \"" + label + "\" on the screen \""
+                    + title(screen) + "\" was not looked for any further and not clicked. Click by x and y instead, or "
+                    + "click fewer labels in one request.");
+        }
         if (found.isEmpty()) {
             throw Crosshair.mismatch("The screen \"" + title(screen) + "\" shows no button or field with the label \""
                     + label + "\".");
@@ -58,16 +64,14 @@ final class Pointing {
         return widget;
     }
 
-    static List<Widget> labelled(ContainerEventHandler root, String label) {
-        List<Widget> found = new ArrayList<>();
-        collect(root, label, List.of(), found);
-        return found;
-    }
-
-    private static void collect(
-            ContainerEventHandler container, String label, List<GuiEventListener> above, List<Widget> found) {
+    private static boolean collect(
+            ContainerEventHandler container, String label, List<GuiEventListener> above, List<Widget> found,
+            BooleanSupplier late) {
         GuiEventListener before = null;
         for (GuiEventListener child : container.children()) {
+            if (late.getAsBoolean()) {
+                return false;
+            }
             GuiEventListener previous = before;
             before = child;
             if (above.contains(child) || child instanceof AbstractWidget hidden && !hidden.visible) {
@@ -79,10 +83,11 @@ final class Pointing {
                     && isLabel(labelledBy(widget, previous), label)) {
                 found.add(new Widget(widget, path));
             }
-            if (child instanceof ContainerEventHandler inner) {
-                collect(inner, label, path, found);
+            if (child instanceof ContainerEventHandler inner && !collect(inner, label, path, found, late)) {
+                return false;
             }
         }
+        return true;
     }
 
     private static boolean onlyText(GuiEventListener widget) {

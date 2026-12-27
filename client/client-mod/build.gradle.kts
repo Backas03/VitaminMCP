@@ -155,6 +155,7 @@ subprojects {
         systemProperty("client.minecraft.version", minecraftVersion)
         workingDir = temporaryDir
         environment("VITAMINMCP_HOME", temporaryDir.resolve("home").path)
+        systemProperty("user.home", temporaryDir.resolve("user").path)
     }
 
     fun marker(name: String): Provider<String> =

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import moe.vitamin.minecraft.mcp.client.mixin.BossBarsAccessor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import net.minecraft.SharedConstants;
@@ -39,8 +40,6 @@ class HudReaderTest {
 
     private final Scoreboard scoreboard = new Scoreboard();
     private final BossHealthOverlay bossBars = new BossHealthOverlay(null);
-
-    private final boolean[] cut = {false};
 
     private Gui gui;
 
@@ -82,17 +81,62 @@ class HudReaderTest {
     void readsOnlyTheStartOfALongText() throws ReflectiveOperationException {
         String shown = "a".repeat(200);
         assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar(shown, 0.5F)), shown, shown, shown,
-                new ClientState.Sidebar(shown, List.of(new ClientState.Line(shown, shown))), false),
+                new ClientState.Sidebar(shown, List.of(new ClientState.Line(shown, shown))), true),
                 readWithEveryTextBeing(GameObjects.longText()));
-        assertFalse(cut[0]);
     }
 
     @Test
     void doesNotReadATextThatGrowsWithoutEnd() throws ReflectiveOperationException {
         assertEquals(new ClientState.Hud(List.of(new ClientState.BossBar("", 0.5F)), null, null, null,
-                new ClientState.Sidebar("", List.of(new ClientState.Line("", ""))), false),
+                new ClientState.Sidebar("", List.of(new ClientState.Line("", ""))), true),
                 readWithEveryTextBeing(GameObjects.endlessText()));
-        assertTrue(cut[0]);
+    }
+
+    @Test
+    void saysWhenALineIsShorterThanTheGameShowsIt() throws ReflectiveOperationException {
+        String fits = "\u00a7a\u00a7l" + "a".repeat(200);
+        assertFalse(readWithEveryTextBeing(Component.literal(fits)).truncated());
+        for (String field : List.of("overlayMessageString", "title", "subtitle")) {
+            GameObjects.set(gui, field, Component.literal(fits + "b"));
+            assertTrue(read().truncated(), field);
+            GameObjects.set(gui, field, Component.literal(fits));
+            assertFalse(read().truncated(), field);
+        }
+        Objective stats = scoreboard.getObjective("stats");
+        ScoreAccess line = score(stats, "line", 1);
+        for (Consumer<Component> place : List.<Consumer<Component>>of(
+                text -> ((BossBarsAccessor) bossBars).vitaminmcp$bars().values().iterator().next().setName(text),
+                stats::setDisplayName, line::display, text -> line.numberFormatOverride(new FixedFormat(text)))) {
+            place.accept(Component.literal(fits + "b"));
+            assertTrue(read().truncated());
+            place.accept(Component.literal(fits));
+            assertFalse(read().truncated());
+        }
+        GameObjects.set(gui, "titleTime", 0);
+        GameObjects.set(gui, "title", Component.literal(fits + "b"));
+        assertFalse(read().truncated());
+    }
+
+    @Test
+    void saysWhenThereAreMoreBossBarsThanItSends() {
+        addBossBars(ClientState.MOST_BOSS_BARS);
+        ClientState.Hud all = HudReader.read(gui, 2_160, scoreboard, PLAYER);
+        assertEquals(ClientState.MOST_BOSS_BARS, all.bossBars().size());
+        assertFalse(all.truncated());
+
+        addBossBars(ClientState.MOST_BOSS_BARS + 1);
+        ClientState.Hud cut = HudReader.read(gui, 2_160, scoreboard, PLAYER);
+        assertEquals(all.bossBars(), cut.bossBars());
+        assertTrue(cut.truncated());
+    }
+
+    private void addBossBars(int count) {
+        Map<UUID, LerpingBossEvent> bars = ((BossBarsAccessor) bossBars).vitaminmcp$bars();
+        for (int i = 0; i < count; i++) {
+            UUID id = new UUID(0, i);
+            bars.put(id, new LerpingBossEvent(id, Component.literal("Boss " + i), 0.5F,
+                    BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS, false, false, false));
+        }
     }
 
     private ClientState.Hud readWithEveryTextBeing(Component text) throws ReflectiveOperationException {
@@ -115,14 +159,11 @@ class HudReaderTest {
 
     @Test
     void readsOnlyTheBossBarsThatFit() {
-        Map<UUID, LerpingBossEvent> bars = ((BossBarsAccessor) bossBars).vitaminmcp$bars();
-        for (int i = 0; i < 6; i++) {
-            UUID id = new UUID(0, i);
-            bars.put(id, new LerpingBossEvent(id, Component.literal("Boss " + i), 0.5F,
-                    BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS, false, false, false));
-        }
+        addBossBars(6);
+        ClientState.Hud hud = read();
+        assertFalse(hud.truncated());
         assertEquals(List.of(new ClientState.BossBar("Boss 0", 0.5F), new ClientState.BossBar("Boss 1", 0.5F),
-                new ClientState.BossBar("Boss 2", 0.5F), new ClientState.BossBar("Boss 3", 0.5F)), read().bossBars());
+                new ClientState.BossBar("Boss 2", 0.5F), new ClientState.BossBar("Boss 3", 0.5F)), hud.bossBars());
     }
 
     @Test
@@ -153,10 +194,11 @@ class HudReaderTest {
             }
         }
         assertEquals(expected, read().sidebar().lines());
+        assertFalse(read().truncated());
     }
 
     private ClientState.Hud read() {
-        return HudReader.read(gui, HEIGHT, scoreboard, PLAYER, cut);
+        return HudReader.read(gui, HEIGHT, scoreboard, PLAYER);
     }
 
     private Objective objective(String name, String title) {

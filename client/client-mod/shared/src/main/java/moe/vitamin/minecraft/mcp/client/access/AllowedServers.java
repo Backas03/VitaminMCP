@@ -4,6 +4,7 @@ import com.google.common.net.HostAndPort;
 import com.google.common.net.InetAddresses;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -39,6 +40,14 @@ public record AllowedServers(List<HostAndPort> entries) {
 
     public static String entryFor(InetSocketAddress server) {
         return HostAndPort.fromParts(InetAddresses.toAddrString(server.getAddress()), server.getPort()).toString();
+    }
+
+    public static List<InetAddress> lookUp(String host) {
+        try {
+            return List.of(InetAddress.getAllByName(host));
+        } catch (UnknownHostException unknown) {
+            return List.of();
+        }
     }
 
     public boolean allows(InetSocketAddress server, Function<String, List<InetAddress>> names) {

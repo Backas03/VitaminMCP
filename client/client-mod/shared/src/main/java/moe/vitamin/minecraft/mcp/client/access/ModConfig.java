@@ -24,9 +24,8 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
             # A server joined through a tunnel or proxy on this computer looks like localhost too.
             # To keep those out, name the port, as in localhost:25565.
             %s=%s
-            # Whether VitaminMCP may press keys, click, type and turn the player on those servers.
+            # Add the line %s=true to let VitaminMCP press keys, click, type and turn the player there.
             # Press Esc in the game to stop it.
-            %s=false
             """.formatted(ALLOWED_SERVERS, AllowedServers.DEFAULT, CONTROL);
 
     public static void createIfMissing(Path file) {

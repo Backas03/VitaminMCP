@@ -3,6 +3,7 @@ package moe.vitamin.minecraft.mcp.client.mixin;
 import io.netty.channel.ChannelFuture;
 import java.net.InetSocketAddress;
 import moe.vitamin.minecraft.mcp.client.game.DialedConnection;
+import moe.vitamin.minecraft.mcp.client.launch.LaunchedGame;
 import net.minecraft.network.Connection;
 import net.minecraft.server.network.EventLoopGroupHolder;
 import org.spongepowered.asm.mixin.Mixin;
@@ -24,6 +25,7 @@ abstract class DialMixin implements DialedConnection {
     private static void vitaminmcp$rememberDialed(
             InetSocketAddress address, EventLoopGroupHolder eventLoops, Connection connection,
             CallbackInfoReturnable<ChannelFuture> callback) {
+        LaunchedGame.dialing(address);
         ((DialedConnection) connection).vitaminmcp$dial(address);
     }
 

@@ -17,6 +17,11 @@ public final class PlainText {
         return text == null ? null : cut(visible(text), LONGEST_LINE);
     }
 
+    public static boolean fits(String text) {
+        String shown = visible(text);
+        return shown.codePointCount(0, shown.length()) <= LONGEST_LINE;
+    }
+
     public static String cut(String text, int longest) {
         return text.codePointCount(0, text.length()) <= longest
                 ? text

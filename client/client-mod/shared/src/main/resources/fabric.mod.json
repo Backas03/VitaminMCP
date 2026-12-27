@@ -7,7 +7,8 @@
   "license": "MIT",
   "environment": "client",
   "entrypoints": {
-    "client": ["moe.vitamin.minecraft.mcp.client.ClientMod"]
+    "client": ["moe.vitamin.minecraft.mcp.client.ClientMod"],
+    "preLaunch": ["moe.vitamin.minecraft.mcp.client.ClientPreLaunch"]
   },
   "mixins": ${mixins},
   "depends": {
