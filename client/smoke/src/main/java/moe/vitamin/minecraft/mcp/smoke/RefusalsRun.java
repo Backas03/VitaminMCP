@@ -29,6 +29,7 @@ final class RefusalsRun {
     private final SmokeRun.Timeouts timeouts;
     private final Duration patience;
     private final Checks checks = new Checks();
+    private final Stall stall = Stall.noted(checks::running, checks::note);
 
     RefusalsRun(Spec spec, Launcher launcher, Path out, Path pack, String server,
             SmokeRun.Timeouts timeouts, Duration patience) {
@@ -48,9 +49,8 @@ final class RefusalsRun {
     void coveredAndKicked(Transport transport, Supplier<Desktop> desktops) {
         String player = spec.text("server", "username");
         checks.run("allowedClient", () -> {
-            try (RunningClient client = launch("refusals-allowed", pack, null)) {
+            try (RunningClient client = joined(transport, "refusals-allowed", pack, null)) {
                 SmokeRun run = game(transport, client);
-                run.join(player);
                 run.prepare(player);
                 run.warmUp();
                 checks.run("noPauseMenuAfterLosingFocus", () -> covered(transport, client, run, desktops.get()));
@@ -72,9 +72,8 @@ final class RefusalsRun {
     void transferred(Transport first, Transport second, int secondPort) {
         String player = spec.text("server", "username");
         checks.run("transferToAServerOutsideTheListGivesNoImage", () -> {
-            try (RunningClient client = launch("refusals-transfer", pack, server)) {
+            try (RunningClient client = joined(first, "refusals-transfer", pack, server)) {
                 SmokeRun run = game(first, client);
-                run.join(player);
                 run.prepare(player);
                 run.warmUp();
                 new DirectCamera(spec, first, client.control()).change("a");
@@ -197,38 +196,35 @@ final class RefusalsRun {
     void menus(Transport transport) {
         String player = spec.text("server", "username");
         String run = "refusals-menus-" + Long.toString(System.currentTimeMillis(), 36);
-        try (RunningClient client = launch(run, null, null)) {
-            boolean listed = checks.run("serverListAfterADisconnectIsRefused", () -> {
-                game(transport, client).join(player);
-                transport.run(List.of("kick " + player));
-                awaitPhase(client, "disconnected");
-                disconnected(client, "menus-disconnected.png");
-                awaitScreen(client, "Multiplayer", () -> {
-                    if ("disconnected".equals(client.control().phase())) {
-                        client.control().inputUnlessLoading(keys("key.keyboard.tab", "key.keyboard.enter"));
-                    }
-                });
-                refusedOutsideAServer(client);
-            });
-            if (listed) {
-                checks.run("singleplayerIsRefused", () -> {
-                    client.control().input(keys("key.keyboard.escape"));
-                    awaitScreen(client, "Title");
-                    refusedOutsideAServer(client);
-                    client.control().input(keys("key.keyboard.enter"));
-                    awaitScreen(client, "Create New World");
-                    client.control().input(keys("key.keyboard.enter"));
-                    awaitShowing(client, "the singleplayer world", timeouts.join(), state ->
-                            "singleplayer".equals(client.control().phase())
-                                    && Boolean.TRUE.equals(state.get("inWorld")));
+        checks.run("menusClient", () -> {
+            try (RunningClient client = joined(transport, run, null, null)) {
+                boolean listed = checks.run("serverListAfterADisconnectIsRefused", () -> {
+                    transport.run(List.of("kick " + player));
+                    awaitPhase(client, "disconnected");
+                    disconnected(client, "menus-disconnected.png");
+                    awaitScreen(client, "Multiplayer", () -> {
+                        if ("disconnected".equals(client.control().phase())) {
+                            client.control().inputUnlessLoading(keys("key.keyboard.tab", "key.keyboard.enter"));
+                        }
+                    });
                     refusedOutsideAServer(client);
                 });
+                if (listed) {
+                    checks.run("singleplayerIsRefused", () -> {
+                        client.control().input(keys("key.keyboard.escape"));
+                        awaitScreen(client, "Title");
+                        refusedOutsideAServer(client);
+                        client.control().input(keys("key.keyboard.enter"));
+                        awaitScreen(client, "Create New World");
+                        client.control().input(keys("key.keyboard.enter"));
+                        awaitShowing(client, "the singleplayer world", timeouts.join(), state ->
+                                "singleplayer".equals(client.control().phase())
+                                        && Boolean.TRUE.equals(state.get("inWorld")));
+                        refusedOutsideAServer(client);
+                    });
+                }
             }
-        } catch (SmokeException e) {
-            checks.run("menusClient", () -> {
-                throw e;
-            });
-        }
+        });
     }
 
     private static List<Map<String, Object>> keys(String... keys) {
@@ -316,9 +312,8 @@ final class RefusalsRun {
     void withoutPack(Transport transport) {
         String player = spec.text("server", "username");
         checks.run("judgeFailsWithoutThePack", () -> {
-            try (RunningClient client = launch("refusals-nopack", null, null)) {
+            try (RunningClient client = joined(transport, "refusals-nopack", null, null)) {
                 SmokeRun run = game(transport, client);
-                run.join(player);
                 run.prepare(player);
                 DirectCamera camera = new DirectCamera(spec, transport, client.control());
                 try {
@@ -342,9 +337,11 @@ final class RefusalsRun {
     void elsewhere(Transport transport) {
         String player = spec.text("server", "username");
         checks.run("serverOutsideTheAllowListGivesNoImage", () -> {
-            try (RunningClient client = launch("refusals-elsewhere", null, ELSEWHERE)) {
-                awaitPhase(client, "play");
-                transport.awaitPlayer(player);
+            try (RunningClient client = stall.arrived(transport.joins(), player,
+                    () -> launch("refusals-elsewhere", null, ELSEWHERE), started -> {
+                        awaitPhase(started, "play", () -> transport.joins().requireNoStall(player));
+                        transport.awaitPlayer(player);
+                    })) {
                 ClientControl.Response hello = client.control().probe("GET", "/v1/hello", "", null, Map.of());
                 require(hello.status() == 200, "hello -> HTTP " + hello.status());
                 Map<String, Object> said = Json.object(Json.parse(hello.body()));
@@ -366,23 +363,43 @@ final class RefusalsRun {
 
     void declinedPack(Transport transport) {
         checks.run("declinedRequiredPackScreenIsCaptured", () -> {
-            try (RunningClient client = launch("refusals-declined", null, null)) {
-                Await.until("the client to decline the required pack and disconnect", timeouts.join(), () -> {
-                    alive(client);
-                    String phase = client.control().phase();
-                    if ("disconnected".equals(phase)) {
-                        return true;
-                    }
-                    if ("configuration".equals(phase) && client.control().state().get("screen") != null) {
-                        client.control().inputUnlessLoading(List.of(
-                                Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1),
-                                Map.of("type", "wait", "ticks", 5)));
-                    }
-                    return null;
-                });
+            try (RunningClient client = stall.arrived(transport.joins(), spec.text("server", "username"),
+                    () -> launch("refusals-declined", null, null), started -> decline(transport, started))) {
                 disconnected(client, "declined.png");
             }
         });
+    }
+
+    private void decline(Transport transport, RunningClient client) {
+        boolean[] asked = new boolean[1];
+        String[] last = {"never asked"};
+        try {
+            Await.until("the client to decline the required pack and disconnect", timeouts.join(), () -> {
+                alive(client);
+                String phase = client.control().phase();
+                last[0] = "phase " + phase + (asked[0] ? " after" : " without") + " the pack prompt";
+                transport.joins().requireNoStall(spec.text("server", "username"));
+                if (asked[0] && "disconnected".equals(phase)) {
+                    return true;
+                }
+                if ("configuration".equals(phase)
+                        && String.valueOf(client.control().state().get("screen")).contains(PairingRun.PACK_PROMPT)) {
+                    asked[0] = true;
+                    client.control().inputUnlessLoading(List.of(
+                            Map.of("type", "press", "key", "key.keyboard.escape", "ticks", 1),
+                            Map.of("type", "wait", "ticks", 5)));
+                }
+                return null;
+            });
+        } catch (Await.TimedOut e) {
+            throw new SmokeException(e.getMessage() + "; last seen " + last[0]);
+        }
+    }
+
+    private RunningClient joined(Transport transport, String run, Path enabled, String allowed) throws IOException {
+        String player = spec.text("server", "username");
+        return stall.arrived(transport.joins(), player, () -> launch(run, enabled, allowed),
+                client -> game(transport, client).join(player));
     }
 
     private RunningClient launch(String run, Path enabled, String allowed) {
@@ -394,8 +411,14 @@ final class RefusalsRun {
     }
 
     private void awaitPhase(RunningClient client, String phase) {
+        awaitPhase(client, phase, () -> {
+        });
+    }
+
+    private void awaitPhase(RunningClient client, String phase, Runnable meanwhile) {
         Await.until("the client to reach the phase " + phase, timeouts.join(), () -> {
             alive(client);
+            meanwhile.run();
             return phase.equals(client.control().phase()) ? true : null;
         });
     }

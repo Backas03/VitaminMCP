@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import moe.vitamin.minecraft.mcp.smoke.FakeWorld.Fault;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,6 +67,16 @@ class DiagnoseRunTest {
                 List.copyOf(checks.skipped().keySet()));
         assertEquals(1, world.client.quits);
         assertEquals(1, readOnlyServersStopped);
+    }
+
+    @Test
+    void startsTheGameOnceMoreWhenTheServerStallsItsJoin() throws IOException {
+        world.stallsNextStart = true;
+        Checks checks = diagnose();
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(2, world.client.quits);
+        assertEquals(Map.of("check", "client", "reason", ServerLines.stalls("MarkerClient")),
+                checks.notes().get(Stall.NOTE));
     }
 
     @ParameterizedTest

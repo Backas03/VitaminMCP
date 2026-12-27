@@ -76,7 +76,7 @@ final class LaunchRun {
     Runnable forget = this::forgetTraces;
     LongPredicate running = pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     Markers markers = this::markers;
-    private final LaunchCalls.Stall stall = new LaunchCalls.Stall(this::startedAgain);
+    private final Stall stall = Stall.noted(checks::running, checks::note);
     Consumer<List<String>> byHandUntilItEnds = more -> waitFor(byHand(more.toArray(String[]::new)));
     Checks.Body personsGame = this::survives;
     private long longestGoneMillis;
@@ -130,15 +130,10 @@ final class LaunchRun {
         standIn.set("username", player());
     }
 
-    private void startedAgain(String reason) {
-        System.out.println("::warning::" + checks.running() + ": started the game once more after "
-                + reason.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"));
-        checks.note("startedAgainAfterAStallInConfiguration", Map.of("check", checks.running(), "reason", reason));
-    }
-
     void starting(String name, Checks.Body body) {
         check(name, () -> {
             endLeftovers(name);
+            site.server().joins().forget(player());
             body.run();
         });
     }
@@ -276,7 +271,8 @@ final class LaunchRun {
     }
 
     private LaunchCalls calls(Mcp mcp) {
-        return new LaunchCalls(mcp, SESSION, System::nanoTime, stall);
+        return new LaunchCalls(mcp, SESSION, System::nanoTime, stall,
+                () -> site.server().joins().takeStall(player()));
     }
 
     private Mcp session() {

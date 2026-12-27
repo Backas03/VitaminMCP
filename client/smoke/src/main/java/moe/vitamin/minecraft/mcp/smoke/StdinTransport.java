@@ -29,6 +29,7 @@ final class StdinTransport implements Transport {
     private final Process process;
     private final Writer input;
     private final BlockingQueue<String> lines = new LinkedBlockingQueue<>();
+    private final Joins joins = new Joins();
     private int sequence;
 
     private StdinTransport(Process process, Path log) throws IOException {
@@ -43,6 +44,7 @@ final class StdinTransport implements Transport {
                     transcript.write(line);
                     transcript.write('\n');
                     transcript.flush();
+                    joins.read(line);
                     lines.add(line);
                 }
             } catch (IOException e) {
@@ -99,7 +101,16 @@ final class StdinTransport implements Transport {
 
     @Override
     public void awaitPlayer(String name) {
-        awaitPass("execute if entity @a[name=" + name + "]");
+        String command = "execute if entity @a[name=" + name + "]";
+        Await.until(command, REPLY, () -> {
+            joins.requireNoStall(name);
+            return passed(exchange(command)) ? true : null;
+        });
+    }
+
+    @Override
+    public Joins joins() {
+        return joins;
     }
 
     @Override

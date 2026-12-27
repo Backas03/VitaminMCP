@@ -39,6 +39,7 @@ final class FakeClient implements AutoCloseable {
     volatile boolean leaksWhenNotAllowed;
     volatile boolean servesWhenNotAllowed;
     static final String PACK_PROMPT = "This server requires the use of a custom resource pack.";
+    volatile String configurationScreen = PACK_PROMPT;
     volatile boolean serverless;
     volatile boolean harnessOpen;
     volatile long visit = 3;
@@ -54,6 +55,10 @@ final class FakeClient implements AutoCloseable {
     volatile boolean reportsHoveredSlot = true;
     volatile List<String> features = List.of("screenshot");
     volatile Runnable onInput = () -> {
+    };
+    volatile Checks.Body onQuit = () -> {
+    };
+    volatile Runnable onHello = () -> {
     };
     volatile java.util.function.BiFunction<String, String, ClientControl.Response> onAct;
     volatile java.util.function.Supplier<Boolean> control;
@@ -78,6 +83,7 @@ final class FakeClient implements AutoCloseable {
                 status = 403;
                 reply = error("origin_not_allowed");
             } else if (path.equals("/v1/hello")) {
+                onHello.run();
                 reply = hello();
             } else if (!allowed && !(path.equals("/v1/screenshot") && servesWhenNotAllowed)
                     && !(harnessOpen && path.startsWith("/harness/"))) {
@@ -100,6 +106,7 @@ final class FakeClient implements AutoCloseable {
                 delayStates();
             } else if (path.equals("/harness/quit")) {
                 quits++;
+                onQuit.run();
             } else if (path.equals("/v1/screenshot") && minimized) {
                 status = 409;
                 reply = error(refusal);
@@ -170,7 +177,7 @@ final class FakeClient implements AutoCloseable {
             state.put("hoveredSlot", hoveredSlot);
         }
         state.put("terrainReady", unreadyStates.getAndDecrement() <= 0 && terrainReady);
-        state.put("screen", phase.equals("configuration") ? PACK_PROMPT : screenTitle);
+        state.put("screen", phase.equals("configuration") ? configurationScreen : screenTitle);
         lastState = state;
         return state;
     }

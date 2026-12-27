@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 final class LaunchCalls {
 
@@ -26,32 +26,11 @@ final class LaunchCalls {
         }
     }
 
-    static final class Stall {
-
-        private static final Set<String> KEEP_ALIVE = Set.of("ServerboundKeepAlivePacket", "class_2827@");
-
-        private final Consumer<String> told;
-        private boolean met;
-
-        Stall(Consumer<String> told) {
-            this.told = told;
-        }
-
-        boolean startsAgain(String reason) {
-            if (met || !reason.contains("Pipeline has no outbound protocol configured")
-                    || KEEP_ALIVE.stream().noneMatch(reason::contains)) {
-                return false;
-            }
-            met = true;
-            told.accept(reason);
-            return true;
-        }
-    }
-
     private final Mcp mcp;
     private final String session;
     private final LongSupplier nanos;
     private final Stall stall;
+    private final Supplier<String> stalledOnTheServer;
     private long longestMillis;
     private final Map<String, Long> firstSeen = new LinkedHashMap<>();
 
@@ -61,11 +40,12 @@ final class LaunchCalls {
 
     LaunchCalls(Mcp mcp, String session, LongSupplier nanos) {
         this(mcp, session, nanos, new Stall(reason -> {
-        }));
+        }), () -> null);
     }
 
-    LaunchCalls(Mcp mcp, String session, LongSupplier nanos, Stall stall) {
+    LaunchCalls(Mcp mcp, String session, LongSupplier nanos, Stall stall, Supplier<String> stalledOnTheServer) {
         this.stall = stall;
+        this.stalledOnTheServer = stalledOnTheServer;
         this.mcp = mcp;
         this.session = session;
         this.nanos = nanos;
@@ -153,6 +133,10 @@ final class LaunchCalls {
     }
 
     private String reason(Answer answer) {
+        String line = stalledOnTheServer.get();
+        if (line != null) {
+            return line;
+        }
         Object client = answer.facts().get("client");
         if (client == null) {
             return "no reason, the answer names no client";

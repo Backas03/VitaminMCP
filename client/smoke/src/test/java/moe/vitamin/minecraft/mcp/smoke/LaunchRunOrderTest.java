@@ -51,6 +51,8 @@ class LaunchRunOrderTest {
     private boolean personStopped;
     private boolean unconfirmed;
     private boolean stalls;
+    private boolean stallsOnTheServer;
+    private final Joins joins = new Joins();
     private long lingerMillis;
     private Path log;
 
@@ -107,6 +109,11 @@ class LaunchRunOrderTest {
     }
 
     private final class Server implements Transport {
+        @Override
+        public Joins joins() {
+            return joins;
+        }
+
         @Override
         public void run(List<String> commands) {
             for (String command : commands) {
@@ -200,6 +207,9 @@ class LaunchRunOrderTest {
             }
             if (stalls && state.equals("joining")) {
                 stalls = false;
+                if (stallsOnTheServer) {
+                    joins.read(ServerLines.stalls(PLAYER));
+                }
                 return said("{\"status\":\"not_on_server\",\"client\":\"abc\"}");
             }
             if (state.equals("none") || state.equals("failed")) {
@@ -499,6 +509,30 @@ class LaunchRunOrderTest {
                 || warnings.getFirst().contains("serverIs"), warnings.getFirst());
         assertTrue(warnings.getFirst().contains("configured%0Acan't process packet ServerboundKeepAlivePacket 100%25"),
                 warnings.getFirst());
+    }
+
+    @Test
+    void startsTheGameOnceMoreAfterAStallThatTheServerLogged() {
+        stalls = true;
+        stallsOnTheServer = true;
+        LaunchRun run = run();
+
+        run.ends();
+
+        assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
+        assertEquals(ServerLines.stalls(PLAYER), Json.at(run.checks().notes().get(Stall.NOTE), "reason"));
+    }
+
+    @Test
+    void aStallLoggedBeforeACheckIsNotTheReasonOfItsGame() {
+        stalls = true;
+        joins.read(ServerLines.stalls(PLAYER));
+        LaunchRun run = run();
+
+        run.ends();
+
+        String reason = String.valueOf(Json.at(run.checks().notes().get(Stall.NOTE), "reason"));
+        assertTrue(reason.contains("ServerboundKeepAlivePacket"), reason);
     }
 
     @Test

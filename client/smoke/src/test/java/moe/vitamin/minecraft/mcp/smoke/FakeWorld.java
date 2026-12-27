@@ -144,6 +144,7 @@ final class FakeWorld implements Mcp, Launcher {
     };
     private String asked;
     private FakeTransport where = first;
+    boolean stallsNextStart;
     private String disconnect;
     private int files;
 
@@ -184,6 +185,10 @@ final class FakeWorld implements Mcp, Launcher {
 
     @Override
     public RunningClient start(Launch launch) {
+        if (stallsNextStart) {
+            stallsNextStart = false;
+            first.joins.read(ServerLines.stalls(launch.username()));
+        }
         return client.running();
     }
 

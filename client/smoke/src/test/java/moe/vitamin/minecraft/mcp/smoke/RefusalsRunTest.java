@@ -8,9 +8,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class RefusalsRunTest {
 
@@ -20,6 +23,7 @@ class RefusalsRunTest {
     private final FakeTransport transport = new FakeTransport();
     private final List<FakeClient> clients = new ArrayList<>();
     private final List<Launch> launches = new ArrayList<>();
+    private final List<Integer> stallingStarts = new ArrayList<>();
     private FakeDesktop desktop;
     private boolean packIgnored;
     private boolean ignoresToken;
@@ -29,6 +33,8 @@ class RefusalsRunTest {
     private boolean pauses;
     private boolean kickWorks = true;
     private boolean declineWorks = true;
+    private boolean leavesBeforeThePrompt;
+    private boolean stallIsLoggedLate;
     private ClientControl.Response declineRefusal;
     private final FakeTransport target = new FakeTransport();
     private boolean transferWorks = true;
@@ -61,6 +67,26 @@ class RefusalsRunTest {
             started[0] = client;
             clients.add(client);
             launches.add(launch);
+            if (stallingStarts.contains(launches.size())) {
+                client.phase = "disconnected";
+                client.inWorld = false;
+                if (stallIsLoggedLate) {
+                    java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+                    client.phase = "configuration";
+                    client.configurationScreen = "Connecting to the server...";
+                    client.onHello = () -> {
+                        int times = asked.incrementAndGet();
+                        if (times == 2) {
+                            client.phase = "disconnected";
+                        } else if (times == 3) {
+                            transport.joins.read(ServerLines.stalls(launch.username()));
+                        }
+                    };
+                } else {
+                    transport.joins.read(ServerLines.stalls(launch.username()));
+                }
+                return client.running();
+            }
             client.ignoresToken = ignoresToken;
             client.ignoresOrigin = ignoresOrigin;
             client.harnessOpen = true;
@@ -68,7 +94,7 @@ class RefusalsRunTest {
             client.allowed = launch.allowed() == null || launch.allowed().equals("127.0.0.1:25565")
                     || ignoresAllowList;
             if (launch.run().equals("refusals-declined")) {
-                client.phase = "configuration";
+                client.phase = leavesBeforeThePrompt ? "disconnected" : "configuration";
                 client.onInput = () -> client.phase = declineWorks ? "disconnected" : "configuration";
                 java.util.concurrent.atomic.AtomicBoolean refused = new java.util.concurrent.atomic.AtomicBoolean();
                 client.inputRefusal = () -> refused.getAndSet(true) ? null : declineRefusal;
@@ -162,8 +188,40 @@ class RefusalsRunTest {
         Checks checks = refusals();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(0, checks.exitCode());
-        assertEquals(12, checks.results().size(), checks.results().toString());
+        assertEquals(13, checks.results().size(), checks.results().toString());
         assertTrue(desktop.closed);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ALLOWED,allowedClient", "WITHOUT_PACK,judgeFailsWithoutThePack",
+            "ELSEWHERE,serverOutsideTheAllowListGivesNoImage", "DECLINED,declinedRequiredPackScreenIsCaptured",
+            "TRANSFER,transferToAServerOutsideTheListGivesNoImage", "MENUS,menusClient"})
+    void startsTheGameOnceMoreWhenTheServerStallsItsJoin(Part part, String check) {
+        stallingStarts.add(1);
+        Checks checks = refusals(part);
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(2, launches.size());
+        assertEquals(launches.getFirst(), launches.getLast());
+        assertEquals(List.of(1, 1), clients.stream().map(client -> client.quits).toList());
+        assertEquals(Map.of("check", check, "reason", ServerLines.stalls("MarkerClient")),
+                checks.notes().get(Stall.NOTE));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ALLOWED,allowedClient", "ELSEWHERE,serverOutsideTheAllowListGivesNoImage",
+            "DECLINED,declinedRequiredPackScreenIsCaptured", "MENUS,menusClient"})
+    void failsWhenTheServerStallsTheJoinOfTheSecondGameToo(Part part, String check) {
+        stallingStarts.addAll(List.of(1, 2));
+        assertOnlyFailure(part, check);
+        assertEquals(2, launches.size());
+    }
+
+    @Test
+    void startsAGameOnceMoreOnlyOnceInAllItsChecks() {
+        stallingStarts.addAll(List.of(1, 3));
+        Checks checks = refusals(Part.ALLOWED, Part.WITHOUT_PACK);
+        assertEquals(List.of("judgeFailsWithoutThePack"), checks.failed(), checks.results().toString());
+        assertEquals(3, launches.size());
     }
 
     @Test
@@ -302,6 +360,26 @@ class RefusalsRunTest {
         declineRefusal = new ClientControl.Response(409,
                 "{\"error\":\"input_ignored\",\"message\":\"The game does not hold the mouse.\"}");
         assertOnlyFailure(Part.DECLINED, "declinedRequiredPackScreenIsCaptured");
+    }
+
+    @Test
+    void failsWhenTheGameLeavesBeforeItIsAskedForThePack() {
+        patient = Duration.ofSeconds(2);
+        leavesBeforeThePrompt = true;
+        Checks checks = refusals(Part.DECLINED);
+        assertEquals(List.of("declinedRequiredPackScreenIsCaptured"), checks.failed());
+        assertTrue(checks.results().toString().contains("last seen phase disconnected without the pack prompt"),
+                checks.results().toString());
+    }
+
+    @Test
+    void doesNotTakeAStallForADeclineWhenTheGameKnowsOfItFirst() {
+        stallingStarts.add(1);
+        stallIsLoggedLate = true;
+        Checks checks = refusals(Part.DECLINED);
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(2, launches.size());
+        assertEquals(ServerLines.stalls("MarkerClient"), Json.at(checks.notes().get(Stall.NOTE), "reason"));
     }
 
     @Test

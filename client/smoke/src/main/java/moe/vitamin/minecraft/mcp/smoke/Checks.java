@@ -24,6 +24,7 @@ final class Checks {
     }
 
     boolean run(String name, Body body) {
+        String outer = running;
         running = name;
         try {
             body.run();
@@ -35,6 +36,8 @@ final class Checks {
             failed.add(name);
             System.out.println("smoke: " + name + ": " + e.getMessage());
             return false;
+        } finally {
+            running = outer;
         }
     }
 

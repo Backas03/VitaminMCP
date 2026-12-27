@@ -4,10 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -72,6 +76,35 @@ class SmokeMainTest {
         assertEquals("fake renderer", Json.at(Json.parse(Files.readString(out.resolve("smoke.json"))), "renderer"));
         assertEquals(0L, Json.at(Json.parse(Files.readString(out.resolve("judge.json"))), "exitCode"));
         assertTrue(Files.readString(out.resolve("server.log")).contains("Stopping the server"));
+    }
+
+    @Test
+    void joinsWithASecondGameAndSaysSoWhenTheServerStalledTheFirst() throws IOException {
+        Path out = directory.resolve("out");
+        Files.writeString(Files.createDirectories(directory.resolve("server")).resolve("says.txt"),
+                ServerLines.stalls("MarkerClient") + "\n");
+        PrintStream before = System.out;
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        try (FakeClient first = new FakeClient(number -> Screens.titleScreen());
+                FakeClient second = new FakeClient(number -> Screens.normal(shownBy(out.resolve("server.log"))))) {
+            first.inWorld = false;
+            first.phase = "disconnected";
+            first.onQuit = () -> second.announce(out.resolve("home"));
+            first.announce(out.resolve("home"));
+            System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+            assertEquals(0, SmokeMain.smoke(spec, Settings.from(spec, properties(out)::get)));
+            assertEquals(List.of(1, 1), List.of(first.quits, second.quits));
+        } finally {
+            System.setOut(before);
+        }
+        Object report = Json.parse(Files.readString(out.resolve("smoke.json")));
+        assertEquals(Map.of("check", "capture", "reason", ServerLines.stalls("MarkerClient")),
+                Json.at(report, Stall.NOTE));
+        assertEquals("fake renderer", Json.at(report, "renderer"));
+        assertEquals(List.of("::warning::capture: started the game once more after "
+                        + ServerLines.stalls("MarkerClient")),
+                printed.toString(StandardCharsets.UTF_8).lines()
+                        .filter(line -> line.startsWith("::warning::")).toList());
     }
 
     @Test

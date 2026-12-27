@@ -53,6 +53,17 @@ class TransportTest {
     }
 
     @Test
+    void stdinStopsWaitingForAPlayerWhoseJoinTheServerStalled() throws IOException {
+        Files.writeString(directory.resolve("says.txt"), ServerLines.stalls("Stalled") + "\n");
+        try (StdinTransport transport = stdin()) {
+            transport.run(List.of("weather clear"));
+            transport.awaitPlayer("MarkerClient");
+            JoinStalled stalled = assertThrows(JoinStalled.class, () -> transport.awaitPlayer("Stalled"));
+            assertEquals(ServerLines.stalls("Stalled"), stalled.line());
+        }
+    }
+
+    @Test
     void stdinSaysWhereAPlayerIs() throws IOException {
         try (StdinTransport transport = stdin()) {
             assertTrue(transport.whereIs("Mover").contains("[-5.5d, 204.0d, 4.5d]"));

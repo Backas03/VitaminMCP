@@ -32,6 +32,28 @@ class ActRunTest extends ActRunFixture {
     }
 
     @Test
+    void startsTheGameOnceMoreWhenTheServerStallsItsJoin() {
+        game.stallingStarts.add(1);
+
+        Checks checks = act(new ActRun.Plan(false, false, "1.21.8"));
+
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(List.of("act", "act"), game.started);
+        assertEquals(Map.of("check", "client", "reason", ServerLines.stalls("MarkerClient")),
+                checks.notes().get(Stall.NOTE));
+    }
+
+    @Test
+    void failsWhenTheServerStallsTheJoinOfTheSecondGameToo() {
+        game.stallingStarts.addAll(List.of(1, 2));
+
+        Checks checks = act(new ActRun.Plan(false, false, "1.21.8"));
+
+        assertEquals(List.of("client"), checks.failed(), checks.results().toString());
+        assertEquals(List.of("act", "act"), game.started);
+    }
+
+    @Test
     void aGameThatDrawsSlowlyIsNotTakenForOneWithAScreenOpen() {
         game.client.statesBehindAnInput = 3;
 

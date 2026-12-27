@@ -19,6 +19,12 @@ class FakeTransport implements Transport {
     final Map<String, Duration> waited = new LinkedHashMap<>();
     String position = "unknown";
     java.util.function.Supplier<String> whereabouts = () -> position;
+    final Joins joins = new Joins();
+
+    @Override
+    public Joins joins() {
+        return joins;
+    }
 
     @Override
     public void run(List<String> commands) {
@@ -34,6 +40,7 @@ class FakeTransport implements Transport {
     @Override
     public void awaitPlayer(String name) {
         log.add("await player " + name);
+        joins.requireNoStall(name);
     }
 
     @Override

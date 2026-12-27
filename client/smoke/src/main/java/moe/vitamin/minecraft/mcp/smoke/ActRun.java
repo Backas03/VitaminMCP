@@ -44,6 +44,7 @@ final class ActRun {
     private final SmokeRun.Timeouts timeouts;
     private final Scene.Patience patience;
     private final Checks checks = new Checks();
+    private final Stall stall = Stall.noted(checks::running, checks::note);
     private final String nonce = UUID.randomUUID().toString().substring(0, 8);
 
     ActRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path marker,
@@ -72,9 +73,8 @@ final class ActRun {
         checks.note("full", plan.full());
         checks.note("humanInput", plan.full() && plan.linux());
         checks.run("client", () -> {
-            try (RunningClient client = start(CLIENT, first, Map.of());
+            try (RunningClient client = arrived(CLIENT, first, Map.of());
                     Mcp mcp = servers.get()) {
-                arrive(first, client);
                 ActStage stage = stage(first, serverLog, client, mcp, CLIENT);
                 ActChecks act = new ActChecks(stage, nonce);
                 ActHumanChecks human = new ActHumanChecks(stage, act, hands, shortestLockout);
@@ -194,9 +194,8 @@ final class ActRun {
     }
 
     private void rebound(DiagnoseRun.Site first, Path serverLog) throws IOException {
-        try (RunningClient client = start(REBOUND, first, REBOUND_KEYS);
+        try (RunningClient client = arrived(REBOUND, first, REBOUND_KEYS);
                 Mcp mcp = servers.get()) {
-            arrive(first, client);
             ActStage stage = stage(first, serverLog, client, mcp, REBOUND);
             requireRebound(stage);
             ActChecks act = new ActChecks(stage, nonce);
@@ -224,6 +223,11 @@ final class ActRun {
 
     private static Map<String, Object> press(String key) {
         return Map.of("type", "press", "key", key, "ticks", 1);
+    }
+
+    private RunningClient arrived(String run, DiagnoseRun.Site site, Map<String, String> keys) throws IOException {
+        return stall.arrived(site.server().joins(), spec.text("server", "username"),
+                () -> start(run, site, keys), client -> arrive(site, client));
     }
 
     private RunningClient start(String run, DiagnoseRun.Site site, Map<String, String> keys) {

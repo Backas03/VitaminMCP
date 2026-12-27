@@ -33,6 +33,7 @@ final class DiagnoseRun {
     private final Scene.Patience patience;
     private final String mc;
     private final Checks checks = new Checks();
+    private final Stall stall = Stall.noted(checks::running, checks::note);
     private final String nonce = UUID.randomUUID().toString().substring(0, 8);
     private final String secret = "ticket" + UUID.randomUUID().toString().replace("-", "");
 
@@ -55,11 +56,12 @@ final class DiagnoseRun {
 
     void run(Site first, PackHost host, int closedPort, ReadOnlyServer readOnly) {
         checks.run("client", () -> {
-            try (RunningClient client = launcher.start(new Launch("diagnose", spec.text("server", "username"),
-                            "127.0.0.1:" + first.gamePort(), marker, null));
+            try (RunningClient client = stall.arrived(first.server().joins(), spec.text("server", "username"),
+                            () -> launcher.start(new Launch("diagnose", spec.text("server", "username"),
+                                    "127.0.0.1:" + first.gamePort(), marker, null)),
+                            started -> arrive(first, started));
                     Overheard mcp = new Overheard(servers.get())) {
-                SmokeRun game = arrive(first, client);
-                game.warmUp();
+                game(first, client).warmUp();
                 checks.run("helloListsWhatTheModCanDo", () -> {
                     Object features = client.control().hello().get("features");
                     require(Json.array(features).containsAll(FEATURES),
@@ -141,13 +143,16 @@ final class DiagnoseRun {
         checks.run("kickReasonIsReported", scenarios::kickReason);
     }
 
-    private SmokeRun arrive(Site site, RunningClient client) throws IOException {
+    private void arrive(Site site, RunningClient client) throws IOException {
         String player = spec.text("server", "username");
         site.server().awaitPlayer(player);
-        SmokeRun game = new SmokeRun(spec, site.server(), client.control(), out, client::alive, timeouts);
+        SmokeRun game = game(site, client);
         game.join(player);
         game.prepare(player);
-        return game;
+    }
+
+    private SmokeRun game(Site site, RunningClient client) {
+        return new SmokeRun(spec, site.server(), client.control(), out, client::alive, timeouts);
     }
 
     private Scene scene(Site site, RunningClient client, Mcp mcp, boolean readOnly) {

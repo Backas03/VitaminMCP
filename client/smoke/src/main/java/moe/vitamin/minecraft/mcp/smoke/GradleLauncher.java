@@ -17,6 +17,7 @@ final class GradleLauncher implements Launcher {
     private final Settings settings;
     private final Duration start;
     private final Set<String> known = new HashSet<>();
+    private final Set<String> logs = new HashSet<>();
 
     private final Path onPath;
 
@@ -80,10 +81,14 @@ final class GradleLauncher implements Launcher {
         }
     }
 
+    String log(Launch launch) {
+        String name = launch.run() == null ? "client" : "client-" + launch.run();
+        return name + (logs.add(name) ? ".log" : "-again.log");
+    }
+
     private Process run(Launch launch) {
         boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
-        String log = launch.run() == null ? "client.log" : "client-" + launch.run() + ".log";
-        File output = settings.out().resolve(log).toFile();
+        File output = settings.out().resolve(log(launch)).toFile();
         Path directory = settings.clientDirectory();
         ProcessBuilder builder = new ProcessBuilder(command(settings, launch, windows))
                 .directory(directory.toFile())

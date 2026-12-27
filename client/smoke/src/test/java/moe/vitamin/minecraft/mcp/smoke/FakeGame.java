@@ -76,6 +76,8 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     }
 
     final Set<Fault> faults = EnumSet.noneOf(Fault.class);
+    final Joins joins = new Joins();
+    final List<Integer> stallingStarts = new ArrayList<>();
     final FakeDesktop desktop;
     final FakeClient client;
     final Path out;
@@ -171,6 +173,9 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     @Override
     public RunningClient start(Launch launch) {
         started.add(launch.run());
+        if (stallingStarts.contains(started.size())) {
+            joins.read(ServerLines.stalls(launch.username()));
+        }
         rebound = !launch.options().isEmpty() && !has(Fault.KEYS_ARE_NOT_REBOUND);
         screen = null;
         readOnly = false;
@@ -761,7 +766,13 @@ final class FakeGame implements Mcp, Launcher, Transport, Hands {
     }
 
     @Override
+    public Joins joins() {
+        return joins;
+    }
+
+    @Override
     public void awaitPlayer(String name) {
+        joins.requireNoStall(name);
     }
 
     @Override

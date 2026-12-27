@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -144,6 +145,36 @@ class SmokeRunTest {
             SmokeException failure = assertThrows(SmokeException.class, () -> run.run(2));
             assertTrue(failure.getMessage().contains("to be in the world"), failure.getMessage());
         }
+    }
+
+    private SmokeException neverJoins(Duration within) throws IOException {
+        try (FakeClient client = new FakeClient(number -> Screens.titleScreen());
+                ClientControl control = client.control()) {
+            client.inWorld = false;
+            client.phase = "disconnected";
+            SmokeRun run = new SmokeRun(spec, transport, control, out, () -> true,
+                    new SmokeRun.Timeouts(Duration.ofSeconds(5), within, Duration.ofSeconds(2)));
+            return assertThrows(SmokeException.class, () -> run.run(2));
+        }
+    }
+
+    @Test
+    void stopsWaitingAtOnceWhenTheServerStalledTheJoin() throws IOException {
+        transport.joins.read(ServerLines.stalls("MarkerClient"));
+        SmokeException failure = neverJoins(Duration.ofHours(1));
+        assertEquals(ServerLines.stalls("MarkerClient"),
+                assertInstanceOf(JoinStalled.class, failure).line());
+    }
+
+    @Test
+    void waitsAsBeforeWhenTheServerLostThePlayerOtherwise() throws IOException {
+        transport.joins.read(ServerLines.lost("MarkerClient", "Timed out"));
+        transport.joins.read(ServerLines.stalls("Another"));
+        transport.joins.read(ServerLines.arrives("MarkerClient"));
+        transport.joins.read(ServerLines.stalls("MarkerClient"));
+        SmokeException failure = neverJoins(Duration.ofMillis(300));
+        assertInstanceOf(Await.TimedOut.class, failure);
+        assertTrue(failure.getMessage().contains("to be in the world"), failure.getMessage());
     }
 
     @Test

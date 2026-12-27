@@ -25,6 +25,10 @@ interface Transport extends AutoCloseable {
         return "not known over this transport";
     }
 
+    default Joins joins() {
+        return new Joins();
+    }
+
     @Override
     void close();
 

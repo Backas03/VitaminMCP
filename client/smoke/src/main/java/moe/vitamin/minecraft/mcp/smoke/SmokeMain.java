@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -69,38 +70,44 @@ final class SmokeMain {
                         "server.log", List.of(), false)
                 : transport(spec, settings)) {
             Map<String, Object> report = new LinkedHashMap<>();
-            SmokeRun run = null;
-            RunningClient client = null;
-            Mcp mcp = null;
-            try {
-                client = launcher.start(new Launch(
-                        null, null, settings.server(), settings.pack(), null));
-                RunningClient launched = client;
-                Camera camera;
-                if (attach) {
-                    mcp = mcpServer(settings);
-                    camera = attached(spec, settings, mcp, client, report, LISTED_WITHIN);
-                } else {
-                    camera = new DirectCamera(spec, transport, client.control());
-                }
-                run = new SmokeRun(spec, transport, client.control(), camera, settings.out(),
-                        launched::alive, TIMEOUTS);
-                run.report().putAll(report);
-                if (settings.check() == Settings.Check.CONTROL) {
-                    return controlled(spec, settings, transport, run, client);
-                }
-                SmokeRun.Stage stage = settings.check() == Settings.Check.CAPTURE
-                        ? new TerrainChurn(transport, client.control(), run.report(), TerrainChurn.READY_WITHIN,
-                                run::warmUpAgain)
-                        : new SmokeRun.Stage() {
-                        };
-                return judged(settings, run.run(settings.shots(), stage));
-            } finally {
-                if (mcp != null) {
-                    mcp.close();
-                }
-                finish(settings, client, run == null ? report : run.report());
+            Stall stall = Stall.noted(() -> settings.check().name().toLowerCase(Locale.ROOT), report::put);
+            return stall.joining(() -> pictures(spec, settings, transport, launcher, report));
+        }
+    }
+
+    private static int pictures(Spec spec, Settings settings, Transport transport, Launcher launcher,
+            Map<String, Object> report) throws IOException {
+        SmokeRun run = null;
+        RunningClient client = null;
+        Mcp mcp = null;
+        try {
+            client = launcher.start(new Launch(
+                    null, null, settings.server(), settings.pack(), null));
+            RunningClient launched = client;
+            Camera camera;
+            if (settings.check() == Settings.Check.ATTACH) {
+                mcp = mcpServer(settings);
+                camera = attached(spec, settings, mcp, client, report, LISTED_WITHIN);
+            } else {
+                camera = new DirectCamera(spec, transport, client.control());
             }
+            run = new SmokeRun(spec, transport, client.control(), camera, settings.out(),
+                    launched::alive, TIMEOUTS);
+            run.report().putAll(report);
+            if (settings.check() == Settings.Check.CONTROL) {
+                return controlled(spec, settings, transport, run, client);
+            }
+            SmokeRun.Stage stage = settings.check() == Settings.Check.CAPTURE
+                    ? new TerrainChurn(transport, client.control(), run.report(), TerrainChurn.READY_WITHIN,
+                            run::warmUpAgain)
+                    : new SmokeRun.Stage() {
+                    };
+            return judged(settings, run.run(settings.shots(), stage));
+        } finally {
+            if (mcp != null) {
+                mcp.close();
+            }
+            finish(settings, client, run == null ? report : run.report());
         }
     }
 
@@ -414,9 +421,11 @@ final class SmokeMain {
         if (client != null && client.process() != null) {
             report.put("memory", ProcessMemory.of(client.process().toHandle()));
         }
-        if (client != null) {
+        if (client != null || report.containsKey(Stall.NOTE)) {
             report.put("mc", settings.mc());
             write(settings, report);
+        }
+        if (client != null) {
             client.close();
         }
     }

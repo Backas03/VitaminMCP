@@ -96,7 +96,10 @@ final class SmokeRun {
             alive();
             return client.hello();
         });
-        Map<String, Object> state = Await.until("the client to be in the world", timeouts.join(), this::ready);
+        Map<String, Object> state = Await.until("the client to be in the world", timeouts.join(), () -> {
+            transport.joins().requireNoStall(username);
+            return ready();
+        });
         report.put("renderer", state.get("renderer"));
         transport.awaitPlayer(username);
     }

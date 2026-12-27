@@ -27,7 +27,7 @@ final class PairingRun {
     static final String DIRECT = "PairingDirect";
     static final String PROMPTED = "PairingPrompt";
     static final String TRANSFERRED = "PairingTransfer";
-    private static final String PACK_PROMPT = "requires the use of a custom resource pack";
+    static final String PACK_PROMPT = "requires the use of a custom resource pack";
 
     private static final long PAUSE_MILLIS = 50;
     private static final String RESPAWN_AT = "32 -60 32";
@@ -44,6 +44,7 @@ final class PairingRun {
     private final Scene.Patience patience;
     private final String mc;
     private final Checks checks = new Checks();
+    private final Stall stall = Stall.noted(checks::running, checks::note);
     private int unsettledRetries;
     private final List<Object> switchAnswers = new ArrayList<>();
 
@@ -69,11 +70,9 @@ final class PairingRun {
     void run(Backend first, Backend second, Backend packed, int proxyPort, Runnable stopProxy) {
         checks.note("unsettledRetries", unsettledRetries);
         checks.run("pairing", () -> {
-            try (RunningClient moving = launcher.start(new Launch(
+            try (RunningClient moving = arrived(first, new Launch(
                     "pairing-proxy", BEHIND_PROXY, "127.0.0.1:" + proxyPort, pack, null))) {
-                SmokeRun movingGame = game(first, moving);
-                movingGame.join(BEHIND_PROXY);
-                show(first, BEHIND_PROXY, movingGame);
+                show(first, BEHIND_PROXY, game(first, moving));
                 RunningClient[] direct = new RunningClient[1];
                 try {
                     try (Mcp mcp = servers.get()) {
@@ -90,11 +89,9 @@ final class PairingRun {
                             paired(mcp, second, moving, "uuid", "play", "proxy-second");
                             noClient(mcp, first);
                         });
-                        direct[0] = launcher.start(new Launch(
+                        direct[0] = arrived(first, new Launch(
                                 "pairing-direct", DIRECT, "localhost:" + first.gamePort(), pack, null));
-                        SmokeRun directGame = game(first, direct[0]);
-                        directGame.join(DIRECT);
-                        show(first, DIRECT, directGame);
+                        show(first, DIRECT, game(first, direct[0]));
                         checks.run("twoServersTwoClients", () -> {
                             paired(mcp, first, direct[0], "uuid", "play", "two-first");
                             paired(mcp, second, moving, "uuid", "play", "two-second");
@@ -194,11 +191,9 @@ final class PairingRun {
     }
 
     private void packBehindTheProxy(Mcp mcp, Backend home, Backend packed, int proxyPort) throws IOException {
-        try (RunningClient client = launcher.start(new Launch(
+        try (RunningClient client = arrived(home, new Launch(
                 "pairing-pack-proxy", PROMPTED, "127.0.0.1:" + proxyPort, pack, null))) {
-            SmokeRun game = game(home, client);
-            game.join(PROMPTED);
-            show(home, PROMPTED, game);
+            show(home, PROMPTED, game(home, client));
             paired(mcp, home, client, "uuid", "play", null);
             switchServer(client, packed);
             awaitPackPrompt(client);
@@ -207,12 +202,10 @@ final class PairingRun {
     }
 
     private void packAfterATransfer(Backend home, Backend packed) throws IOException {
-        try (RunningClient client = launcher.start(new Launch(
+        try (RunningClient client = arrived(home, new Launch(
                 "pairing-transfer", TRANSFERRED, "localhost:" + home.gamePort(), pack, null));
                 Mcp mcp = servers.get()) {
-            SmokeRun game = game(home, client);
-            game.join(TRANSFERRED);
-            show(home, TRANSFERRED, game);
+            show(home, TRANSFERRED, game(home, client));
             open(mcp, home, packed);
             paired(mcp, home, client, "uuid", "play", null);
             home.transport().run(List.of("transfer localhost " + packed.gamePort() + " " + TRANSFERRED));
@@ -487,6 +480,11 @@ final class PairingRun {
         } catch (IOException e) {
             throw new SmokeException("unreadable capture " + file + ": " + e);
         }
+    }
+
+    private RunningClient arrived(Backend backend, Launch launch) throws IOException {
+        return stall.arrived(backend.transport().joins(), launch.username(), () -> launcher.start(launch),
+                client -> game(backend, client).join(launch.username()));
     }
 
     private SmokeRun game(Backend backend, RunningClient client) {

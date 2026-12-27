@@ -67,6 +67,17 @@ class HandshakesTest {
     }
 
     @Test
+    void keepsTheLogOfAGameThatIsStartedOnceMore() {
+        Settings settings = Settings.from(Screens.spec(), java.util.Map.of("mc", "1.21.8", "commands", "stdin",
+                "marker.out", home.toString(), "server.jar", "s.jar", "server.dir", "d")::get);
+        GradleLauncher launcher = new GradleLauncher(settings, Duration.ofSeconds(1));
+        Launch unnamed = new Launch(null, null, "127.0.0.1:1", null, null);
+        Launch named = new Launch("act", "Name", "127.0.0.1:1", null, null);
+        assertEquals(java.util.List.of("client.log", "client-again.log", "client-act.log", "client-act-again.log"),
+                java.util.stream.Stream.of(unnamed, unnamed, named, named).map(launcher::log).toList());
+    }
+
+    @Test
     void runsTheClientOnTheJavaItWasGivenWhateverTheUsersGradleSettingsSay() {
         Spec spec = Screens.spec();
         java.util.Map<String, String> given = new java.util.HashMap<>(java.util.Map.of(

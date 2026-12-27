@@ -20,7 +20,8 @@ class LaunchCallsTest {
     private Duration perCall = Duration.ofSeconds(1);
     private final List<Map<String, Object>> asked = new ArrayList<>();
     private final List<String> started = new ArrayList<>();
-    private final LaunchCalls.Stall stall = new LaunchCalls.Stall(started::add);
+    private final Stall stall = new Stall(started::add);
+    private String stalledOnTheServer;
     private static final String STALL = "Internal Exception: io.netty.handler.codec.EncoderException: Pipeline has no "
             + "outbound protocol configured, can't process packet ServerboundKeepAlivePacket@1";
 
@@ -108,7 +109,15 @@ class LaunchCallsTest {
         assertThrows(SmokeException.class, () -> calls.until("ready", Duration.ofSeconds(2)));
     }
 
-    private final LaunchCalls stalling = new LaunchCalls(mcp, "marker", now::get, stall);
+    private final LaunchCalls stalling = stalling();
+
+    private LaunchCalls stalling() {
+        return new LaunchCalls(mcp, "marker", now::get, stall, () -> {
+            String line = stalledOnTheServer;
+            stalledOnTheServer = null;
+            return line;
+        });
+    }
 
     private void leftTheServer(String reason) {
         replies.add(new Mcp.Reply(false, "{\"status\":\"not_on_server\",\"client\":\"abc\"}", List.of()));
@@ -155,9 +164,42 @@ class LaunchCallsTest {
         leftTheServer(STALL);
 
         SmokeException failed = assertThrows(SmokeException.class,
-                () -> new LaunchCalls(mcp, "marker", now::get, stall).until("ready", Duration.ofMinutes(1)));
+                () -> stalling().until("ready", Duration.ofMinutes(1)));
         assertTrue(failed.getMessage().contains("ServerboundKeepAlivePacket"), failed.getMessage());
         assertEquals(1, started.size());
+    }
+
+    @Test
+    void startsOnceMoreAfterTheStallThatOnlyTheServerKnows() {
+        stalledOnTheServer = ServerLines.stalls("MarkerClient");
+        answers("joining", "not_on_server", "stopped", "ready");
+
+        assertEquals("ready", stalling.until("ready", Duration.ofMinutes(1)).status());
+        assertEquals(List.of(ServerLines.stalls("MarkerClient")), started);
+    }
+
+    @Test
+    void failsAtAStallOfTheGameAfterOneOfTheServer() {
+        stalledOnTheServer = ServerLines.stalls("MarkerClient");
+        answers("not_on_server", "stopped");
+        leftTheServer(STALL);
+
+        assertThrows(SmokeException.class, () -> stalling.until("ready", Duration.ofMinutes(1)));
+        assertEquals(List.of(ServerLines.stalls("MarkerClient")), started);
+    }
+
+    @Test
+    void failsAtAStallOfTheServerAfterOneOfTheGameAndNamesTheLine() {
+        leftTheServer(STALL);
+        answers("stopped", "ready");
+        stalling.until("ready", Duration.ofMinutes(1));
+        stalledOnTheServer = ServerLines.stalls("MarkerClient");
+        answers("not_on_server");
+
+        SmokeException failed = assertThrows(SmokeException.class,
+                () -> stalling.until("ready", Duration.ofMinutes(1)));
+        assertTrue(failed.getMessage().contains(ServerLines.stalls("MarkerClient")), failed.getMessage());
+        assertEquals(List.of(STALL), started);
     }
 
     @Test

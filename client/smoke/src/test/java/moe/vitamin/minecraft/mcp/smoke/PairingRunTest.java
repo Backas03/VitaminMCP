@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class PairingRunTest {
 
@@ -27,6 +29,8 @@ class PairingRunTest {
     private final Map<String, String> where = new HashMap<>();
     private final Map<String, FakeClient> clients = new HashMap<>();
     private final List<FakeMcp> opened = new ArrayList<>();
+    private final List<String> stalling = new ArrayList<>();
+    private final List<FakeClient> stalled = new ArrayList<>();
     private boolean follows = true;
     private boolean pairsKickedByAddress = true;
     private boolean guesses;
@@ -53,6 +57,7 @@ class PairingRunTest {
     @AfterEach
     void stop() {
         clients.values().forEach(FakeClient::close);
+        stalled.forEach(FakeClient::close);
     }
 
     private final CountDownLatch sent = new CountDownLatch(1);
@@ -103,6 +108,12 @@ class PairingRunTest {
     private RunningClient start(Launch launch) {
         try {
             FakeClient client = new FakeClient(number -> Screens.titleScreen());
+            if (stalling.remove(launch.username())) {
+                stalled.add(client);
+                client.inWorld = false;
+                transports.get("a").joins.read(ServerLines.stalls(launch.username()));
+                return client.running();
+            }
             if (launch.username().equals(PairingRun.BEHIND_PROXY)) {
                 client.control = this::control;
                 client.onAct = this::act;
@@ -257,6 +268,27 @@ class PairingRunTest {
             assertTrue((int) answers.get("callsDuringTheMove") > 0, answers.toString());
             assertTrue(answers.get("answersInOrder").toString().contains("no_client"), answers.toString());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({PairingRun.BEHIND_PROXY + ",pairing", PairingRun.DIRECT + ",pairing",
+            PairingRun.PROMPTED + ",packScreenBehindTheProxyIsTheLastPair",
+            PairingRun.TRANSFERRED + ",packScreenOfAnotherAddressIsNotTheFirstServer"})
+    void startsAGameOnceMoreWhenTheServerStallsItsJoin(String player, String check) {
+        stalling.add(player);
+        Checks checks = pairing();
+        assertEquals(List.of(), checks.failed(), checks.results().toString());
+        assertEquals(14, checks.results().size(), checks.results().toString());
+        assertEquals(List.of(1), stalled.stream().map(client -> client.quits).toList());
+        assertEquals(Map.of("check", check, "reason", ServerLines.stalls(player)), checks.notes().get(Stall.NOTE));
+    }
+
+    @Test
+    void failsWhenTheServerStallsTheJoinsOfTwoGames() {
+        stalling.addAll(List.of(PairingRun.BEHIND_PROXY, PairingRun.TRANSFERRED));
+        Checks checks = pairing();
+        assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
+                checks.results().toString());
     }
 
     @Test
