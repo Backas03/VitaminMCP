@@ -10,8 +10,11 @@ import java.util.Set;
 final class LocalPath {
 
     private static final Set<String> NETWORK = Set.of(
-            "nfs", "nfs4", "cifs", "smb2", "smb3", "smbfs", "afpfs", "afs", "ncpfs", "webdav", "davfs",
-            "fuse.sshfs", "fuse.davfs2", "fuse.rclone");
+            "nfs", "nfs4", "cifs", "smb2", "smb3", "smbfs", "ncpfs", "afpfs", "webdav", "davfs", "ftp",
+            "9p", "afs", "ceph", "coda", "pvfs2", "glusterfs", "lustre", "beegfs", "gpfs", "panfs",
+            "fuse.sshfs", "fuse.davfs2", "fuse.rclone", "fuse.glusterfs", "fuse.ceph", "fuse.ceph-fuse",
+            "fuse.smbnetfs", "fuse.curlftpfs", "fuse.s3fs", "fuse.gcsfuse", "fuse.juicefs", "fuse.mfs",
+            "fuse.gvfsd-fuse");
     private static final String SHARE = "\\\\";
 
     private LocalPath() {
