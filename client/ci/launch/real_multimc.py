@@ -48,7 +48,7 @@ def program_in(folder, system):
 
 
 def data_of(program, system):
-    return program.parents[2] / "MultiMC.app/Data" if system == "darwin" else program.parent
+    return program.parents[2] / "Data" if system == "darwin" else program.parent
 
 
 class Record:
@@ -237,8 +237,10 @@ class Mcp:
         answer = self.request("tools/call", {"name": name, "arguments": arguments})
         result = answer.get("result", {})
         text = " ".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
+        error = result.get("isError", "error" in answer)
         record.say(f"{name} {json.dumps(arguments)}: seconds={time.monotonic() - began:.0f} "
-                   f"error={result.get('isError', 'error' in answer)} {text or json.dumps(answer.get('error'))}")
+                   f"error={error} {text or json.dumps(answer.get('error'))}")
+        return error, text
 
     def close(self):
         self.process.stdin.close()
@@ -257,13 +259,82 @@ def until(seconds, probe):
     return False
 
 
-def open_plain(record, program, data):
+def open_plain(record, command, data):
     log = data / "MultiMC-0.log"
     log.unlink(missing_ok=True)
-    started = subprocess.Popen([str(program)], cwd=data, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
-    shown = until(120, lambda: log.is_file() and "Main window shown" in log.read_text(errors="replace"))
-    record.say(f"opened by hand: main window shown={shown} exit={started.poll()} processes={running(program)}")
+    said = record.folder / "multimc-output.log"
+    with said.open("a+", encoding="utf-8", errors="replace") as output:
+        start = output.seek(0, os.SEEK_END)
+        started = subprocess.Popen([str(part) for part in command], cwd=data, stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=subprocess.STDOUT)
+        until(120, lambda: main_window_shown(log) or started.poll() not in (None, 0))
+        shown = main_window_shown(log)
+        output.seek(start)
+        lines = output.read().splitlines()
+    record.say(f"opened by hand: main window shown={shown} exit={started.poll()}")
+    for line in lines[-40:]:
+        record.say(f"  output: {line[-300:]}")
+    return shown
+
+
+def main_window_shown(log):
+    return log.is_file() and "Main window shown" in log.read_text(errors="replace")
+
+
+def missing_libraries(record, program):
+    if not sys.platform.startswith("linux"):
+        return
+    folder = program.parent
+    for file in [*folder.glob("bin/MultiMC"), *sorted(folder.glob("plugins/*/*.so"))]:
+        listed = subprocess.run(["ldd", str(file)], capture_output=True, text=True,
+                                env={**os.environ, "LD_LIBRARY_PATH": str(folder / "bin")}).stdout
+        for line in listed.splitlines():
+            if "not found" in line:
+                record.say(f"  missing for {file.name}: {line.strip()}")
+
+
+def where_multimc_wrote(record, work, data, written):
+    settings = data / "multimc.cfg"
+    record.say(f"data folder of the product={data}: MultiMC-0.log={(data / 'MultiMC-0.log').is_file()} "
+               f"multimc.cfg rewritten={settings.is_file() and settings.read_text(encoding='utf-8') != written}")
+    for root in (work / "multimc", Path.home() / "Library/Application Support"):
+        for file in sorted(root.rglob("*")) if root.is_dir() else []:
+            if file.name in ("MultiMC-0.log", "multimc.cfg"):
+                record.say(f"  found: {file}")
+
+
+def own_instances(data):
+    return sorted(marker.parent.name for marker in data.glob("instances/*/vitaminmcp.properties")
+                  if not marker.parent.name.endswith(".tmp"))
+
+
+def status_in(answer):
+    error, text = answer
+    if error:
+        return None
+    try:
+        return json.loads(text).get("status")
+    except (ValueError, AttributeError):
+        return None
+
+
+def shortfalls(shown, session, launches, instances):
+    found = []
+    if not all(shown):
+        found.append("MultiMC did not show its main window")
+    if session[0]:
+        found.append(f"session_start failed: {session[1]}")
+    if not any(status_in(answer) for answer in launches):
+        found.append("client_launch never answered a status")
+    if not instances:
+        found.append("no instance of ours was written")
+    return found
+
+
+def environment_of(home, program, mods, runner):
+    return {"VITAMINMCP_HOME": str(home), "VITAMINMCP_CLIENT_LAUNCH": "true",
+            "VITAMINMCP_CLIENT_LAUNCHER": str(program), "VITAMINMCP_CLIENT_MOD_JARS": str(mods),
+            "VITAMINMCP_RUNNER_JAR": str(runner)}
 
 
 def keep(record, data, label):
@@ -286,23 +357,23 @@ def instances_of(record, data, label):
     record.say(f"accounts.json after {label}: exists={(data / 'accounts.json').exists()}")
 
 
-def scenario(record, work, program, jar, agent, mods, version, already_open):
+def scenario(record, work, program, jar, agent, mods, runner, version, already_open):
     data = data_of(program, sys.platform)
     home = work / "home"
     server = Server(work, version, agent, home)
     mcp = None
     try:
         record.say(f"== {version}, MultiMC {'already open' if already_open else 'closed'}")
+        shown = []
         if already_open:
-            open_plain(record, program, data)
+            shown.append(open_plain(record, [program], data))
             picture(record, f"{version}-open-before")
         record.say(f"processes before: {running(program)}")
-        mcp = Mcp(jar, {"VITAMINMCP_HOME": str(home), "VITAMINMCP_CLIENT_LAUNCH": "true",
-                        "VITAMINMCP_CLIENT_LAUNCHER": str(program), "VITAMINMCP_CLIENT_MOD_JARS": str(mods)},
-                  record.folder / f"mcp-{version}.log")
-        mcp.tool(record, "session_start", {"session": "lab", "mcpPort": server.agent_port})
+        mcp = Mcp(jar, environment_of(home, program, mods, runner), record.folder / f"mcp-{version}.log")
+        session = mcp.tool(record, "session_start", {"session": "lab", "mcpPort": server.agent_port})
+        launches = []
         for call in (1, 2):
-            mcp.tool(record, "client_launch", {"session": "lab"})
+            launches.append(mcp.tool(record, "client_launch", {"session": "lab"}))
             record.say(f"processes: {running(program)}")
             picture(record, f"{version}-call-{call}")
         keep(record, data, f"{version}-waiting")
@@ -310,13 +381,40 @@ def scenario(record, work, program, jar, agent, mods, version, already_open):
         record.say(f"processes after stop: {running(program)}")
         picture(record, f"{version}-after-stop")
         open_before = len(running(program))
-        mcp.tool(record, "client_launch", {"session": "lab"})
+        launches.append(mcp.tool(record, "client_launch", {"session": "lab"}))
         handed_over = until(30, lambda: len(running(program)) == max(open_before, 1))
         record.say(f"processes after a second start: {running(program)} one-launcher-again={handed_over}")
         picture(record, f"{version}-second-start")
         mcp.tool(record, "client_launch", {"session": "lab", "stop": True})
         keep(record, data, f"{version}-end")
         instances_of(record, data, version)
+        return shortfalls(shown, session, launches, own_instances(data))
+    finally:
+        if mcp:
+            mcp.close()
+        close(record, program)
+        server.stop()
+
+
+def ends_at_once(record, work, program, jar, agent, mods, runner):
+    data = data_of(program, sys.platform)
+    home = work / "home"
+    (data / "instances").mkdir(exist_ok=True)
+    server = Server(work, "1.21.8", agent, home)
+    mcp = None
+    try:
+        record.say("== MultiMC without Qt")
+        missing_libraries(record, program)
+        if open_plain(record, [program], data):
+            record.say("MultiMC started all the same, so this is not the case that was to be recorded")
+        close(record, program)
+        mcp = Mcp(jar, environment_of(home, program, mods, runner), record.folder / "mcp-without-qt.log")
+        session = mcp.tool(record, "session_start", {"session": "lab", "mcpPort": server.agent_port})
+        for _ in (1, 2):
+            mcp.tool(record, "client_launch", {"session": "lab"})
+            record.say(f"processes: {running(program)}")
+        mcp.tool(record, "client_launch", {"session": "lab", "stop": True})
+        return [f"session_start failed: {session[1]}"] if session[0] else []
     finally:
         if mcp:
             mcp.close()
@@ -327,7 +425,8 @@ def scenario(record, work, program, jar, agent, mods, version, already_open):
 def main():
     if os.environ.get("CI") != "true" or not os.environ.get("RUNNER_TEMP"):
         raise SystemExit("this starts MultiMC and opens windows; it runs on a CI runner only")
-    work, jar, agent, mods = (Path(argument).resolve() for argument in sys.argv[1:5])
+    arguments = [argument for argument in sys.argv[1:] if argument != "--without-qt"]
+    work, jar, agent, mods, runner = (Path(argument).resolve() for argument in arguments[:5])
     record = Record(work / "record")
     program = fetch(record, work)
     data = data_of(program, sys.platform)
@@ -335,20 +434,29 @@ def main():
     java = trial.java(21)
     if WINDOWS:
         java = java.with_name("javaw.exe")
-    (data / "multimc.cfg").write_text(settings_text(java, socket.gethostname()), encoding="utf-8")
+    written = settings_text(java, socket.gethostname())
+    (data / "multimc.cfg").write_text(written, encoding="utf-8")
     record.say(f"program={program}\ndata={data}")
-    open_plain(record, program, data)
-    picture(record, "first-run")
-    keep(record, data, "first-run")
-    close(record, program)
-    failed = 0
-    for version, already_open in (("1.21.8", False), ("26.1.2", True)):
-        try:
-            scenario(record, work, program, jar, agent, mods, version, already_open)
-        except Exception as error:
-            record.say(f"{version}: the recording broke off: {type(error).__name__}: {error}")
-            failed = 1
-    return failed
+    found = []
+    if "--without-qt" in sys.argv:
+        found += ends_at_once(record, work, program, jar, agent, mods, runner)
+    else:
+        missing_libraries(record, program)
+        if not open_plain(record, [program], data):
+            found.append("first run: MultiMC did not show its main window")
+        picture(record, "first-run")
+        where_multimc_wrote(record, work, data, written)
+        keep(record, data, "first-run")
+        close(record, program)
+        for version, already_open in (("1.21.8", False), ("26.1.2", True)):
+            try:
+                found += [f"{version}: {shortfall}" for shortfall in
+                          scenario(record, work, program, jar, agent, mods, runner, version, already_open)]
+            except Exception as error:
+                found.append(f"{version}: the recording broke off: {type(error).__name__}: {error}")
+    for shortfall in found:
+        record.say(f"not recorded: {shortfall}")
+    return 1 if found else 0
 
 
 if __name__ == "__main__":

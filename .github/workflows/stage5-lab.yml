@@ -146,18 +146,45 @@ jobs:
             25
             21
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Install the bot runner
+        shell: bash
+        run: cd bot/bot-runner-node && npm ci
+
       - uses: actions/download-artifact@v5
         with:
           name: lab-client-jars
           path: jars
 
-      - name: Install what MultiMC needs on Linux
+      - name: Install the display on Linux
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool imagemagick \
-            libqt5core5a libqt5network5 libqt5gui5 libqt5widgets5 libqt5xml5 libqt5concurrent5 libgl1
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool imagemagick libgl1
+
+      - name: Record what client_launch answers when MultiMC ends at once for want of Qt
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          status=0
+          xvfb-run -a -s "-screen 0 1920x1080x24" python3 client/ci/launch/real_multimc.py --without-qt \
+            "$RUNNER_TEMP/bare" "$PWD/jars/mcp-server.jar" "$PWD/jars/VitaminMCP.jar" "$PWD/jars/mods" \
+            "$PWD/bot/bot-runner-node/runner.mjs" || status=$?
+          if [ -f "$RUNNER_TEMP/bare/record/report.txt" ]; then
+            { echo '```'; cat "$RUNNER_TEMP/bare/record/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Install what MultiMC needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends libqt5core5a libqt5network5 libqt5gui5 \
+            libqt5widgets5 libqt5xml5 libqt5concurrent5 libqt5dbus5 libqt5svg5
 
       - name: Widen the display
         if: runner.os == 'Windows'
@@ -165,6 +192,7 @@ jobs:
         run: ./client/ci/set-display.ps1 -Width 1920 -Height 1080
 
       - name: Record what the real MultiMC does with client_launch
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -175,7 +203,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then python=python; fi
           command=("$("$python" -c 'import sys; print(sys.executable)')" "$(path "$PWD/client/ci/launch/real_multimc.py")"
             "$(path "$RUNNER_TEMP/real")" "$(path "$PWD/jars/mcp-server.jar")" "$(path "$PWD/jars/VitaminMCP.jar")"
-            "$(path "$PWD/jars/mods")")
+            "$(path "$PWD/jars/mods")" "$(path "$PWD/bot/bot-runner-node/runner.mjs")")
           status=0
           if [ "$RUNNER_OS" = "Windows" ]; then
             printf '%s\n' "${command[@]}" > "$RUNNER_TEMP/command.txt"
@@ -195,5 +223,7 @@ jobs:
         if: always()
         with:
           name: real-multimc-${{ matrix.os }}
-          path: ${{ runner.temp }}/real/record
+          path: |
+            ${{ runner.temp }}/real/record
+            ${{ runner.temp }}/bare/record
           if-no-files-found: warn

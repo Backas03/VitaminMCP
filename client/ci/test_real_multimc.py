@@ -36,6 +36,54 @@ class RealMultiMcTest(unittest.TestCase):
         for url in real_multimc.ARCHIVES.values():
             self.assertIn(f"/archive/{real_multimc.BUILD}/", url)
 
+    def test_keeps_the_data_of_the_mac_bundle_beside_its_contents(self):
+        program = Path("x/MultiMC.app/Contents/MacOS/MultiMC")
+        self.assertEqual(Path("x/MultiMC.app/Data"), real_multimc.data_of(program, "darwin"))
+
+    def shortfalls(self, **changed):
+        seen = {"shown": [True], "session": (False, "ok"), "launches": [(False, '{"status":"starting"}')],
+                "instances": ["vitaminmcp-a-fabric-1.21.8"], **changed}
+        return real_multimc.shortfalls(seen["shown"], seen["session"], seen["launches"], seen["instances"])
+
+    def test_accepts_a_recording_in_which_client_launch_did_something(self):
+        self.assertEqual([], self.shortfalls())
+
+    def test_refuses_a_main_window_that_was_not_shown(self):
+        self.assertEqual(1, len(self.shortfalls(shown=[True, False])))
+
+    def test_refuses_a_failed_session_start(self):
+        self.assertEqual(1, len(self.shortfalls(session=(True, "No bot runner is set up."))))
+
+    def test_refuses_client_launch_that_never_answered_a_status(self):
+        for answers in ([], [(True, "No session named 'lab'.")], [(False, "text")]):
+            self.assertEqual(1, len(self.shortfalls(launches=answers)), answers)
+
+    def test_refuses_a_run_that_wrote_no_instance_of_ours(self):
+        self.assertEqual(1, len(self.shortfalls(instances=[])))
+
+    def test_counts_only_the_instances_that_carry_our_marker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            for name, marker in (("vitaminmcp-a", True), ("vitaminmcp-b.tmp", True), ("theirs", False)):
+                instance = data / "instances" / name
+                instance.mkdir(parents=True)
+                if marker:
+                    (instance / "vitaminmcp.properties").write_text("")
+            self.assertEqual(["vitaminmcp-a"], real_multimc.own_instances(data))
+
+    def test_gives_the_server_the_runner_it_is_told_of(self):
+        environment = real_multimc.environment_of("home", "program", "mods", "bot/runner.mjs")
+        self.assertEqual("bot/runner.mjs", environment["VITAMINMCP_RUNNER_JAR"])
+
+    def test_keeps_what_the_program_says(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = real_multimc.Record(Path(folder) / "record")
+            says = [sys.executable, "-c", "import sys; print('out'); print('missing libX', file=sys.stderr); sys.exit(127)"]
+            self.assertFalse(real_multimc.open_plain(record, says, Path(folder)))
+            report = (Path(folder) / "record/report.txt").read_text(encoding="utf-8")
+            self.assertIn("missing libX", report)
+            self.assertIn("exit=127", report)
+
     def test_finds_the_program_of_each_system(self):
         for system, inside in (("linux", "MultiMC/MultiMC"), ("win32", "MultiMC/MultiMC.exe"),
                                ("darwin", "MultiMC.app/Contents/MacOS/MultiMC")):
