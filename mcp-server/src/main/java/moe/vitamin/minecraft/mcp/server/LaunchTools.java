@@ -55,6 +55,10 @@ final class LaunchTools implements AutoCloseable {
 
     private record Game(String session, String host, int port, int mcpPort, boolean verified) {
 
+        private String address() {
+            return host + ":" + port;
+        }
+
         private boolean isOf(String name, Session wanted) {
             return session.equals(name) && host.equals(wanted.host()) && port == wanted.port()
                     && mcpPort == wanted.mcpPort();
@@ -149,13 +153,21 @@ final class LaunchTools implements AutoCloseable {
             default -> {
                 if (!game.isOf(name, session)) {
                     throw refused("busy", "The game that is open was started for session '"
-                            + game.session() + "'. Only one is started at a time. Call "
-                            + "client_launch with that session to go on with it, or with "
-                            + "stop:true to close it first.");
+                            + game.session() + "' at " + game.address() + ". Only one is started "
+                            + "at a time. " + goOnWith(sessions.get(game.session())));
                 }
             }
         }
         return answer(sessions, clients, call, from);
+    }
+
+    private String goOnWith(Session now) {
+        return now != null && game.isOf(game.session(), now)
+                ? "Call client_launch with that session to go on with it, or with stop:true to "
+                        + "close it first."
+                : "That name does not lead to that server any more. Call client_launch with "
+                        + "stop:true to close the game first, or call session_start with that "
+                        + "name for that server to go on with the game.";
     }
 
     private static boolean stops(JsonNode stop) {
@@ -362,7 +374,7 @@ final class LaunchTools implements AutoCloseable {
         now.player().ifPresent(player ->
                 result.put("account", ClientReport.printable(player.name(), 64)));
         result.put("session", game.session());
-        result.put("server", game.host() + ":" + game.port());
+        result.put("server", game.address());
         now.instanceId().ifPresent(id -> result.put("client", id.toString()));
         if (!READY.equals(seen.status())) {
             return ToolResult.of(result);

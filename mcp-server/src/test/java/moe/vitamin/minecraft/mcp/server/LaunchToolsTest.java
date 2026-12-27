@@ -197,6 +197,27 @@ class LaunchToolsTest {
     }
 
     @Test
+    void aSessionThatNoLongerNamesTheServerOfTheGameIsNotRecommended() throws Exception {
+        launch();
+        game();
+        session("lobby", PORT + 1);
+        assertBusyWithoutASession(launch());
+
+        server.handle(call(3, "session_reset",
+                "{\"session\":\"lobby\",\"close\":\"true\"}"));
+        session("other");
+        assertBusyWithoutASession(launch());
+
+        session("lobby");
+        assertRefused("busy", launch("{\"session\":\"other\"}"), "with that session");
+    }
+
+    private static void assertBusyWithoutASession(JsonNode result) {
+        assertRefused("busy", result, "127.0.0.1:" + PORT, "stop:true");
+        assertFalse(result.toString().contains("with that session"), result.toString());
+    }
+
+    @Test
     void cancellingACallOnlyEndsItsWait() throws Exception {
         serve(PATIENT, true);
         CompletableFuture<JsonNode> cancelled = CompletableFuture.supplyAsync(
@@ -637,8 +658,12 @@ class LaunchToolsTest {
     }
 
     private void session(String name) {
+        session(name, PORT);
+    }
+
+    private void session(String name, int port) {
         JsonNode started = server.handle(call(1, "session_start", MAPPER.createObjectNode()
-                .put("session", name).put("host", "127.0.0.1").put("port", PORT)
+                .put("session", name).put("host", "127.0.0.1").put("port", port)
                 .put("mcpPort", agent.port()).put("token", TOKEN).toString())).path("result");
         assertFalse(started.path("isError").asBoolean(true), started.toString());
     }
