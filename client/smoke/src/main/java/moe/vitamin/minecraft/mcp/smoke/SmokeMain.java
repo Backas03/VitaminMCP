@@ -339,9 +339,13 @@ final class SmokeMain {
                 Transport server = paper(spec, settings, settings.serverDirectory().resolve("a"), port, agent,
                         "server-a.log", List.of("require-resource-pack=true", "resource-pack=" + host.url(),
                                 "accepts-transfers=true"), false)) {
-            LaunchRun run = new LaunchRun(spec, () -> launchingServer(settings), standIn,
+            Supplier<McpClient> packaged = settings.launching().npmPackage() == null
+                    ? null : () -> packagedServer(settings);
+            LaunchRun run = new LaunchRun(spec,
+                    new LaunchRun.Servers(() -> launchingServer(settings), packaged), standIn,
                     new LaunchRun.Site(server, port, agent, host), settings.home(), settings.out(),
-                    system.startsWith("Linux") ? new XdotoolHands() : null, system);
+                    system.startsWith("Linux") ? new XdotoolHands() : null,
+                    system.startsWith("Windows") && !settings.launching().windowsMedium());
             try {
                 switch (settings.check()) {
                     case LAUNCH -> run.play();
@@ -358,12 +362,24 @@ final class SmokeMain {
     private static McpClient launchingServer(Settings settings) {
         return McpClient.start(
                 List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
-                settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY,
-                Map.of("VITAMINMCP_CLIENT_LAUNCH", "true",
-                        "VITAMINMCP_CLIENT_LAUNCHER", settings.launching().standIn().toString(),
-                        "VITAMINMCP_CLIENT_CONTROL", "true",
-                        "VITAMINMCP_CLIENT_MOD_JARS", settings.launching().modJars().toString(),
-                        "VITAMINMCP_RUNNER_JAR", settings.launching().runner().toString()));
+                settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY, launchingEnvironment(settings));
+    }
+
+    private static McpClient packagedServer(Settings settings) {
+        Map<String, String> environment = new LinkedHashMap<>(launchingEnvironment(settings));
+        environment.put("VITAMINMCP_SERVER_JAR", settings.mcpJar().toString());
+        String npx = System.getProperty("os.name").startsWith("Windows") ? "npx.cmd" : "npx";
+        return McpClient.start(
+                List.of(npx, "-y", "--package=" + settings.launching().npmPackage(), "vitaminmcp"),
+                settings.home(), settings.out().resolve("mcp-npx.log"), MCP_REPLY, environment);
+    }
+
+    private static Map<String, String> launchingEnvironment(Settings settings) {
+        return Map.of("VITAMINMCP_CLIENT_LAUNCH", "true",
+                "VITAMINMCP_CLIENT_LAUNCHER", settings.launching().standIn().toString(),
+                "VITAMINMCP_CLIENT_CONTROL", "true",
+                "VITAMINMCP_CLIENT_MOD_JARS", settings.launching().modJars().toString(),
+                "VITAMINMCP_RUNNER_JAR", settings.launching().runner().toString());
     }
 
     private static int judged(Settings settings, Judge.Verdict verdict) throws IOException {

@@ -105,7 +105,7 @@ class Matrix(unittest.TestCase):
         tree(self.root, NINE)
         entries = client_matrix.launches(self.root, full=False)
         for check in ("launch-ends", "launch-person"):
-            self.assertEqual(["ubuntu-24.04", "macos-15", "macos-15-intel"],
+            self.assertEqual(["ubuntu-24.04", "windows-2025", "macos-15", "macos-15-intel"],
                              [e["os"] for e in jobs(entries, check)])
         self.assertEqual(["1.21.1", "1.21.8", "26.1.2"],
                          [e["mc"] for e in jobs(entries, "launch", os="ubuntu-24.04")])

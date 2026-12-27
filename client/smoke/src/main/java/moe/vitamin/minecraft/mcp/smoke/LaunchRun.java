@@ -34,18 +34,24 @@ final class LaunchRun {
     record Site(Transport server, int port, int agentPort, PackHost pack) {
     }
 
+    record Servers(Supplier<McpClient> jar, Supplier<McpClient> packaged) {
+    }
+
+    private static final String RAISED = "the runner has high integrity and the launcher refuses to start anything "
+            + "there; stage5-lab.yml has to show a way to medium integrity first";
+
     private final Spec spec;
-    private final Supplier<McpClient> servers;
+    private final Servers servers;
     private final StandInData standIn;
     private final Site site;
     private final Path home;
     private final Path out;
     private final Hands hands;
-    private final String system;
+    private final boolean raised;
     private final Checks checks = new Checks();
 
-    LaunchRun(Spec spec, Supplier<McpClient> servers, StandInData standIn, Site site, Path home, Path out,
-            Hands hands, String system) {
+    LaunchRun(Spec spec, Servers servers, StandInData standIn, Site site, Path home, Path out,
+            Hands hands, boolean raised) {
         this.spec = spec;
         this.servers = servers;
         this.standIn = standIn;
@@ -53,7 +59,7 @@ final class LaunchRun {
         this.home = home;
         this.out = out;
         this.hands = hands;
-        this.system = system;
+        this.raised = raised;
     }
 
     Checks checks() {
@@ -68,8 +74,8 @@ final class LaunchRun {
     }
 
     void play() {
-        if (system.startsWith("Windows")) {
-            refusesRaisedRights();
+        if (raised) {
+            refusesRaisedRights("ready", "picture", "playerOnline", "notOnServer", "serversDat", "transfer", "escape");
             return;
         }
         standIn.set("options", windowOptions(spec));
@@ -77,7 +83,20 @@ final class LaunchRun {
         play("server");
     }
 
-    private void refusesRaisedRights() {
+    private void slowJoin(LaunchCalls calls) {
+        forgetDownloadedPacks();
+        site.pack().hold();
+        try {
+            calls.until("joining", READY);
+            LaunchCalls.Answer later = calls.call();
+            require("joining".equals(later.status()),
+                    "while the join was held back client_launch said " + later.reply().text());
+        } finally {
+            site.pack().release();
+        }
+    }
+
+    private void refusesRaisedRights(String... notRun) {
         checks.run("raisedRightsAreRefused", () -> {
             try (McpClient mcp = session()) {
                 Mcp.Reply reply = new LaunchCalls(mcp, SESSION).raw(false);
@@ -86,9 +105,8 @@ final class LaunchRun {
                                 + reply.text());
             }
         });
-        for (String name : List.of("ready", "picture", "playerOnline", "notOnServer", "serversDat", "noTicket",
-                "transfer", "escape", "ends", "personsGame")) {
-            checks.skip(name, "Windows runners have high integrity, and the launcher refuses to start anything there");
+        for (String name : notRun) {
+            checks.skip(name, RAISED);
         }
     }
 
@@ -97,7 +115,11 @@ final class LaunchRun {
     }
 
     private McpClient session() {
-        McpClient mcp = servers.get();
+        return session(servers.jar());
+    }
+
+    private McpClient session(Supplier<McpClient> server) {
+        McpClient mcp = server.get();
         try {
             Sessions.open(mcp, SESSION, site.agentPort());
         } catch (RuntimeException e) {
@@ -116,8 +138,13 @@ final class LaunchRun {
             }
             byte[] serversDat = serversDatIfMade();
             LaunchCalls.Answer[] ready = new LaunchCalls.Answer[1];
+            if (form.equals("quickPlay")) {
+                checks.run("joiningThatOutlastsACallIsNotNotOnServer", () -> slowJoin(calls));
+            }
             checks.run(form + "Ready", () -> {
                 ready[0] = calls.until("ready", READY);
+                calls.millisBetween("joining", "ready").ifPresent(millis ->
+                        checks.note(form + "SecondsFromJoiningToReady", millis / 1000.0));
                 picture(ready[0]);
                 require(Boolean.TRUE.equals(ready[0].facts().get("control")),
                         "control is off: " + ready[0].reply().text());
@@ -280,6 +307,10 @@ final class LaunchRun {
     }
 
     void ends() {
+        if (raised) {
+            refusesRaisedRights("ends", "endsThroughNpx");
+            return;
+        }
         standIn.set("options", windowOptions(spec));
         for (boolean killed : List.of(false, true)) {
             String how = killed ? "Killed" : "Closed";
@@ -287,6 +318,11 @@ final class LaunchRun {
             checks.run("serverIs" + how + "WhileTheGameLoads", () -> loading(killed));
             checks.run("serverIs" + how + "WhileTheGameJoins", () -> joining(killed));
             checks.run("serverIs" + how + "WhileTheGameIsPlayed", () -> playing(killed));
+            if (servers.packaged() == null) {
+                checks.skip("npxServerIs" + how, "no npm package was given to this run");
+            } else {
+                checks.run("npxServerIs" + how, () -> throughNpx(killed));
+            }
         }
     }
 
@@ -386,6 +422,37 @@ final class LaunchRun {
         }
     }
 
+    private void throughNpx(boolean killed) {
+        McpClient mcp = session(servers.packaged());
+        List<ProcessHandle> processes;
+        try {
+            new LaunchCalls(mcp, SESSION).until("ready", READY);
+            site.server().awaitPlayer(player());
+            processes = mcp.processes();
+            require(processes.stream().anyMatch(process -> process.info().command().orElse("").contains("java")),
+                    "the MCP server is not among the processes of npx: " + names(processes));
+        } catch (RuntimeException e) {
+            mcp.close();
+            throw e;
+        }
+        end(mcp, killed);
+        endedWithZero();
+        awaitAbsent();
+        try {
+            Await.until("every process of npx to end", ENDS,
+                    () -> processes.stream().noneMatch(ProcessHandle::isAlive) ? true : null);
+        } catch (Await.TimedOut e) {
+            List<ProcessHandle> left = processes.stream().filter(ProcessHandle::isAlive).toList();
+            String names = names(left);
+            left.forEach(ProcessHandle::destroyForcibly);
+            throw new SmokeException("processes stayed after npx was " + (killed ? "killed" : "closed") + ": " + names);
+        }
+    }
+
+    private static String names(List<ProcessHandle> processes) {
+        return processes.stream().map(process -> process.info().command().orElse("unknown")).toList().toString();
+    }
+
     private Path gameLog() {
         return standIn.instance().resolve("minecraft").resolve("logs").resolve("latest.log");
     }
@@ -405,6 +472,12 @@ final class LaunchRun {
     }
 
     void persons() {
+        checks.skip("aGameStartedByLoomSurvives", "this check starts no Loom game: the job has no Loom downloads; "
+                + "the game of the same instance started without an address stands for a person's game");
+        if (raised) {
+            refusesRaisedRights("instanceIsMade", "noWindowWithoutATicket", "aGameAPersonStartedSurvives");
+            return;
+        }
         standIn.set("options", windowOptions(spec));
         checks.run("instanceIsMade", () -> {
             try (McpClient mcp = session()) {

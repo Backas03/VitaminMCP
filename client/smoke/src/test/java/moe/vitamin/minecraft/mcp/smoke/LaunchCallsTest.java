@@ -52,6 +52,16 @@ class LaunchCallsTest {
     }
 
     @Test
+    void measuresTheTimeFromTheFirstAnswerOfOneStatusToTheFirstOfAnother() {
+        answers("starting", "joining", "joining", "joining", "ready");
+
+        calls.until("ready", Duration.ofMinutes(1));
+
+        assertEquals(3000, calls.millisBetween("joining", "ready").orElseThrow());
+        assertTrue(calls.millisBetween("not_on_server", "ready").isEmpty());
+    }
+
+    @Test
     void failsACallThatTakesLongerThanTheLimit() {
         perCall = Duration.ofMillis(45_001);
         answers("ready");

@@ -94,9 +94,8 @@ def launches(root, full):
         windows = system.startswith("windows")
         played = linux if system == LINUX else product if windows else others
         entries += [{"os": system, "mc": version, "check": "launch"} for version in played]
-        if not windows:
-            entries += [{"os": system, "mc": version, "check": check}
-                        for check in ("launch-ends", "launch-person") for version in product]
+        entries += [{"os": system, "mc": version, "check": check}
+                    for check in ("launch-ends", "launch-person") for version in product]
     return entries
 
 

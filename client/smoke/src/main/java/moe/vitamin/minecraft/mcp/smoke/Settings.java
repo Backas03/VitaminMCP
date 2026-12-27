@@ -29,7 +29,7 @@ record Settings(
         CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING, DIAGNOSE, ACT, LAUNCH, LAUNCH_ENDS, LAUNCH_PERSON
     }
 
-    record Launching(Path standIn, Path modJars, Path runner) {
+    record Launching(Path standIn, Path modJars, Path runner, Path npmPackage, boolean windowsMedium) {
     }
 
     Path home() {
@@ -85,7 +85,8 @@ record Settings(
                 check == Check.PAIRING ? path(required(property, "velocity.jar")) : null,
                 check == Check.DIAGNOSE || check == Check.ACT ? path(required(property, "test.plugin.jar")) : null,
                 tool ? new Launching(path(required(property, "launcher")), path(required(property, "mod.jars")),
-                        path(required(property, "runner.script"))) : null);
+                        path(required(property, "runner.script")), path(property.apply("npm.package")),
+                        "true".equals(property.apply("windows.medium"))) : null);
     }
 
     private static Check check(String checks) {

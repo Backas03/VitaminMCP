@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.LongSupplier;
 
@@ -26,6 +27,7 @@ final class LaunchCalls {
     private final String session;
     private final LongSupplier nanos;
     private long longestMillis;
+    private final Map<String, Long> firstSeen = new LinkedHashMap<>();
 
     LaunchCalls(Mcp mcp, String session) {
         this(mcp, session, System::nanoTime);
@@ -59,7 +61,17 @@ final class LaunchCalls {
     Answer call() {
         Mcp.Reply reply = raw(false);
         require(!reply.error(), TOOL + " failed: " + reply.text());
-        return new Answer(Json.object(Json.parse(reply.text())), reply);
+        Answer answer = new Answer(Json.object(Json.parse(reply.text())), reply);
+        firstSeen.putIfAbsent(answer.status(), nanos.getAsLong());
+        return answer;
+    }
+
+    OptionalLong millisBetween(String from, String to) {
+        Long start = firstSeen.get(from);
+        Long end = firstSeen.get(to);
+        return start == null || end == null
+                ? OptionalLong.empty()
+                : OptionalLong.of(Duration.ofNanos(end - start).toMillis());
     }
 
     Answer stop() {

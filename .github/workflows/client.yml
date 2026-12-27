@@ -866,6 +866,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.launch) }}
 
+    env:
+      MEDIUM_WAY: ''
+
     steps:
       - uses: actions/checkout@v5
 
@@ -879,6 +882,25 @@ jobs:
           java-version: |
             25
             21
+
+      - name: Widen the display so a 1280 pixel window fits
+        if: runner.os == 'Windows' && env.MEDIUM_WAY != ''
+        shell: pwsh
+        run: ./client/ci/set-display.ps1 -Width 1920 -Height 1080
+
+      - name: Fetch Mesa
+        if: runner.os == 'Windows' && env.MEDIUM_WAY != ''
+        shell: bash
+        env:
+          MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          $CURL -o "$temp/mesa.7z" "$MESA_URL"
+          echo "$MESA_SHA256  $temp/mesa.7z" | sha256sum -c -
+          7z x -y -o"$(cygpath -w "$temp/mesa")" "$(cygpath -w "$temp/mesa.7z")" 'x64\*' > /dev/null
+          echo "MESA_DIR=$(cygpath -m "$temp/mesa/x64")" >> "$GITHUB_ENV"
 
       - name: Install Xvfb, a window manager, xdotool and llvmpipe
         if: runner.os == 'Linux'
@@ -921,14 +943,23 @@ jobs:
           java21="JAVA_HOME_21_${arch}"
           JAVA_HOME="${!java21}" bash client/ci/retry-downloads.sh ./gradlew -p client/smoke classes pack --no-daemon
 
+      - name: Pack the npm package as it is published
+        if: matrix.check == 'launch-ends' && runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/npm-package"
+          (cd npm && npm pack --pack-destination "$RUNNER_TEMP/npm-package")
+
       - name: Set up the stand-in launcher with an offline game
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' || env.MEDIUM_WAY != ''
         shell: bash
         env:
           MC: ${{ matrix.mc }}
         run: |
           set -euo pipefail
-          python3 client/ci/stand_in.py prepare --work "$RUNNER_TEMP/stand-in" --loader 0.20.1 --minecraft "$MC"
+          python=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then python=python; fi
+          "$python" client/ci/stand_in.py prepare --work "$RUNNER_TEMP/stand-in" --loader 0.20.1 --minecraft "$MC"
 
       - name: Run the launch check
         shell: bash
@@ -952,6 +983,18 @@ jobs:
             wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
           fi
           out="$(path "$PWD")/smoke-out/run-1"
+          program="MultiMC"
+          more=()
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            program="MultiMC.exe"
+            if [ -n "$MEDIUM_WAY" ]; then
+              more+=("-Pwindows.medium=true")
+              wrap=(pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY")
+            fi
+          fi
+          if [ -d "$RUNNER_TEMP/npm-package" ]; then
+            more+=("-Pnpm.package=$(path "$(ls "$RUNNER_TEMP"/npm-package/*.tgz)")")
+          fi
           status=0
           ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke smoke --no-daemon \
             "-Pmc=${MC}" "-Pchecks=${CHECK}" -Pcommands=stdin -Peula=true \
@@ -961,9 +1004,10 @@ jobs:
             "-Pserver.java=$(path "$server_home")/bin/java" \
             "-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" \
             "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")" \
-            "-Plauncher=$(path "$RUNNER_TEMP")/stand-in/launcher/MultiMC" \
+            "-Plauncher=$(path "$RUNNER_TEMP")/stand-in/launcher/${program}" \
             "-Pmod.jars=$(path "$PWD/mods")" \
-            "-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")" || status=$?
+            "-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")" \
+            ${more[@]+"${more[@]}"} || status=$?
           if [ -f smoke-out/run-1/smoke.json ]; then
             {
               echo '```json'

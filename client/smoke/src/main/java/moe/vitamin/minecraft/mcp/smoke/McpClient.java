@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 final class McpClient implements Mcp {
 
@@ -143,6 +144,10 @@ final class McpClient implements Mcp {
             }
         }
         return new Reply(Boolean.TRUE.equals(result.get("isError")), text.toString(), images);
+    }
+
+    List<ProcessHandle> processes() {
+        return Stream.concat(Stream.of(process.toHandle()), process.descendants()).toList();
     }
 
     void kill() {
