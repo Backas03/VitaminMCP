@@ -336,6 +336,12 @@ class Workflows(unittest.TestCase):
         self.assertIsNone(permissions(job(text, "build-client-mods"), "    "))
         self.assertEqual(2, text.count(": write\n"))
 
+    def test_only_the_intel_mac_runner_is_built_with_a_node_whose_binary_has_room_for_the_blob(self):
+        runners = job(workflow("release.yml"), "build-runners")
+        self.assertIn("            os: macos-15-intel\n            node: '24.23.0'\n", runners)
+        self.assertEqual(1, runners.count(" node: "))
+        self.assertIn("          node-version: ${{ matrix.node || '24' }}\n", runners)
+
     def gate(self, results, smoke, launch):
         text = job(workflow("client.yml"), "client")
         script = "\n".join(line[10:] for line in text.split("        run: |\n")[1].splitlines())
