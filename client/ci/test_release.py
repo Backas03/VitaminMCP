@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -5,8 +6,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import client_matrix
 import release
@@ -171,8 +174,8 @@ class Proof(unittest.TestCase):
     def fetch(self, path):
         self.asked.append(path)
         if "/jobs" in path:
-            page = int(path.rsplit("page=", 1)[1])
-            return {"total_count": len(self.jobs), "jobs": self.jobs[(page - 1) * 100:page * 100]}
+            size, page = (int(value) for value in re.search(r"per_page=(\d+)&page=(\d+)$", path).groups())
+            return {"total_count": len(self.jobs), "jobs": self.jobs[(page - 1) * size:page * size]}
         return {"workflow_runs": [self.run]}
 
     def proof(self):
@@ -186,6 +189,18 @@ class Proof(unittest.TestCase):
         self.assertEqual(7, self.proof())
         self.assertIn("head_sha=abc", self.asked[0])
         self.assertIn("branch=master", self.asked[0])
+
+    def test_reads_the_jobs_in_pages_that_github_can_answer_in_time(self):
+        self.jobs += [{"name": f"extra {n}", "conclusion": "success"} for n in range(100)]
+        self.assertEqual(7, self.proof())
+        pages = [path for path in self.asked if "/jobs" in path]
+        self.assertTrue(all("per_page=30&" in path for path in pages), pages)
+        self.assertEqual(-(-len(self.jobs) // 30), len(pages))
+
+    def test_a_failed_job_on_the_last_page_is_seen(self):
+        self.jobs += [{"name": f"extra {n}", "conclusion": "success"} for n in range(100)]
+        self.jobs[-1]["conclusion"] = "failure"
+        self.refused("extra 99 was failure")
 
     def test_expects_a_game_job_and_the_mod_tests_for_every_folder(self):
         self.assertIn("act 26.1.2 on ubuntu-24.04 (1)", self.expected)
@@ -256,6 +271,43 @@ class Proof(unittest.TestCase):
         self.assertIn("    name: Mod tests ${{ matrix.mc }}\n", workflow)
         self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})\n",
                       workflow)
+
+
+class Github(unittest.TestCase):
+
+    def ask(self, *answers):
+        def answer(request, timeout):
+            self.asked += 1
+            given = answers[min(self.asked, len(answers)) - 1]
+            if isinstance(given, Exception):
+                raise given
+            return io.BytesIO(given)
+        self.asked = 0
+        self.waits = []
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "token"}), \
+                mock.patch("urllib.request.urlopen", answer), mock.patch("time.sleep", self.waits.append):
+            return release.github("/repos/o/r")
+
+    @staticmethod
+    def error(code):
+        return urllib.error.HTTPError("https://api.github.com/repos/o/r", code, "no", {}, None)
+
+    def test_asks_again_after_an_error_of_the_server_or_the_network(self):
+        self.assertEqual({"a": 1}, self.ask(self.error(502), urllib.error.URLError("reset"), TimeoutError(),
+                                            b'{"a": 1}'))
+        self.assertEqual(4, self.asked)
+        self.assertEqual([5, 15, 30], self.waits)
+
+    def test_gives_up_after_the_last_try(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.ask(self.error(502))
+        self.assertEqual(5, self.asked)
+
+    def test_does_not_repeat_a_question_that_was_refused(self):
+        for code in (401, 403, 404):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.ask(self.error(code))
+            self.assertEqual(1, self.asked)
 
 
 class Workflows(unittest.TestCase):

@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -102,7 +104,7 @@ def jobs_of(repo, run, fetch):
     jobs = []
     page = 1
     while True:
-        answer = fetch(f"/repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100&page={page}")
+        answer = fetch(f"/repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=30&page={page}")
         jobs += answer["jobs"]
         if not answer["jobs"] or len(jobs) >= answer["total_count"]:
             return jobs
@@ -136,8 +138,14 @@ def github(path):
         "Authorization": "Bearer " + os.environ["GH_TOKEN"],
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(request, timeout=60) as answer:
-        return json.load(answer)
+    for wait in (5, 15, 30, 60, None):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                return json.load(answer)
+        except (urllib.error.URLError, TimeoutError) as failed:
+            if wait is None or isinstance(failed, urllib.error.HTTPError) and failed.code < 500:
+                raise
+            time.sleep(wait)
 
 
 def main(arguments):
