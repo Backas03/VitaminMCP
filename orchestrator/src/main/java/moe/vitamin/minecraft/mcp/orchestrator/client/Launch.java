@@ -54,7 +54,7 @@ final class Launch {
     private Phase phase = Phase.WAITING_FOR_LAUNCHER;
     private LaunchException failure;
     private boolean settled;
-    private boolean stillOpen;
+    private ProcessHandle stuck;
     private boolean over;
     private boolean endedByPerson;
     private long personStopUntil;
@@ -103,7 +103,7 @@ final class Launch {
     }
 
     synchronized boolean isStillOpen() {
-        return stillOpen;
+        return stuck != null && stuck.isAlive();
     }
 
     synchronized Duration personStopLeft() {
@@ -129,7 +129,7 @@ final class Launch {
 
     synchronized Status status() {
         return new Status(phase, elapsed(), message(), ticket.control(), controlRefusedBy,
-                Optional.ofNullable(player), Optional.ofNullable(instanceId), Optional.ofNullable(failure));
+                Optional.ofNullable(player), Optional.ofNullable(instanceId), Optional.ofNullable(toldFailure()));
     }
 
     Status stop() {
@@ -418,17 +418,14 @@ final class Launch {
             if (gone) {
                 free();
             } else {
-                keep();
+                keep(started);
                 started.onExit().thenRun(this::free);
             }
         }
     }
 
-    private synchronized void keep() {
-        if (failure != null) {
-            failure = new LaunchException(failure.error(), failure.getMessage() + " " + STILL_OPEN, failure);
-        }
-        stillOpen = true;
+    private synchronized void keep(ProcessHandle started) {
+        stuck = started;
         settled = true;
         changed();
     }
@@ -436,7 +433,6 @@ final class Launch {
     private void free() {
         ClientLauncher.discard(lock);
         synchronized (this) {
-            stillOpen = false;
             settled = true;
             over = true;
             notifyAll();
@@ -515,12 +511,18 @@ final class Launch {
             case STARTING -> "The game is starting.";
             case JOINING -> "The game is joining the server.";
             case STOPPED -> afterStop();
-            case FAILED -> failure.getMessage();
+            case FAILED -> toldFailure().getMessage();
         };
     }
 
+    private LaunchException toldFailure() {
+        return failure == null || !isStillOpen()
+                ? failure
+                : new LaunchException(failure.error(), failure.getMessage() + " " + STILL_OPEN, failure);
+    }
+
     private String afterStop() {
-        if (stillOpen) {
+        if (isStillOpen()) {
             return STILL_OPEN;
         }
         if (player == null) {

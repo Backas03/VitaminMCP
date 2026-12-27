@@ -508,6 +508,7 @@ class ClientLauncherTest {
 
         process.destroyForcibly();
         gone(process);
+        assertEquals("The game was closed. MultiMC stays open.", launcher.status().message());
         assertEquals(Phase.WAITING_FOR_LAUNCHER, beginWhenFree(launcher).phase());
     }
 
@@ -516,7 +517,8 @@ class ClientLauncherTest {
         ClientLauncher launcher = launcher(() -> true, this::ask, (game, patience) -> false, QUICK);
         launcher.begin(request("a", false, (player, name) -> true));
         Game game = game(asked());
-        game.introduce(javaProcess());
+        Process process = javaProcess();
+        game.introduce(process);
         assertEquals(new LifelineLine.Refused("player_online"), game.hear());
 
         Status stopped = launcher.stop();
@@ -525,6 +527,15 @@ class ClientLauncherTest {
         for (String message : List.of(stopped.message(), stopped.failure().orElseThrow().getMessage())) {
             assertTrue(message.contains("may still be open"), message);
             assertFalse(message.contains("was closed"), message);
+        }
+
+        process.destroyForcibly();
+        gone(process);
+        Status later = launcher.status();
+        assertEquals(LaunchError.PLAYER_ONLINE, later.failure().orElseThrow().error());
+        for (String message : List.of(later.message(), later.failure().orElseThrow().getMessage())) {
+            assertTrue(message.contains("Some Player"), message);
+            assertFalse(message.contains("may still be open"), message);
         }
     }
 
