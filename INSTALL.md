@@ -586,7 +586,7 @@ VitaminMCP never signs you in and installs no Java. Do this once:
    the first attempt below, the new instance is there: choose the Java in that one only, as in the
    [table of step 5](#install-the-mod).
 5. **On macOS, quit MultiMC** with Cmd+Q before the first start, and again whenever the model asks you to.
-   A MultiMC that is open does not get the request there. On Windows and Linux it may stay open.
+   Closing its window may not be enough. On Windows and Linux it may stay open.
 
 The server needs the VitaminMCP plugin of release 4.0.0 or later, with two settings in
 `plugins/VitaminMCP/config.yml`:
@@ -759,13 +759,14 @@ in again.
    first start of each version takes the longest.
 4. The window of the game opens, the game joins the server, and the model gets the first screenshot.
 
-**MultiMC may need a click from you**: a first setup window, a new sign-in, an update. The model is
-told to ask you for it and not to click there itself. If no game has started after 60 seconds, it is
-told to send you to the MultiMC window. After 15 minutes the start fails. If MultiMC is still
-downloading then, let it finish and ask again.
+**MultiMC may need a click from you**: a first setup window, a new sign-in, an update. From the
+first answer on, the model is told to send you to MultiMC, and not to click there itself. After 60 seconds
+the answer names the common reasons. After 15 minutes the start fails. If MultiMC is still downloading
+then, let it finish and ask again.
 
-**If MultiMC does not open**, start it by hand and do what it asks. On Linux, look whether
-[Qt 5](#get-multimc-ready) is installed. On macOS, quit it again before you ask for the next start.
+**On macOS, a MultiMC that is open already does not take the request.** The answer is `not_taken`, and the
+model asks you to quit MultiMC. If it is still at work or asks you to sign in, finish that first. Then
+press Cmd+Q in it and ask for the start again.
 
 A game that appears after a failed start ends by itself, unless the mod in it is turned off. Such a game
 joins no server. Close it yourself.
@@ -816,7 +817,7 @@ The answer starts with one of these words, followed by the reason:
 | `download_failed` | Check that this computer reaches github.com. If the MCP server does not run through `npx`, set `VITAMINMCP_CLIENT_MOD_JARS` |
 | `checksum_mismatch` | The downloaded mod is not the released file, and was thrown away. Do not take the mod from anywhere else |
 | `game_exited` | You closed the game, or it crashed. The log in MultiMC says more |
-| `launch_failed` | The answer says why: administrator rights, on Linux [no display](#switch-it-on), a MultiMC that ended before it started the game, no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes. In the last case, close that game yourself |
+| `launch_failed` | The answer says why: administrator rights, on Linux [no display](#switch-it-on), no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes. In the last case, close that game yourself. **If MultiMC ended with an error**, start it by hand, do what it asks, quit it and ask again. On Linux, start it in a terminal to see which library is missing: [Qt 5](#get-multimc-ready) may not be installed. The same answer comes when you close the sign-in window of MultiMC |
 
 If `client_launch` is missing altogether, it is not switched on in the environment of this MCP server, the
 MCP server is a shared `--http` one, or it is older than 4.1.0.
