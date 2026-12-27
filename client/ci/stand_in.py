@@ -6,6 +6,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -17,6 +18,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CONFIG = "stand-in.json"
 LOG = "stand-in.log"
+STARTED = "stand-in.started"
+NOT_IMITATED = (
+    "a launcher that is already open: MultiMC hands the request to it, here every call is a process of its own",
+    "two requests for one instance: MultiMC does not start a running instance again, here a second game starts",
+    "how --server reaches the game: here always portablemc --join-server, never the old --server and --port arguments",
+    "MinMemAlloc, the Java settings and every other setting of the launcher and the instance",
+)
 SETTINGS = "multimc.cfg"
 RELEASE = "https://github.com/mindstorm38/portablemc/releases/download/v5.0.6/"
 PLAYER = "lab_player"
@@ -45,14 +53,39 @@ def mark_launched(instance, millis):
 
 
 def game_folder(instance):
-    preferred = instance / ".minecraft"
-    return preferred if preferred.is_dir() else instance / "minecraft"
+    plain, dotted = instance / "minecraft", instance / ".minecraft"
+    return plain if plain.is_dir() and not dotted.is_dir() else dotted
 
 
-def game_command(config, instance, server):
+def memory_of(data, instance):
+    own = settings(instance / "instance.cfg")
+    chosen = own if own.get("OverrideMemory") == "true" else settings(data / SETTINGS)
+    return chosen.get("MaxMemAlloc", chosen.get("MaxMemoryAlloc", "1024"))
+
+
+def started(data):
+    file = data / STARTED
+    return [int(line) for line in file.read_text(encoding="utf-8").split()] if file.exists() else []
+
+
+def end_started(data, end=None, own=None):
+    end = end or (lambda group: os.killpg(group, signal.SIGKILL))
+    own = os.getpgrp() if own is None else own
+    for group in started(data):
+        if group == own:
+            continue
+        try:
+            end(group)
+        except ProcessLookupError:
+            pass
+
+
+def game_command(config, instance, server, memory):
     pack = json.loads((instance / "mmc-pack.json").read_text(encoding="utf-8"))
     versions = {entry["uid"]: entry["version"] for entry in pack["components"] if not entry.get("disabled")}
-    memory = settings(instance / "instance.cfg").get("MaxMemAlloc", "1024")
+    minecraft = versions["net.minecraft"]
+    if int(minecraft.split(".")[0]) < 26 and "net.fabricmc.intermediary" not in versions:
+        raise ValueError(f"Minecraft {minecraft} with Fabric needs the net.fabricmc.intermediary component")
     command = list(config["portablemc"]) + [
         "--main-dir", config["main"], "start",
         f"fabric:{versions['net.minecraft']}:{versions['net.fabricmc.fabric-loader']}",
@@ -77,14 +110,23 @@ def launch(data, arguments):
     parser.add_argument("--server")
     given = parser.parse_args(arguments)
     data = Path(given.dir) if given.dir else data
+    with open(data / STARTED, "a", encoding="utf-8") as file:
+        file.write(f"{getattr(os, 'getpgrp', os.getpid)()}\n")
     config = json.loads((data / CONFIG).read_text(encoding="utf-8"))
     instances = data / settings(data / SETTINGS).get("InstanceDir", "instances")
     instance = instances / given.launch
     if Path(given.launch).name != given.launch or not (instance / "instance.cfg").is_file():
         note(data, f"there is no instance {given.launch!r}")
         return 0
-    command = game_command(config, instance, given.server)
-    game_folder(instance).mkdir(exist_ok=True)
+    try:
+        command = game_command(config, instance, given.server, memory_of(data, instance))
+    except ValueError as refused:
+        note(data, str(refused))
+        return 1
+    folder = game_folder(instance)
+    if not folder.is_dir():
+        note(data, f"made the game folder {folder.name}, as MultiMC does before it starts the game")
+    (folder / "server-resource-packs").mkdir(parents=True, exist_ok=True)
     game = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env={**os.environ, **config.get("environment", {})})
     with open(data / LOG, "ab") as log:

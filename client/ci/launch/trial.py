@@ -80,9 +80,10 @@ class Server:
 def joins_when_asked_directly(program, data, server):
     instance = data / "instances/lab-direct"
     (instance / "minecraft").mkdir(parents=True)
-    (instance / "instance.cfg").write_text("InstanceType=OneSix\nname=lab\nMaxMemAlloc=2048\n")
+    (instance / "instance.cfg").write_text("InstanceType=OneSix\nname=lab\nOverrideMemory=true\nMaxMemAlloc=2048\n")
     (instance / "mmc-pack.json").write_text(json.dumps({"formatVersion": 1, "components": [
         {"uid": "net.minecraft", "version": MINECRAFT},
+        {"uid": "net.fabricmc.intermediary", "version": MINECRAFT},
         {"uid": "net.fabricmc.fabric-loader", "version": LOADER}]}))
     (instance / "minecraft/options.txt").write_text(
         "onboardAccessibility:false\nskipMultiplayerWarning:true\njoinedFirstServer:true\n")
@@ -107,6 +108,14 @@ def joins_when_asked_directly(program, data, server):
         launcher.wait(60)
 
 
+def product_trial(program, work, jar, port):
+    if stand_in.WINDOWS:
+        say("product launcher: not run on Windows, the runner has high integrity and the launcher refuses to start "
+            "anything with these rights")
+        return True
+    return starts_through_the_launcher_of_the_product(program, work, jar, port)
+
+
 def starts_through_the_launcher_of_the_product(program, work, jar, port):
     mod = work / "empty-mod.jar"
     with zipfile.ZipFile(mod, "w") as packed:
@@ -118,7 +127,7 @@ def starts_through_the_launcher_of_the_product(program, work, jar, port):
         say(f"product launcher: exit={done.returncode} {done.stdout.strip()} {done.stderr.strip()[-2000:]}")
         return done.returncode == 0
     finally:
-        subprocess.run(["pkill", "-KILL", "-f", str(work)], check=False)
+        stand_in.end_started(program.parent)
 
 
 def main():
@@ -130,10 +139,12 @@ def main():
     program = data / ("MultiMC.exe" if stand_in.WINDOWS else "MultiMC")
     server = Server(work)
     passed = False
+    for part in stand_in.NOT_IMITATED:
+        say(f"not imitated: {part}")
     try:
         passed = joins_when_asked_directly(program, data, server)
-        if not stand_in.WINDOWS:
-            passed = starts_through_the_launcher_of_the_product(program, work, jar, server.port) and passed
+        (data / stand_in.STARTED).unlink(missing_ok=True)
+        passed = product_trial(program, work, jar, server.port) and passed
         return 0 if passed else 1
     finally:
         server.stop()

@@ -32,7 +32,7 @@ class StandInTest(unittest.TestCase):
                             ["-Dlab=1"], {})
         self.instance = self.data / "instances/ours"
         self.instance.mkdir()
-        (self.instance / "instance.cfg").write_text("InstanceType=OneSix\nname=Ours\nMaxMemAlloc=2048\n")
+        (self.instance / "instance.cfg").write_text("InstanceType=OneSix\nname=Ours\nOverrideMemory=true\nMaxMemAlloc=2048\n")
         (self.instance / "mmc-pack.json").write_text(json.dumps({"formatVersion": 1, "components": [
             {"uid": "net.minecraft", "version": "1.21.8"},
             {"uid": "net.fabricmc.intermediary", "version": "1.21.8"},
@@ -47,14 +47,52 @@ class StandInTest(unittest.TestCase):
         self.assertEqual(0, done.returncode, done.stderr)
         asked = json.loads(self.asked.read_text())
         self.assertIn("fabric:1.21.8:0.20.1", asked)
-        self.assertEqual(str(self.instance / "minecraft"), asked[asked.index("--mc-dir") + 1])
+        self.assertEqual(str(self.instance / ".minecraft"), asked[asked.index("--mc-dir") + 1])
         self.assertEqual(["--join-server", "abc.vitaminmcp.invalid", "--join-server-port", "1"], asked[-4:])
         self.assertIn("--jvm-arg=-Xmx2048M", asked)
         self.assertIn("--jvm-arg=-Dlab=1", asked)
 
     def test_prefers_the_dot_minecraft_folder_as_multimc_does(self):
+        (self.instance / "minecraft").mkdir()
         (self.instance / ".minecraft").mkdir()
         self.assertEqual(self.instance / ".minecraft", stand_in.game_folder(self.instance))
+
+    def test_takes_the_minecraft_folder_when_it_is_the_only_one(self):
+        (self.instance / "minecraft").mkdir()
+        self.assertEqual(self.instance / "minecraft", stand_in.game_folder(self.instance))
+
+    def test_makes_the_missing_game_folder_as_multimc_does_and_says_so(self):
+        self.launch("--launch", "ours")
+        self.assertTrue((self.instance / ".minecraft/server-resource-packs").is_dir())
+        self.assertIn("made the game folder", (self.data / stand_in.LOG).read_text())
+
+    def test_takes_the_memory_of_the_launcher_without_the_override_of_the_instance(self):
+        (self.instance / "instance.cfg").write_text("InstanceType=OneSix\nMaxMemAlloc=2048\n")
+        self.launch("--launch", "ours")
+        self.assertIn("--jvm-arg=-Xmx1024M", json.loads(self.asked.read_text()))
+
+    def test_takes_the_memory_the_launcher_is_set_to(self):
+        (self.instance / "instance.cfg").write_text("InstanceType=OneSix\nOverrideMemory=false\nMaxMemAlloc=2048\n")
+        (self.data / stand_in.SETTINGS).write_text("InstanceDir=instances\nMaxMemAlloc=1500\n")
+        self.launch("--launch", "ours")
+        self.assertIn("--jvm-arg=-Xmx1500M", json.loads(self.asked.read_text()))
+
+    def test_refuses_an_instance_below_26_without_intermediary(self):
+        (self.instance / "mmc-pack.json").write_text(json.dumps({"formatVersion": 1, "components": [
+            {"uid": "net.minecraft", "version": "1.21.8"},
+            {"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"}]}))
+        done = self.launch("--launch", "ours")
+        self.assertEqual(1, done.returncode, done.stderr)
+        self.assertFalse(self.asked.exists())
+        self.assertIn("intermediary", (self.data / stand_in.LOG).read_text())
+
+    def test_needs_no_intermediary_from_26_on(self):
+        (self.instance / "mmc-pack.json").write_text(json.dumps({"formatVersion": 1, "components": [
+            {"uid": "net.minecraft", "version": "26.1.2"},
+            {"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"}]}))
+        done = self.launch("--launch", "ours")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertTrue(self.asked.exists())
 
     def test_takes_the_data_folder_multimc_is_given(self):
         done = subprocess.run([sys.executable, str(Path(stand_in.__file__)), "--data", str(self.data / "elsewhere"),
@@ -83,6 +121,16 @@ class StandInTest(unittest.TestCase):
             self.assertEqual(0, done.returncode, done.stderr)
         self.assertFalse(self.asked.exists())
         self.assertIn("there is no instance", (self.data / stand_in.LOG).read_text())
+
+    def test_records_the_process_group_it_runs_in(self):
+        self.launch("--launch", "ours")
+        self.assertEqual(1, len(stand_in.started(self.data)))
+
+    def test_ends_the_groups_it_recorded_and_no_other(self):
+        (self.data / stand_in.STARTED).write_text("41\n42\n7\n")
+        ended = []
+        stand_in.end_started(self.data, ended.append, 7)
+        self.assertEqual([41, 42], ended)
 
     def test_has_a_pinned_archive_for_every_runner(self):
         pinned = json.loads((stand_in.HERE / "portablemc.json").read_text(encoding="utf-8"))
