@@ -729,10 +729,10 @@ that ends in `ready` also takes the first screenshot, and can take up to 45 seco
 | `status` | Meaning | What to do |
 |---|---|---|
 | `waiting_for_launcher` | MultiMC was asked, and has not started the game yet | Tell the person what `message` asks of them, then call again. MultiMC may be downloading, or need a click that only they may make |
-| `starting` | the game is loading | Call again |
-| `joining` | the game is on its way to the server | Call again |
+| `starting` | the game is loading | Call again. After 60 seconds `message` asks for a person to look at the game window |
+| `joining` | the game is on its way to the server | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `ready` | the server's agent sees the player. The first screenshot is in the answer | Go on with `client_inspect` |
-| `not_on_server` | the game is open, but not on that server: it was refused, kicked, or the person left | It does not join again by itself. `client_inspect` with `what: "diagnostics"` may say why. Ask the person, then call with `stop: true` and start again |
+| `not_on_server` | the game is open, but not on that server: it was refused, kicked, or the person left, or for 60 seconds it was not on its way there | It does not join again by itself. `client_inspect` with `what: "diagnostics"` may say why. Ask the person, then call with `stop: true` and start again |
 | `stopped` | nothing is waited for any more | `message` says whether a game may still be open. Call again to start another one |
 
 A start that is refused or fails is an error that begins with its code, such as `read_only`,
