@@ -141,7 +141,8 @@ class MultiMcTest {
 
     @Test
     void aNetworkFileSystemIsToldFromADisk() throws IOException {
-        for (String network : List.of("nfs", "nfs4", "CIFS", "smbfs", "webdav", "fuse.sshfs")) {
+        for (String network : List.of("nfs", "nfs4", "CIFS", "smb3", "9p", "afs", "ceph", "coda", "pvfs2",
+                "glusterfs", "fuse.glusterfs", "lustre", "smbfs", "afpfs", "webdav", "ftp", "fuse.sshfs")) {
             assertTrue(LocalPath.isNetwork(network), network);
         }
         for (String disk : List.of("ext4", "apfs", "btrfs", "NTFS", Files.getFileStore(stage.root).type())) {
