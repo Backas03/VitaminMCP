@@ -49,6 +49,7 @@ lifecycle. That also means it works on plugins you did not write — anything in
 | `bot_view` | Live localhost viewer for one bot — the world, or the menu it has open |
 | `client_inspect` | Look through your own Minecraft client: a screenshot, the open screen and HUD as text, or why something looks wrong. Needs the [client mod](#your-own-minecraft-client) |
 | `client_act` | Press keys, click and type in that client. Off until you allow it |
+| `client_launch` | Start that client through [your own MultiMC](INSTALL.md#6-let-your-assistant-start-the-game-if-you-use-multimc) and join a server on this computer. Off until you switch it on |
 
 ### Scenario steps
 
@@ -180,6 +181,10 @@ No VitaminMCP tool can press a key until you set `control=true` there. **Read
 [the warnings](INSTALL.md#let-it-control-the-game) before you do.** The whole way, and what to do when
 attaching is refused, is in
 [INSTALL.md](INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots).
+
+**If you use MultiMC, your assistant can start the game for you**, on a server that runs on this computer.
+It plays with your default account, in an instance of its own that comes with the mod. This is off until
+you [switch it on](INSTALL.md#6-let-your-assistant-start-the-game-if-you-use-multimc).
 
 Full installation and usage docs: **[backas03.github.io/VitaminMCP](https://backas03.github.io/VitaminMCP/)**
 — every tool, scenario runs, multi-server sessions, and remote-server setup are covered in

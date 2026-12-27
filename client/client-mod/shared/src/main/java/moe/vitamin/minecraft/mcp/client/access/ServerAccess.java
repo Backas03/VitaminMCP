@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
 
 public final class ServerAccess {
 
-    interface Reader {
+    public interface Reader {
         ModConfig read(Path file) throws IOException;
     }
 
@@ -53,7 +53,7 @@ public final class ServerAccess {
         this(file, ModConfig::load, names, lookups);
     }
 
-    ServerAccess(Path file, Reader reader, Function<String, List<InetAddress>> names, Executor lookups) {
+    public ServerAccess(Path file, Reader reader, Function<String, List<InetAddress>> names, Executor lookups) {
         this.file = file;
         this.reader = reader;
         this.names = names;

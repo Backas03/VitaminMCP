@@ -4,13 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
@@ -317,10 +320,10 @@ class InputRunnerTest {
 
     @Test
     void escapeStopsARunAndAlsoAHeldControl() {
-        assertFalse(runner.escape());
+        assertFalse(runner.escape(() -> { }));
         CompletableFuture<RunReport> result = submit(HOLDER, 60_000, down(W), new ActStep.Wait(100));
         ticks(4);
-        assertTrue(runner.escape());
+        assertTrue(runner.escape(() -> { }));
         runner.tick();
         assertEquals("cancelled", refusal(result).code());
         assertTrue(refusal(result).getMessage().contains("Esc"));
@@ -330,18 +333,41 @@ class InputRunnerTest {
         submit(OTHER, 60_000, new ActStep.Wait(1));
         ticks(3);
         assertTrue(runner.held());
-        assertTrue(runner.escape());
+        assertTrue(runner.escape(() -> { }));
         assertFalse(runner.held());
         nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
-        assertFalse(runner.escape());
+        assertFalse(runner.escape(() -> { }));
         assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W))).code());
+    }
+
+    @Test
+    void saysThatThePersonStoppedOnlyAfterItHasStopped() {
+        assertFalse(runner.escape(() -> fail("nothing ran")));
+        CompletableFuture<RunReport> result = submit(HOLDER, 0, down(W), new ActStep.Wait(100));
+        ticks(4);
+        IllegalStateException unwritten = new IllegalStateException("no home");
+        assertSame(unwritten, assertThrows(IllegalStateException.class, () -> runner.escape(() -> {
+            assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W))).code());
+            throw unwritten;
+        })));
+        runner.frame();
+        assertEquals("cancelled", refusal(result).code());
+        assertEquals("-" + W + " 0", hands.pressed().getLast());
+
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
+        CompletableFuture<RunReport> late = submit(OTHER, 0, down(W));
+        ticks(2);
+        done(late);
+        AtomicInteger told = new AtomicInteger();
+        assertFalse(runner.escape(told::incrementAndGet));
+        assertEquals(1, told.get());
     }
 
     @Test
     void nobodyActsForAMinuteAfterEscape() {
         CompletableFuture<RunReport> result = submit(HOLDER, 0, down(W), new ActStep.Wait(100));
         ticks(4);
-        runner.escape();
+        runner.escape(() -> { });
         runner.frame();
         Refusal stopped = refusal(result);
         assertTrue(stopped.getMessage().contains("60 more seconds"), stopped.getMessage());
@@ -360,7 +386,7 @@ class InputRunnerTest {
         ticks(2);
         done(result);
         nanos.addAndGet(TimeUnit.SECONDS.toNanos(5) - 1);
-        assertFalse(runner.escape());
+        assertFalse(runner.escape(() -> { }));
         assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W))).code());
         nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
         assertEquals("cancelled", assertThrows(Refusal.class, () -> submit(HOLDER, 0, down(W))).code());
@@ -368,7 +394,7 @@ class InputRunnerTest {
         ticks(2);
         done(next);
         nanos.addAndGet(TimeUnit.SECONDS.toNanos(5));
-        assertFalse(runner.escape());
+        assertFalse(runner.escape(() -> { }));
         assertFalse(submit(OTHER, 0, down(W)).isDone());
     }
 

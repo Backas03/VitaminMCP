@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import moe.vitamin.minecraft.mcp.contract.client.ModConfigFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,7 +35,9 @@ class ModConfigTest {
         String written = Files.readString(file);
         assertTrue(written.contains("allowed-servers=localhost,127.0.0.1,[::1]\n"));
         assertTrue(written.contains("through a tunnel or proxy on this computer looks like localhost too"));
+        assertTrue(written.contains("Add the line control=true"));
         assertFalse(written.toLowerCase(Locale.ROOT).contains("rejoin"));
+        assertFalse(ModConfigFile.refusesControl(file.getParent()));
     }
 
     @Test

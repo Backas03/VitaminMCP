@@ -57,6 +57,7 @@ final class SmokeMain {
             case PAIRING -> pairing(spec, settings);
             case DIAGNOSE -> diagnose(spec, settings);
             case ACT -> act(spec, settings);
+            case LAUNCH, LAUNCH_ENDS, LAUNCH_PERSON -> launch(spec, settings);
         };
     }
 
@@ -327,6 +328,79 @@ final class SmokeMain {
             summarize(settings, run.checks());
         }
         return run.checks().exitCode();
+    }
+
+    private static int launch(Spec spec, Settings settings) throws IOException {
+        int port = settings.serverPort();
+        int agent = agentPort(spec);
+        String system = System.getProperty("os.name");
+        StandInData standIn = new StandInData(settings.launching().standIn());
+        try (PackHost host = new PackHost(settings.pack());
+                Transport server = paper(spec, settings, settings.serverDirectory().resolve("a"), port, agent,
+                        "server-a.log", List.of("require-resource-pack=true", "resource-pack=" + host.url(),
+                                "accepts-transfers=true"), false)) {
+            Supplier<Mcp> packaged = settings.launching().npmPackage() == null
+                    ? null : () -> packagedServer(settings);
+            LaunchRun run = new LaunchRun(spec,
+                    new LaunchRun.Servers(() -> launchingServer(settings), packaged,
+                            system.startsWith("Linux") ? () -> serverWithoutDisplay(settings) : null), standIn,
+                    new LaunchRun.Site(server, port, agent, host), settings.home(), settings.out(),
+                    system.startsWith("Linux") ? new XdotoolHands() : null,
+                    system.startsWith("Windows") && !settings.launching().windowsMedium(),
+                    minecraftFolder(system), LaunchRun.Limits.USUAL);
+            try {
+                switch (settings.check()) {
+                    case LAUNCH -> run.play();
+                    case LAUNCH_ENDS -> run.ends();
+                    default -> run.persons();
+                }
+            } finally {
+                summarize(settings, run.checks());
+            }
+            return run.checks().exitCode();
+        }
+    }
+
+    private static Path minecraftFolder(String system) {
+        Path home = Path.of(System.getProperty("user.home"));
+        if (system.startsWith("Windows")) {
+            return Path.of(System.getenv("APPDATA"), ".minecraft");
+        }
+        return system.startsWith("Mac")
+                ? home.resolve("Library").resolve("Application Support").resolve("minecraft")
+                : home.resolve(".minecraft");
+    }
+
+    private static McpClient launchingServer(Settings settings) {
+        return McpClient.start(
+                List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
+                settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY, launchingEnvironment(settings));
+    }
+
+    private static McpClient serverWithoutDisplay(Settings settings) {
+        Map<String, String> environment = new LinkedHashMap<>(launchingEnvironment(settings));
+        environment.put("DISPLAY", "");
+        environment.put("WAYLAND_DISPLAY", "");
+        return McpClient.start(
+                List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
+                settings.home(), settings.out().resolve("mcp-no-display.log"), MCP_REPLY, environment);
+    }
+
+    private static McpClient packagedServer(Settings settings) {
+        Map<String, String> environment = new LinkedHashMap<>(launchingEnvironment(settings));
+        environment.put("VITAMINMCP_SERVER_JAR", settings.mcpJar().toString());
+        String npx = System.getProperty("os.name").startsWith("Windows") ? "npx.cmd" : "npx";
+        return McpClient.start(
+                List.of(npx, "-y", "--package=" + settings.launching().npmPackage(), "vitaminmcp"),
+                settings.home(), settings.out().resolve("mcp-npx.log"), MCP_REPLY, environment);
+    }
+
+    private static Map<String, String> launchingEnvironment(Settings settings) {
+        return Map.of("VITAMINMCP_CLIENT_LAUNCH", "true",
+                "VITAMINMCP_CLIENT_LAUNCHER", settings.launching().standIn().toString(),
+                "VITAMINMCP_CLIENT_CONTROL", "true",
+                "VITAMINMCP_CLIENT_MOD_JARS", settings.launching().modJars().toString(),
+                "VITAMINMCP_RUNNER_JAR", settings.launching().runner().toString());
     }
 
     private static int judged(Settings settings, Judge.Verdict verdict) throws IOException {

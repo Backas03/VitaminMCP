@@ -60,7 +60,8 @@ public record ClientState(
         }
     }
 
-    public record Hud(List<BossBar> bossBars, String actionBar, String title, String subtitle, Sidebar sidebar) {
+    public record Hud(List<BossBar> bossBars, String actionBar, String title, String subtitle, Sidebar sidebar,
+            boolean truncated) {
 
         public Hud {
             bossBars = bossBars == null ? List.of() : List.copyOf(bossBars);

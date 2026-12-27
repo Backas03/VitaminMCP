@@ -23,6 +23,7 @@ public record ClientHandshake(
         String modVersion,
         String minecraftVersion) {
 
+    private static final String FOLDER = "clients";
     private static final String SUFFIX = ".properties";
 
     public ClientHandshake {
@@ -40,15 +41,27 @@ public record ClientHandshake(
     }
 
     public static Path directory() {
-        return LocalHandshake.directory().resolveSibling("clients");
+        return LocalHandshake.directory().resolveSibling(FOLDER);
     }
 
     public static Path fileFor(String instanceId) {
-        return directory().resolve(UUID.fromString(instanceId) + SUFFIX);
+        return fileFor(directory(), instanceId);
+    }
+
+    private static Path fileFor(Path directory, String instanceId) {
+        return directory.resolve(UUID.fromString(instanceId) + SUFFIX);
     }
 
     public void write() throws IOException {
-        Path file = fileFor(instanceId);
+        writeTo(directory());
+    }
+
+    public void writeUnder(Path home) throws IOException {
+        writeTo(home.resolve(FOLDER));
+    }
+
+    private void writeTo(Path directory) throws IOException {
+        Path file = fileFor(directory, instanceId);
         OwnerOnly.createDirectory(file.getParent());
 
         Properties properties = new Properties();
@@ -88,6 +101,10 @@ public record ClientHandshake(
 
     public static void remove(String instanceId) throws IOException {
         Files.deleteIfExists(fileFor(instanceId));
+    }
+
+    public static void removeUnder(Path home, String instanceId) throws IOException {
+        Files.deleteIfExists(fileFor(home.resolve(FOLDER), instanceId));
     }
 
     private static Optional<ClientHandshake> read(Path file) {

@@ -30,6 +30,7 @@ const ASSETS = [
   'bot-runner-darwin-arm64',
   'bot-runner-viewer-win-x64.tgz',
 ];
+const MOD_VERSIONS = path.join(REPOSITORY, 'client/client-mod/versions');
 const API = 'https://api.github.com/repos/Backas03/VitaminMCP/releases/tags';
 
 /** The version this project is on, read from the single place that declares it. */
@@ -44,6 +45,13 @@ async function projectVersion() {
     throw new Error(`No version declared in ${conventions}`);
   }
   return match[1];
+}
+
+async function clientMods() {
+  const folders = await fs.readdir(MOD_VERSIONS, { withFileTypes: true });
+  return folders.filter((folder) => folder.isDirectory())
+    .map((folder) => `vitaminmcp-client-mod-${folder.name}.jar`)
+    .sort();
 }
 
 /** Hashes jars built into a directory. */
@@ -66,13 +74,20 @@ async function fromDistAssets(directory) {
   const assets = {};
   for (const name of ASSETS) {
     const source = path.join(directory, name.endsWith('.tgz') ? 'assets' : 'runners');
-    const entries = await fs.readdir(source).catch(() => []);
-    if (!entries.includes(name)) {
-      throw new Error(`${source} holds no ${name}. Build the runner and viewer assets first.`);
-    }
-    assets[name] = createHash('sha256').update(await fs.readFile(path.join(source, name))).digest('hex');
+    assets[name] = await hashIn(source, name, 'Build the runner and viewer assets first.');
+  }
+  for (const name of await clientMods()) {
+    assets[name] = await hashIn(path.join(directory, 'client-mods'), name, 'Build the client mods first.');
   }
   return assets;
+}
+
+async function hashIn(source, name, advice) {
+  const entries = await fs.readdir(source).catch(() => []);
+  if (!entries.includes(name)) {
+    throw new Error(`${source} holds no ${name}. ${advice}`);
+  }
+  return createHash('sha256').update(await fs.readFile(path.join(source, name))).digest('hex');
 }
 
 /** Reads the digests GitHub reports for what a release actually serves. */
@@ -106,7 +121,7 @@ async function fromTagAssets(tag) {
   if (!response.ok) throw new Error(`No release ${tag}: ${response.status} ${response.statusText}`);
   const assets = (await response.json()).assets ?? [];
   const checksums = {};
-  for (const name of ASSETS) {
+  for (const name of [...ASSETS, ...await clientMods()]) {
     const asset = assets.find((candidate) => candidate.name === name);
     if (!asset?.digest?.startsWith('sha256:')) {
       throw new Error(`Release ${tag} has no sha256 asset named ${name}.`);
@@ -145,7 +160,7 @@ async function verify() {
       throw new Error(`checksums.json has no hash for ${name}.`);
     }
   }
-  for (const name of ASSETS) {
+  for (const name of [...ASSETS, ...await clientMods()]) {
     if (!stamped.assets?.[name]) throw new Error(`checksums.json has no asset hash for ${name}.`);
   }
   process.stdout.write(`checksums.json matches vitaminmcp ${version}

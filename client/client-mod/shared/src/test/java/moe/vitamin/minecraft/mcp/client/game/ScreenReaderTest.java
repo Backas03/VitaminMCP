@@ -83,7 +83,7 @@ class ScreenReaderTest {
         });
         Screen screen = container(menu);
 
-        ClientState.Screen seen = ScreenReader.read(screen, 2, NO_TOOLTIP, false);
+        ClientState.Screen seen = ScreenReader.read(screen, 2, NO_TOOLTIP);
         assertEquals("ContainerScreen", seen.type());
         assertEquals("Shop", seen.title());
         assertTrue(seen.container());
@@ -111,7 +111,7 @@ class ScreenReaderTest {
             lines.add(Component.empty());
         }
 
-        ClientState.Screen seen = ScreenReader.read(container(menu), 2, stack -> lines, false);
+        ClientState.Screen seen = ScreenReader.read(container(menu), 2, stack -> lines);
         ClientState.Item item = seen.slots().getFirst().item();
         assertEquals("minecraft:diamond", item.id());
         assertEquals(3, item.count());
@@ -121,7 +121,7 @@ class ScreenReaderTest {
         assertFalse(seen.truncated());
 
         lines.add(Component.literal("cut"));
-        ClientState.Screen cut = ScreenReader.read(container(menu), 2, stack -> lines, false);
+        ClientState.Screen cut = ScreenReader.read(container(menu), 2, stack -> lines);
         assertEquals(item, cut.slots().getFirst().item());
         assertTrue(cut.truncated());
     }
@@ -150,7 +150,7 @@ class ScreenReaderTest {
         Screen kicked = GameObjects.withoutConstructor(DisconnectedScreen.class);
         GameObjects.set(kicked, "details", new DisconnectionDetails(text));
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
-            ClientState.Screen seen = ScreenReader.read(shop, 1, stack -> List.of(text), false);
+            ClientState.Screen seen = ScreenReader.read(shop, 1, stack -> List.of(text));
             assertEquals(truncated, seen.truncated());
             assertEquals(shown, seen.title());
             assertEquals(shown, seen.slots().getFirst().item().name());
@@ -169,11 +169,11 @@ class ScreenReaderTest {
         AtomicLong nanos = new AtomicLong();
         long half = ScreenReader.TOOLTIP_NANOS / 2;
 
-        ClientState.Screen all = ScreenReader.read(screen, 1, slowly(nanos, half), false, nanos::get);
+        ClientState.Screen all = ScreenReader.read(screen, 1, slowly(nanos, half), nanos::get);
         assertEquals(List.of(1, 1, 1), tooltipSizes(all));
         assertFalse(all.truncated());
 
-        ClientState.Screen cut = ScreenReader.read(screen, 1, slowly(nanos, half + 1), false, nanos::get);
+        ClientState.Screen cut = ScreenReader.read(screen, 1, slowly(nanos, half + 1), nanos::get);
         assertEquals(List.of(1, 1, 0), tooltipSizes(cut));
         assertEquals("minecraft:diamond", cut.slots().getLast().item().id());
         assertTrue(cut.truncated());
@@ -210,7 +210,7 @@ class ScreenReaderTest {
         Screen screen = container(menu);
         GameObjects.set(screen, "hoveredSlot", menu.slots.get(2));
 
-        List<ClientState.Slot> seen = ScreenReader.read(screen, 1, NO_TOOLTIP, false).slots();
+        List<ClientState.Slot> seen = ScreenReader.read(screen, 1, NO_TOOLTIP).slots();
         assertEquals(List.of(0, 1, 2), seen.stream().map(ClientState.Slot::slot).toList());
         assertEquals(List.of(8, 7, 6), seen.stream().map(ClientState.Slot::index).toList());
         assertEquals(List.of(0, 1, 2), ScreenReader.slots(screen, 1).stream().map(SlotArea::slot).toList());
@@ -224,10 +224,9 @@ class ScreenReaderTest {
         Container shop = new SimpleContainer(1);
         Menu menu = new Menu();
         IntStream.range(0, ClientState.MOST_SLOTS).forEach(i -> menu.add(new Slot(shop, 0, 8, 18)));
-        assertFalse(ScreenReader.read(container(menu), 1, NO_TOOLTIP, false).truncated());
-        assertTrue(ScreenReader.read(container(menu), 1, NO_TOOLTIP, true).truncated());
+        assertFalse(ScreenReader.read(container(menu), 1, NO_TOOLTIP).truncated());
         menu.add(new Slot(shop, 0, 8, 18));
-        ClientState.Screen cut = ScreenReader.read(container(menu), 1, NO_TOOLTIP, false);
+        ClientState.Screen cut = ScreenReader.read(container(menu), 1, NO_TOOLTIP);
         assertEquals(ClientState.MOST_SLOTS, cut.slots().size());
         assertTrue(cut.truncated());
         assertEquals(ClientState.MOST_SLOTS + 1, ScreenReader.slots(container(menu), 1).size());
@@ -238,7 +237,7 @@ class ScreenReaderTest {
         Screen pause = GameObjects.withoutConstructor(PauseScreen.class);
         GameObjects.set(pause, "title", Component.literal("\u00a7lGame Menu\n"));
         assertEquals(new ClientState.Screen("PauseScreen", "Game Menu", false, List.of(), false),
-                ScreenReader.read(pause, 2, NO_TOOLTIP, false));
+                ScreenReader.read(pause, 2, NO_TOOLTIP));
         assertNull(ScreenReader.hoveredSlot(pause));
         assertNull(ScreenReader.hoveredSlot(null));
         assertEquals(List.of(), ScreenReader.slots(null, 2));

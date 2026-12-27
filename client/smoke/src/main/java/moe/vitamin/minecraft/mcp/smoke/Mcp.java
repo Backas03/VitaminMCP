@@ -28,6 +28,14 @@ interface Mcp extends AutoCloseable {
 
     Reply call(String tool, Map<String, Object> arguments);
 
+    default void kill() {
+        close();
+    }
+
+    default List<ProcessHandle> processes() {
+        return List.of();
+    }
+
     @Override
     void close();
 }

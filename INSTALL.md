@@ -8,7 +8,8 @@ launches, and the **agent plugin on the Minecraft server**, which is where every
 about happens.
 
 A third part is optional: a Fabric mod for [your own Minecraft client](#5-attach-to-your-own-minecraft-client-if-you-want-screenshots),
-for screenshots of what a player really sees.
+for screenshots of what a player really sees. If you use MultiMC, your assistant can
+[start that client for you](#6-let-your-assistant-start-the-game-if-you-use-multimc).
 
 ## 1. Connect your MCP client
 
@@ -149,7 +150,8 @@ npx -y vitaminmcp --http 25584
 ```
 
 Only `true` counts. With `control=true` in the mod, every program and every account on this
-computer can then control your game as well.
+computer can then control your game as well. `client_launch`, the tool that
+[starts the game](#6-let-your-assistant-start-the-game-if-you-use-multimc), is never on a shared server.
 
 **The Windows service cannot have the client tools.** `service install` has no option for this variable,
 and the service runs under an account of its own, which cannot read the folder where the mod leaves
@@ -339,7 +341,8 @@ Skip this section if bots and the agent are enough.
 A bot receives what the server sends, but it draws nothing. To see a resource pack GUI, a custom
 font or a HUD the way a player does, the MCP server attaches to a Minecraft Java client that you
 start yourself. That takes a Fabric mod in the game. The game has to run on the same computer, and
-under the same user, as the MCP server.
+under the same user, as the MCP server. If you use MultiMC, [step 6](#6-let-your-assistant-start-the-game-if-you-use-multimc)
+can do the installing and the starting for you.
 
 ### Install the mod
 
@@ -444,7 +447,9 @@ allowed-servers=localhost:25565,test.example.com:25565
 
 Reading needs nothing more than the steps above. Pressing keys and clicking needs both of these:
 
-1. `control=true` in the mod's `config/vitaminmcp-client.properties`.
+1. The line `control=true` in the mod's `config/vitaminmcp-client.properties`. Add it if there is no
+   such line. A game that the assistant started
+   [has a switch of its own](#let-it-control-a-started-game).
 2. `read-only: false` in the agent's `plugins/VitaminMCP/config.yml`, and a server restart. **This
    opens more than the game**: `command_exec`, which runs any command as the console, and the bots.
 
@@ -489,7 +494,7 @@ The answer starts with one of these words, followed by the reason:
 
 | Answer | What to do |
 |---|---|
-| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with Fabric and the mod installed, and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL, container or Flatpak boundary. The Flatpak version of Prism Launcher has no access to `~/.vitaminmcp` by default: use another version of the launcher |
+| `no_client: No Minecraft client with the VitaminMCP mod is running` | Start the game with Fabric and the mod installed, and look for the line above in `logs/latest.log`. The game and the MCP server have to run as the same user, with the same `VITAMINMCP_HOME`, and not across a WSL, container or Flatpak boundary. The Flatpak version of Prism Launcher has no access to `~/.vitaminmcp` by default: use another version of the launcher. With MultiMC, your assistant can [start the game](#6-let-your-assistant-start-the-game-if-you-use-multimc) once you switch that on |
 | `no_client: No client answered properly` | `Not usable` names the game and the reason. A game that is still loading answers a little later. If it keeps failing, restart the game |
 | `no_client: No client is on ...` | Join the server that `session_start` connected to. The title screen and singleplayer give this answer too |
 | `no_client: The game could not connect to a server` | Check that the server is running, and join again |
@@ -497,7 +502,7 @@ The answer starts with one of these words, followed by the reason:
 | `server_not_allowed` | Add the server to `allowed-servers`. To find the address to add, see [below](#find-the-address-to-allow) |
 | `wire_mismatch` | The mod and the MCP server are too far apart, or the mod is too old for what was asked. The answer says which one to update |
 | `not_rendering` | The window is minimized. Restore it; it may stay behind other windows |
-| `control_disabled` | Set `control=true`, after reading the list above |
+| `control_disabled` | Set `control=true`, after reading the list above. For a game that the assistant started, see [step 6](#let-it-control-a-started-game) |
 | `read_only` | Set `read-only: false` in the agent's config and restart the server |
 | `not_paired` | The agent does not confirm that your player is on its server, or a bot had the same name. The answer says which. After a bot with your name, call `session_start` again for that session |
 | `cancelled` | The answer says why. After Esc, control is refused for 60 seconds. If the game changed servers or left the world, there is no such wait: check where the player is and ask again |
@@ -538,26 +543,343 @@ word. A game on a server that is not allowed gets no warning.
 To remove it, delete the jar from `mods/`. `config/vitaminmcp-client.properties` in the game folder
 and the screenshots in `~/.vitaminmcp/shots/` can be deleted as well.
 
+## 6. Let your assistant start the game, if you use MultiMC
+
+Skip this section if you start the game yourself. Step 5 is all you need then.
+
+With the tool `client_launch`, the model asks **your own MultiMC** to start a real game, and the game
+joins the server of an open session. The model then looks at it with `client_inspect`, as in step 5.
+You install no mod: VitaminMCP makes an instance of its own in MultiMC, with Fabric and the mod in
+it. **The tool is off until you switch it on.**
+
+What it works with:
+
+| | |
+|---|---|
+| Launcher | MultiMC only, not Prism Launcher or the official launcher |
+| Server | one that runs on this computer now and is joined directly. Not one on another machine, behind a proxy or through an SSH tunnel |
+| Account | the default account of MultiMC. The model cannot choose another |
+| Games | one at a time for each user of this computer |
+| Minecraft | the server versions listed [here](docs/reference.md#starting-the-game-with-multimc) |
+| MCP server | the one your client starts over stdio. Not a shared `--http` server, and not the Windows service |
+| Your rights | an ordinary user, [not an administrator](#not-as-administrator) |
+
+For everything else, start the game yourself and attach as in step 5.
+
+### Get MultiMC ready
+
+VitaminMCP never signs you in and installs no Java. Do this once:
+
+1. **On Linux, install Qt 5.** MultiMC ends at once without it. On Debian and Ubuntu:
+
+   ```bash
+   sudo apt install libqt5core5a libqt5gui5 libqt5widgets5 libqt5network5 libqt5xml5 libqt5svg5 libqt5dbus5
+   ```
+
+   [MultiMC's page](https://multimc.org/) names the packages of other distributions.
+2. **Start MultiMC and sign in** with an account that owns Minecraft. The accounts menu is at the top
+   right, and **Manage Accounts** in it adds one.
+3. **Choose the default account**: click it in the same menu, so that it is ticked. Every game starts
+   with this account.
+4. **Install Java**: 21 for Minecraft 1.21.x, 25 for 26.1.x. Choose it in MultiMC under **Settings**,
+   page **Java**, **Java path**. If your own instances need another Java, leave that setting alone. After
+   the first attempt below, the new instance is there: choose the Java in that one only, as in the
+   [table of step 5](#install-the-mod).
+5. **On macOS, quit MultiMC** with Cmd+Q before the first start, and again whenever the model asks you to.
+   Closing its window may not be enough. On Windows and Linux it may stay open.
+
+The server needs the VitaminMCP plugin of release 4.0.0 or later, with two settings in
+`plugins/VitaminMCP/config.yml`:
+
+- `read-only: false`, and a server restart. A player who joins changes the server: join events,
+  first-join rewards, saved player data. **This opens more than the game**: `command_exec`, which runs
+  any command as the console, and the bots.
+- `local-handshake: true`, which is the default.
+
+### Read this before you switch it on
+
+- **The model can start the game at any time** while a session is open. VitaminMCP does not ask you each
+  time.
+- **The window of the game may take the focus** from what you are doing. What you type then goes to the
+  game.
+- **The game plays as you**, with the default account of MultiMC. If that worries you, make a test
+  account the default.
+- **The server learns the name and UUID of that account.** The server's plugins and log have them, and
+  so do the answers the model reads.
+- **The limits in this section bind only a model that uses nothing but the tools.** VitaminMCP does not
+  open the file in which MultiMC keeps your accounts. An assistant that may run commands or edit files on
+  this computer can read and change that file, the settings of this section and everything in
+  `~/.vitaminmcp`.
+- **A started game accepts the server's resource pack without asking you.** Through the address of a
+  pack, a server can make this computer send requests to addresses inside your network. The same is
+  true in step 5 for any server you allow and whose pack you accept.
+- **If you are playing on that server with the same account, you stay.** The new game is turned away
+  before it joins. If you join while the started game is on the server, the server puts the started game
+  out.
+- **The mod is checked before it is put in place, not again when the game reads it.** A program that
+  runs as your user could change it in between. The game, its libraries and Java are for MultiMC to
+  check.
+
+### Not as administrator
+
+**`client_launch` starts nothing with administrator rights**, because the game and its mods would get
+them too. The answer is `launch_failed`. That happens
+
+- when your MCP client was started as administrator. Start it normally.
+- when `MultiMC.exe` is set to run as administrator. Turn that off in the properties of the file.
+- on Windows with User Account Control (UAC) turned off, and in the built-in Administrator account.
+- as root on Linux and macOS.
+
+There is no switch for this. A game that you start yourself still works there, as in step 5.
+
+### Switch it on
+
+Set these variables in the environment of the MCP server, and restart your MCP client:
+
+| Variable | Value |
+|---|---|
+| `VITAMINMCP_CLIENT_LAUNCH` | `true`. Nothing else switches the tool on |
+| `VITAMINMCP_CLIENT_LAUNCHER` | the full path of your MultiMC program |
+| `VITAMINMCP_CLIENT_LAUNCHER_DATA` | only if `multimc.cfg` is not beside the program, or on macOS not in `MultiMC.app/Data`: the full path of the folder that has it |
+| `VITAMINMCP_CLIENT_CONTROL` | only if the model may press keys: `true`. [Read this first](#let-it-control-a-started-game) |
+| `VITAMINMCP_CLIENT_MOD_JARS` | only if the MCP server does not run through `npx`, or cannot reach github.com: the full path of a folder with the `vitaminmcp-client-mod-<minecraft version>.jar` files of the same release. These are not checked against a checksum |
+
+The program is a different file on every system. Write the whole path, without `~`:
+
+| | Program |
+|---|---|
+| Windows | `MultiMC.exe` in the folder you unpacked |
+| macOS | `Contents/MacOS/MultiMC` inside `MultiMC.app` |
+| Linux | the file `MultiMC` at the top of the folder you unpacked, not the one in its `bin/`. MultiMC's Linux packages unpack to `.local/share/multimc` in your home folder |
+
+The program and MultiMC's folders have to be on a disk of this computer. A network drive is refused.
+
+**Windows**
+
+```json
+{
+  "mcpServers": {
+    "vitaminmcp": {
+      "command": "npx",
+      "args": ["-y", "vitaminmcp"],
+      "env": {
+        "VITAMINMCP_CLIENT_LAUNCH": "true",
+        "VITAMINMCP_CLIENT_LAUNCHER": "C:\\Games\\MultiMC\\MultiMC.exe"
+      }
+    }
+  }
+}
+```
+
+**macOS**
+
+```json
+{
+  "mcpServers": {
+    "vitaminmcp": {
+      "command": "npx",
+      "args": ["-y", "vitaminmcp"],
+      "env": {
+        "VITAMINMCP_CLIENT_LAUNCH": "true",
+        "VITAMINMCP_CLIENT_LAUNCHER": "/Applications/MultiMC.app/Contents/MacOS/MultiMC"
+      }
+    }
+  }
+}
+```
+
+**Linux**
+
+```json
+{
+  "mcpServers": {
+    "vitaminmcp": {
+      "command": "npx",
+      "args": ["-y", "vitaminmcp"],
+      "env": {
+        "VITAMINMCP_CLIENT_LAUNCH": "true",
+        "VITAMINMCP_CLIENT_LAUNCHER": "/home/alex/MultiMC/MultiMC"
+      }
+    }
+  }
+}
+```
+
+In JSON, a backslash is written twice. `C:/Games/MultiMC/MultiMC.exe` works on Windows too. A path with
+spaces stays as it is inside the quotes.
+
+**Claude Code without the plugin**, in a shell. If `vitaminmcp` is registered already, remove it first
+with `claude mcp remove vitaminmcp`:
+
+```bash
+claude mcp add vitaminmcp -e VITAMINMCP_CLIENT_LAUNCH=true -e "VITAMINMCP_CLIENT_LAUNCHER=C:/Games/MultiMC/MultiMC.exe" -- npx -y vitaminmcp
+```
+
+**Claude Code with the plugin**: the plugin brings its own entry, so put the variables into the `env`
+of `~/.claude/settings.json`, beside what is there. This switches the tool on in every project:
+
+```json
+{
+  "env": {
+    "VITAMINMCP_CLIENT_LAUNCH": "true",
+    "VITAMINMCP_CLIENT_LAUNCHER": "C:/Games/MultiMC/MultiMC.exe"
+  }
+}
+```
+
+**Codex CLI**, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.vitaminmcp.env]
+VITAMINMCP_CLIENT_LAUNCH = "true"
+VITAMINMCP_CLIENT_LAUNCHER = 'C:\Games\MultiMC\MultiMC.exe'
+```
+
+**On Linux, the MCP server has to know your display.** Some clients, Codex among them, do not pass it on,
+and MultiMC cannot open a window then. In Codex, add this line under `[mcp_servers.vitaminmcp]`, above the
+`env` table:
+
+```toml
+env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"]
+```
+
+In another client that does not pass them on, write those of the four that you have into `env`, with their
+values. `echo "$DISPLAY"` in a terminal on your desktop shows the first one. They can change when you log
+in again.
+
+### Start the first game
+
+> **Prompt:** Connect to the Minecraft server on this machine, start my Minecraft client on it and show
+> me a screenshot.
+
+1. VitaminMCP downloads the client mod of its own release from GitHub, and checks it against the
+   checksum in the npm package.
+2. It makes the instance `VitaminMCP <minecraft version>` in MultiMC, for the version of your server.
+3. MultiMC opens. On Windows and Linux it may be open already. It downloads the game and starts it. The
+   first start of each version takes the longest.
+4. The window of the game opens, the game joins the server, and the model gets the first screenshot.
+
+**MultiMC may need a click from you**: a first setup window, a new sign-in, an update. From the
+first answer on, the model is told to send you to MultiMC, and not to click there itself. After 60 seconds
+the answer names the common reasons. After 15 minutes the start fails. If MultiMC is still downloading
+then, let it finish and ask again.
+
+**On macOS, a MultiMC that is open already does not take the request.** The answer is `not_taken`, and the
+model asks you to quit MultiMC. If it is still at work or asks you to sign in, finish that first. Then
+press Cmd+Q in it and ask for the start again.
+
+A game that appears after a failed start ends by itself, unless the mod in it is turned off. Such a game
+joins no server. Close it yourself.
+
+What the model sees while it waits is in
+[docs/usage.md](docs/usage.md#starting-the-game--client_launch).
+
+### How a started game ends
+
+- **It closes with the MCP server that started it**, so also when you close or restart your MCP client.
+- The model closes it when you ask. MultiMC stays open, and you stay signed in there.
+- You can close it at any time. After that, after a crash, and after Esc during control, **no new
+  game starts for 60 seconds**, and the model is told to ask you first.
+- When it leaves the server, it does not join again by itself. It never connects to another server,
+  not even when the server sends it there.
+
+### Let it control a started game
+
+Without `VITAMINMCP_CLIENT_CONTROL=true`, the model can only look. With it, `client_act` works in every
+game the tool starts: it presses keys, clicks and types with every right of your account on that
+server. **[The warnings of step 5](#let-it-control-the-game) hold here too**, Esc included.
+
+- In a started game this variable takes the place of `control=true` in the mod's file. In a game that
+  you start yourself, the mod's file decides as before.
+- **`control=false` in the mod's file of any `VitaminMCP` instance turns control off in every started
+  game**, whatever its version. The file is `minecraft/config/vitaminmcp-client.properties` in the
+  folder of the instance. The line counts from the next start, and within about 1.5 seconds in the
+  instance that is running. If you delete that instance, the line goes with it, and control is no longer
+  turned off.
+
+### When a start is refused
+
+The answer starts with one of these words, followed by the reason:
+
+| Answer | What to do |
+|---|---|
+| `read_only` | Set `read-only: false` in the plugin's config and restart the server. The same answer comes when the plugin does not answer: check that the server is running. To look without changing the server, start the game yourself |
+| `server_not_local` | The server of the session has to run on this computer, and under the same user, and you have to connect to it directly. One in Docker or in WSL does not count. If it was restarted, call `session_start` again. `local-handshake` must be `true` |
+| `agent_outdated` | Update the plugin on the server to 4.0.0 or later and restart the server |
+| `version_not_supported` | No client mod can join a server of this version. See [the list](docs/reference.md#starting-the-game-with-multimc) |
+| `player_online` | The account, or a game with the mod, is on that server already. Use the game that is open, or leave the server first |
+| `busy` | A game is open, still closing, or started by another MCP client. Close it, or wait a few seconds |
+| `person_stopped` | You pressed Esc, or the last game ended without VitaminMCP ending it. The answer says how long to wait. Only you decide whether to go on |
+| `launcher_not_found` | `VITAMINMCP_CLIENT_LAUNCHER` is missing, is not a full path, names no program, or is on a network drive. Or there is no `multimc.cfg`: start MultiMC once, or set `VITAMINMCP_CLIENT_LAUNCHER_DATA` |
+| `instance_changed` | The instance no longer fits. The answer says what changed. Undo it, or delete the instance and let VitaminMCP make a new one |
+| `instance_not_ours` | A folder with the name of the instance is there, but VitaminMCP did not make it, or something in it leads elsewhere. Rename or remove it |
+| `mod_jar_mismatch` | The mod in `VITAMINMCP_CLIENT_MOD_JARS`, or the jar in `VITAMINMCP_SERVER_JAR`, is of another release, or the folder cannot be read |
+| `download_failed` | Check that this computer reaches github.com. If the MCP server does not run through `npx`, set `VITAMINMCP_CLIENT_MOD_JARS` |
+| `checksum_mismatch` | The downloaded mod is not the released file, and was thrown away. Do not take the mod from anywhere else |
+| `game_exited` | You closed the game, or it crashed. The log in MultiMC says more |
+| `launch_failed` | The answer says why: administrator rights, on Linux [no display](#switch-it-on), no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes. In the last case, close that game yourself. **If MultiMC ended with an error**, start it by hand, do what it asks, quit it and ask again. On Linux, start it in a terminal to see which library is missing: [Qt 5](#get-multimc-ready) may not be installed. The same answer comes when you close the sign-in window of MultiMC |
+
+If `client_launch` is missing altogether, it is not switched on in the environment of this MCP server, the
+MCP server is a shared `--http` one, or it is older than 4.1.0.
+
+### The instance in MultiMC, and how to remove it
+
+There is one instance for each Minecraft version, named `VitaminMCP <minecraft version>`. Its folder is
+`vitaminmcp-<minecraft version>-fabric-0.20.1`, and the game folder in it is `minecraft`. VitaminMCP
+changes nothing else in MultiMC. The instance starts with 2048 MB of memory and the sound off.
+
+- **Change it as you like**: memory, Java, sound, more mods. Your changes stay. Only the Minecraft
+  version has to stay the same, and Fabric Loader must not be removed or go below 0.20.1.
+- **VitaminMCP replaces only its own mod in it**, at every start. There is nothing to update by hand.
+- **You can start the instance yourself.** That is an ordinary game, as in step 5, and it stays open
+  when the MCP server ends. Close it before the model is to start one.
+- **To remove it**, close the game, select the instance in MultiMC and choose **Delete**. The next
+  `client_launch` makes a new one, so take the variables out as well if you want none. The downloaded
+  mods are in `~/.vitaminmcp/jars/<release>/`, and `~/.vitaminmcp/client-launch/` can be deleted when
+  no started game is open.
+- A folder there whose name starts with `vitaminmcp-` and ends in `.tmp` is left from a call that was cut
+  off. You can delete it.
+
 ## Installing from the jars instead
 
-`npx` is a convenience, not a requirement. **Two artifacts**, plus the optional platform runner
-assets,
-are attached to every
-[release](https://github.com/Backas03/VitaminMCP/releases/latest), and **each goes
-somewhere different:**
+`npx` is a convenience, not a requirement. The files are attached to every
+[release](https://github.com/Backas03/VitaminMCP/releases/latest), and **each goes somewhere
+different:**
 
 | File | Where | What |
 |---|---|---|
 | `VitaminMCP.jar` | the server's `plugins/` | the agent — an ordinary Bukkit/Paper plugin |
 | `mcp-server.jar` | anywhere (remember the path) | your MCP client launches it |
-| `runner.mjs` or a platform `bot-runner-*` asset | beside `mcp-server.jar` | `mcp-server` launches it as a child process |
+| the one `bot-runner-*` for your system | beside `mcp-server.jar` | `mcp-server` launches it as a child process, to run the bots |
 | `vitaminmcp-client-mod-<minecraft version>.jar` | the `mods/` folder of your game | optional: the mod from [step 5](#5-attach-to-your-own-minecraft-client-if-you-want-screenshots) |
 
-To build them yourself instead:
+You need only one runner. Keep its name, and put no second one there:
+
+| Your system | Runner |
+|---|---|
+| Windows x64 | `bot-runner-win-x64.exe` |
+| Linux x64 | `bot-runner-linux-x64` |
+| Linux arm64 | `bot-runner-linux-arm64` |
+| macOS, Intel | `bot-runner-darwin-x64` |
+| macOS, Apple Silicon | `bot-runner-darwin-arm64` |
+
+**On Linux and macOS, make the runner executable** after the download, in the folder it is in and with the
+name of yours. Without that, bots fail with `Permission denied`:
+
+```bash
+chmod +x bot-runner-linux-x64
+```
+
+To build the two jars yourself instead:
 
 ```bash
 ./gradlew dist
 ```
+
+They are in `build/dist/` then. This builds no runner. Put the one from the release beside
+`mcp-server.jar`, or use the Node runner of the source: run `npm ci` in `bot/bot-runner-node/`, and set
+`VITAMINMCP_RUNNER_JAR` to the full path of the `runner.mjs` there. It needs the other files in that folder,
+so do not copy it out.
 
 Either way, point the client at the jar rather than at the package — same registration as step 1,
 different command:

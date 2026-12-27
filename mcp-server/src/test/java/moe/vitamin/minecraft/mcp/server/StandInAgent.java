@@ -28,8 +28,11 @@ final class StandInAgent implements AutoCloseable {
     final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     volatile Boolean readOnly = false;
     volatile Set<String> broken = Set.of();
+    volatile String serverInfoFailure;
     final AtomicInteger drops = new AtomicInteger();
     volatile boolean online = true;
+    volatile boolean saysOnline = true;
+    volatile String version = "1.21.8 (MC: 1.21.8)";
     volatile boolean ticks = true;
     volatile boolean matches = true;
     volatile long stateQueryMillis;
@@ -72,6 +75,10 @@ final class StandInAgent implements AutoCloseable {
                 result.putArray("content").addObject().put("type", "text")
                         .put("text", answer(tool, params.path("arguments")).toString());
                 result.put("isError", false);
+                if (serverInfoFailure != null && "server_info".equals(tool)) {
+                    ((ObjectNode) result.path("content").path(0)).put("text", serverInfoFailure);
+                    result.put("isError", true);
+                }
             }
             byte[] body = response.toString().getBytes(StandardCharsets.UTF_8);
             try (exchange) {
@@ -102,7 +109,7 @@ final class StandInAgent implements AutoCloseable {
         ObjectNode payload = MAPPER.createObjectNode();
         switch (tool) {
             case "server_info" -> payload.put("readOnly", readOnly)
-                    .put("version", "1.21.8 (MC: 1.21.8)")
+                    .put("version", version)
                     .put("latestEventCursor", "events:41")
                     .put("latestLogCursor", "logs:7");
             case "state_query" -> stateQuery(payload, arguments);
@@ -135,7 +142,7 @@ final class StandInAgent implements AutoCloseable {
                 boolean here = online && PLAYER.equals(arguments.path("target").asText());
                 payload.put("name", arguments.path("target").asText())
                         .put("uuid", here ? PLAYER_UUID : null)
-                        .put("online", here);
+                        .put("online", saysOnline ? here : null);
             }
             case "block" -> payload.put("block", "STONE");
             default -> {

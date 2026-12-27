@@ -17,7 +17,14 @@ final class Checks {
     private final Map<String, Object> notes = new LinkedHashMap<>();
     private final Map<String, Object> skipped = new LinkedHashMap<>();
 
+    private String running;
+
+    String running() {
+        return running;
+    }
+
     boolean run(String name, Body body) {
+        running = name;
         try {
             body.run();
             results.put(name, "passed");

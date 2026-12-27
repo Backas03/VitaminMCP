@@ -12,9 +12,9 @@ rejects a `server.json` naming an npm package that does not exist or does not cl
 name. Why it is built this way at all is [design.md §16](design.md).
 
 The client mod jars are named `vitaminmcp-client-mod-<minecraft version>.jar`, one for each folder in
-`client/client-mod/versions/`: 1.21.1, 1.21.3 to 1.21.8, 1.21.11 and 26.1.2 in 4.0.0. They are on the
-GitHub release only. The npm package does not pin or download them, and Modrinth does not carry
-them.
+`client/client-mod/versions/`: 1.21.1, 1.21.3 to 1.21.8, 1.21.11 and 26.1.2 in 4.1.0. They are on the
+GitHub release only, and Modrinth does not carry them. The npm package pins their sha256 too:
+`client_launch` downloads the one it needs and checks it against that.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) does all three when a version
 tag is pushed. What follows is the one-time setup it needs, and the first release, which is worth
@@ -148,7 +148,12 @@ are irreversible before the third runs.
 Before the tag, fill in the table between the `client-versions` comments in
 [reference.md](reference.md#real-client-versions) and the link to the issue of this release under it.
 Mark only what a run on the commit being released has passed, and keep the links to the runs in that
-issue.
+issue. The table between the `client-launch` comments
+[below it](reference.md#starting-the-game-with-multimc) is filled in by hand: `client.yml` has no MultiMC and
+uses a stand-in for it. Try a game that a real MultiMC starts with a signed-in account, on each system you
+have, and write the MultiMC version you tried. On macOS the instances lie inside `MultiMC.app`, in `Data`:
+see whether the system's "App Management" permission lets VitaminMCP make its instance
+there.
 
 Between npm and the registry it waits until npm serves the new version: the registry checks the
 package by fetching that version from npm, and a version npm has just accepted is served only a
@@ -183,7 +188,7 @@ gh release create 2.0.0 --title 2.0.0 --generate-notes \
 ```
 
 The client mod jars are not in this command. The workflow, which the tag starts, adds the assets the
-release does not have.
+release does not have. Wait until they are there before the next command, which reads their hashes too.
 
 ```bash
 cd npm && node scripts/stamp-checksums.mjs --tag 2.0.0 && npm publish --access public
@@ -267,6 +272,6 @@ Node runner source, with no jars or platform binaries.
 | the server's entry in a client's MCP catalogue | from the registry |
 | `/mcp__vitaminmcp__setup` | from the server itself, once connected |
 | `VitaminMCP.jar` for the Minecraft server | from the GitHub release, by hand or by that prompt |
-| the client mod for their own Minecraft client | from the GitHub release, by hand |
+| the client mod for their own Minecraft client | from the GitHub release, by hand, or by `client_launch` for the game it starts |
 
 The plugin stays a manual install. It goes on a machine none of the above can reach.

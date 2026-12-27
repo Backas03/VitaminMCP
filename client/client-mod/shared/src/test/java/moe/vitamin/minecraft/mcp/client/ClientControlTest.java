@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,6 +13,7 @@ import com.google.common.net.InetAddresses;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
@@ -27,10 +29,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
@@ -41,6 +45,8 @@ import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
+import moe.vitamin.minecraft.mcp.client.launch.FakeTool;
+import moe.vitamin.minecraft.mcp.client.launch.LaunchedGame;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
@@ -50,8 +56,12 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
+import moe.vitamin.minecraft.mcp.contract.client.PersonStop;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
+import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
 import net.minecraft.client.ResourceLoadStateTracker;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackLocationInfo;
@@ -210,6 +220,129 @@ class ClientControlTest {
         } finally {
             Files.writeString(config, kept);
         }
+    }
+
+    @Test
+    void aGameOfTheToolIsControlledAsItsTicketSaysAndTellsWhoStoppedIt(@TempDir Path folder) throws Exception {
+        Path config = FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME);
+        String kept = Files.exists(config) ? Files.readString(config) : null;
+        try (FakeTool tool = new FakeTool(folder)) {
+            for (boolean launched : new boolean[] {false, true}) {
+                Files.deleteIfExists(config);
+                List<ClientHandshake> before = ClientHandshake.readAll();
+                if (launched) {
+                    tool.launch();
+                }
+                ClientControl.start(false);
+                List<ClientHandshake> added = new ArrayList<>(ClientHandshake.readAll());
+                added.removeAll(before);
+                assertEquals(launched ? 0 : 1, added.size());
+                if (launched) {
+                    LifelineLine.Instance told = assertInstanceOf(LifelineLine.Instance.class, tool.read());
+                    Path file = tool.ticket.home().resolve("clients").resolve(told.instanceId() + ".properties");
+                    Properties handshake = new Properties();
+                    try (InputStream in = Files.newInputStream(file)) {
+                        handshake.load(in);
+                    }
+                    added.add(new ClientHandshake(told.instanceId().toString(),
+                            Integer.parseInt(handshake.getProperty("port")), handshake.getProperty("token"),
+                            ClientWire.VERSION, null, null));
+                }
+                ClientControl control = ClientControl.active();
+                standOnAnAllowedServer(control, folder.resolve("servers-" + launched));
+                InputRunner input = (InputRunner) hidden(control, "input").get(control);
+
+                ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+                Place now = (Place) hidden(control, "place").get(control);
+                if (!launched) {
+                    assertEquals("control_disabled", control.barred(now, request).code());
+                    Files.writeString(config, "allowed-servers=localhost\ncontrol=true\n");
+                }
+                CompletableFuture<HttpResponse<String>> acting = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return send(added.getFirst(), "POST", ClientWire.ACT, act(HOLDER, 2));
+                    } catch (IOException | InterruptedException failure) {
+                        throw new IllegalStateException(failure);
+                    }
+                });
+                await(input::held);
+                assertTrue(control.dropsKey(256, 1));
+                input.frame();
+                assertTrue(acting.get(20, TimeUnit.SECONDS).body().contains("cancelled"));
+                if (launched) {
+                    await(() -> Files.exists(PersonStop.file()));
+                    Files.writeString(config, "allowed-servers=localhost\ncontrol=false\n");
+                    send(added.getFirst(), "GET", ClientWire.HELLO, "");
+                    Refusal off = control.barred(now, request);
+                    assertEquals("control_disabled", off.code());
+                    assertTrue(off.getMessage().contains("VITAMINMCP_CLIENT_CONTROL"), off.getMessage());
+                    assertTrue(off.getMessage().contains("counts from the next game"), off.getMessage());
+                    assertTrue(off.getMessage().contains(config.toAbsolutePath().normalize() + ", is also looked at"),
+                            off.getMessage());
+                } else {
+                    assertFalse(Files.exists(PersonStop.file()));
+                }
+            }
+        } finally {
+            if (kept == null) {
+                Files.deleteIfExists(config);
+            } else {
+                Files.writeString(config, kept);
+            }
+        }
+    }
+
+    @Test
+    void aGameOfTheToolEndsWhenTheModCannotServeIt(@TempDir Path folder) throws Exception {
+        try (FakeTool tool = new FakeTool(folder)) {
+            tool.launch();
+            Files.writeString(tool.ticket.home(), "a file where the folder should be");
+            new ClientMod().onInitializeClient();
+            assertEquals(new LifelineLine.Refused("mod_failed"), tool.read());
+            assertEquals("stop", tool.nextEnd());
+            assertEquals("kill", tool.nextEnd());
+        }
+    }
+
+    @Test
+    void aGameOfTheToolEndsEvenIfNobodyReadsWhyTheModCannotServeIt(@TempDir Path folder) throws Exception {
+        try (FakeTool tool = new FakeTool(folder)) {
+            tool.launch();
+            Files.writeString(tool.ticket.home(), "a file where the folder should be");
+            tool.stopReadingItsErrors();
+            Thread start = Thread.ofPlatform().daemon().start(() -> new ClientMod().onInitializeClient());
+            assertEquals("kill", tool.nextEnd());
+            tool.readItsErrors();
+            start.join(20_000);
+            assertFalse(start.isAlive());
+        }
+    }
+
+    @Test
+    void looksForATicketBeforeTheGameStartsAndLeavesOtherGamesAlone() {
+        List<PreLaunchEntrypoint> ours = FabricLoader.getInstance()
+                .getEntrypointContainers("preLaunch", PreLaunchEntrypoint.class).stream()
+                .filter(container -> container.getProvider().getMetadata().getId().equals("vitaminmcp-client"))
+                .map(EntrypointContainer::getEntrypoint)
+                .toList();
+        assertEquals(1, ours.size());
+        ours.getFirst().onPreLaunch();
+        assertNull(LaunchedGame.current());
+    }
+
+    private static void standOnAnAllowedServer(ClientControl control, Path list) throws Exception {
+        InetSocketAddress server = new InetSocketAddress(InetAddresses.forString("192.0.2.7"), 25565);
+        Files.writeString(list, "allowed-servers=192.0.2.7\n");
+        hidden(control, "place").set(control, new Place(ClientPhase.PLAY, 2, "192.0.2.7",
+                new ServerAccess(list, name -> List.of(), Runnable::run).enter(server, server), null));
+    }
+
+    private static void await(BooleanSupplier condition) {
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            while (!condition.getAsBoolean()) {
+                Thread.onSpinWait();
+            }
+        });
     }
 
     private static Field hidden(ClientControl control, String name) throws NoSuchFieldException {

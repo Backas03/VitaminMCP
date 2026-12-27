@@ -77,6 +77,7 @@ final class ClientTools {
     private static final Duration EVIDENCE_WORK = Duration.ofMillis(4_300);
     private static final Duration HURRIED_LOOKUP = Duration.ofSeconds(1);
     private static final Duration HURRIED_LOG = Duration.ofMillis(2_300);
+    private static final Duration PICTURE_LOOKUPS = Duration.ofSeconds(3);
     private static final Duration PICTURE_MARGIN = Duration.ofMillis(400);
     private static final String NO_TIME_LEFT =
             ClientError.TIMEOUT.wire() + ": there was no time left for it";
@@ -638,15 +639,97 @@ final class ClientTools {
         };
     }
 
-    private record Asked(String client, String session, boolean onlyPaired,
+    record Own(ClientHello hello, String pairedBy, String why, boolean known) {
+    }
+
+    String playingOn(String session, Map<String, Session> sessions) {
+        Asked asked = asked("", session, true, sessions);
+        for (ClientLink.Client client : discover().clients()) {
+            ClientPairing.Decision decision =
+                    pair(client.hello(), session, sessions, asked.failures());
+            if (session.equals(decision.session()) || decision.ambiguous().contains(session)) {
+                return client.hello().instanceId();
+            }
+        }
+        return null;
+    }
+
+    Own own(String client, String session, Map<String, Session> sessions) {
+        ClientHello hello;
+        try {
+            hello = link.hello(ClientHandshake.readAll().stream()
+                    .filter(handshake -> handshake.instanceId().equals(client))
+                    .findFirst()
+                    .orElseThrow(() -> new ClientLink.ClientException(ClientLink.NO_CLIENT,
+                            "it has not left its address yet")), INSPECT_WAIT);
+        } catch (ClientLink.ClientException e) {
+            return new Own(null, null, "the game did not answer ("
+                    + ClientReport.printable(e.code(), MAX_CODE_CHARS) + ").", false);
+        }
+        if (disallowed(hello)) {
+            return new Own(hello, null, "it is on a server its mod does not allow.", true);
+        }
+        if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
+            return new Own(hello, null, "it is not in play on a server now (phase="
+                    + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").", true);
+        }
+        Map<String, String> failures = new LinkedHashMap<>();
+        Session joined = sessions.get(session);
+        String pairedBy = pair(hello, session, Map.of(session, joined), failures).pairedBy();
+        boolean known = failures.isEmpty();
+        String player = "its player '"
+                + ClientReport.printable(hello.player().name(), MAX_NAME_CHARS) + "'";
+        return new Own(hello, pairedBy, pairedBy != null ? null : known
+                ? "the agent of session '" + session + "' does not see " + player + "."
+                : "the server's agent did not say whether " + player + " is there."
+                        + notAsked(failures), known);
+    }
+
+    ToolResult pictureWithin(String client, String session, Map<String, Session> sessions,
+            Duration limit) {
+        Duration settled = limit.minus(PICTURE_LOOKUPS);
+        if (!settled.isPositive()) {
+            throw new IllegalStateException(NO_TIME_LEFT);
+        }
+        ScreenshotRequest request = new ScreenshotRequest((int) Math.max(1, Math.min(
+                settled.toMillis(), ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS)),
+                ScreenshotRequest.ANNOTATE_NONE);
+        Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions))
+                .forAStartedGame();
+        ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
+                System.nanoTime() + limit.toNanos());
+        FutureTask<ToolResult> work = new FutureTask<>(
+                () -> said(() -> hurried.picture(asked, request, null)));
+        Thread thread = new Thread(work, "VitaminMCP-first-picture");
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            return work.get(limit.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause().getMessage(), e);
+        } catch (TimeoutException e) {
+            throw new IllegalStateException(NO_TIME_LEFT, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for the client", e);
+        } finally {
+            work.cancel(true);
+        }
+    }
+
+    private record Asked(String client, String session, boolean onlyPaired, boolean started,
             Map<String, Session> sessions, Map<String, String> failures) {
+
+        private Asked forAStartedGame() {
+            return new Asked(client, session, onlyPaired, true, sessions, failures);
+        }
     }
 
     private Asked asked(String client, String session, boolean onlyPaired,
             Map<String, Session> sessions) {
         remembered.values().removeIf(pair -> !sessions.containsValue(pair.identity()));
         return new Asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session, onlyPaired,
-                sessions, new LinkedHashMap<>());
+                false, sessions, new LinkedHashMap<>());
     }
 
     private static <T> T said(Supplier<T> work) {
@@ -695,11 +778,23 @@ final class ClientTools {
             throw new IllegalStateException(disallowed(hello)
                     ? ClientError.SERVER_NOT_ALLOWED.wire() + ": client '" + hello.instanceId()
                             + "' is on a server its mod does not allow. " + ADD_THE_SERVER
+                    : asked.started() ? NOT_PAIRED + ": " + whyNotThere(asked, hello)
                     : NOT_PAIRED + ": client '" + hello.instanceId() + "' is not on session '"
                             + asked.session() + "', which this scenario runs on. Leave 'client' "
                             + "out to use the one that is." + notAsked(asked.failures()));
         }
         return chosen;
+    }
+
+    private static String whyNotThere(Asked asked, ClientHello hello) {
+        if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
+            return "the game is not in play on the server any more (phase="
+                    + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").";
+        }
+        return asked.failures().containsKey(asked.session())
+                ? "the agent did not confirm that the game is on the server."
+                        + notAsked(asked.failures())
+                : "the game left the server before its picture was taken.";
     }
 
     private Chosen again(Asked asked, Chosen before, String noun) {

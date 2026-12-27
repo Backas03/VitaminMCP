@@ -64,18 +64,38 @@ tasks.register<JavaExec>("judge") {
     forwarded("dir")?.let { args(rootDir.resolve(it).absolutePath) }
 }
 
-tasks.register<JavaExec>("smoke") {
-    dependsOn(pack)
-    classpath = sourceSets.main.get().runtimeClasspath
-    mainClass = "moe.vitamin.minecraft.mcp.smoke.SmokeMain"
-    systemProperty("smoke.spec", specFile.absolutePath)
-    systemProperty("smoke.broken", brokenPacks.absolutePath)
-    systemProperty("smoke.menu", menuFile.absolutePath)
-    systemProperty("marker.pack", packFile.absolutePath)
+fun smokeProperties(): Map<String, String> = buildMap {
+    put("smoke.spec", specFile.absolutePath)
+    put("smoke.broken", brokenPacks.absolutePath)
+    put("smoke.menu", menuFile.absolutePath)
+    put("marker.pack", packFile.absolutePath)
     listOf(
         "mc", "shots", "checks", "commands", "eula",
         "marker.server", "marker.out", "marker.pack",
         "server.jar", "server.dir", "server.java", "client.dir", "client.java.home",
-        "mcp.jar", "agent.jar", "velocity.jar", "test.plugin.jar"
-    ).forEach { name -> forwarded(name)?.let { systemProperty(name, it) } }
+        "mcp.jar", "agent.jar", "velocity.jar", "test.plugin.jar",
+        "launcher", "mod.jars", "runner.script", "npm.package", "windows.medium"
+    ).forEach { name -> forwarded(name)?.let { put(name, it) } }
+}
+
+val smokeMain = "moe.vitamin.minecraft.mcp.smoke.SmokeMain"
+
+tasks.register<JavaExec>("smoke") {
+    dependsOn(pack)
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = smokeMain
+    systemProperties(smokeProperties())
+}
+
+tasks.register("smokeArguments") {
+    dependsOn(pack)
+    val classpath = sourceSets.main.get().runtimeClasspath
+    val properties = smokeProperties()
+    val target = forwarded("arguments.file")
+    doLast {
+        fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        val lines = listOf("-cp", quoted(classpath.asPath)) +
+            properties.map { (name, value) -> quoted("-D$name=$value") } + smokeMain
+        File(target ?: error("-Parguments.file names no file")).writeText(lines.joinToString("\n", postfix = "\n"))
+    }
 }

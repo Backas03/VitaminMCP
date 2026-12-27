@@ -31,9 +31,9 @@ on:
         default: ''
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose or act; every check but pairing runs on Linux with every version and pairing there with 1.21.1, 1.21.8 and 26.1.2; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
+        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose, act, launch, launch-ends or launch-person; every check but pairing runs on Linux with every version and pairing there with 1.21.1, 1.21.8 and 26.1.2; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
         required: false
-        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]'
+        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act", "launch", "launch-ends", "launch-person"]'
         type: string
 
 permissions:
@@ -44,6 +44,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  MEDIUM_WAY: local user with Start-Process
   REPEAT: ${{ inputs.repeat || '1' }}
   CURL: curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 --max-time 600 --retry 5 --retry-all-errors
 
@@ -56,6 +57,7 @@ jobs:
       client: ${{ steps.diff.outputs.client }}
       smoke: ${{ steps.matrix.outputs.smoke }}
       mods: ${{ steps.matrix.outputs.mods }}
+      launch: ${{ steps.matrix.outputs.launch }}
     steps:
       - name: Refuse a repeat count that would run nothing
         run: |
@@ -77,7 +79,7 @@ jobs:
           client=true
           if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git diff --name-only "${BASE}...HEAD" > changed.txt
-            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|orchestrator|npm|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
+            if ! grep -qE '^(client|contract|testkit|mcp-server|agent|bot/bot-core|bot/bot-runner-node|orchestrator|npm|build-logic|gradle)/|^(build|settings)\.gradle\.kts$|^(gradle\.properties|versions\.yaml)$|^\.github/workflows/(client|release)\.yml$' changed.txt; then
               client=false
             fi
           fi
@@ -135,38 +137,27 @@ jobs:
 
   client-mods:
     name: Build the client mod jars
-    needs: changes
+    needs: [changes, mod]
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v5
+      - name: Fetch the jar each version built
+        uses: actions/download-artifact@v5
         with:
-          distribution: temurin
-          java-version: |
-            21
-            25
+          pattern: client-mod-jar-*
+          path: built
 
-      - name: Restore the libraries that most versions share
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/fabric-loom/*
-            !~/.gradle/caches/fabric-loom/assets
-            ~/.gradle/wrapper
-          key: game-mod-${{ runner.os }}-${{ runner.arch }}-1.21.8-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
-          restore-keys: |
-            game-mod-${{ runner.os }}-${{ runner.arch }}-1.21.8-
-            game-${{ runner.os }}-${{ runner.arch }}-1.21.8-
-
-      - name: Build the mod jars as the release does
-        working-directory: client/client-mod
+      - name: Put each jar where the release looks for it
         run: |
           set -euo pipefail
-          JAVA_HOME="$JAVA_HOME_25_X64" bash ../ci/retry-downloads.sh ./gradlew assemble --no-daemon
+          for jars in built/client-mod-jar-*; do
+            libs="client/client-mod/versions/${jars#built/client-mod-jar-}/build/libs"
+            mkdir -p "$libs"
+            cp "$jars"/*.jar "$libs"/
+          done
 
       - name: Check them as the release does
         run: |
@@ -175,6 +166,13 @@ jobs:
             build-logic/src/main/kotlin/vitaminmcp.java-conventions.gradle.kts)
           python3 client/ci/release.py collect --version "$version"
           python3 client/ci/release.py no-test-plugin --dist build/dist/client-mods
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: client-mods
+          path: build/dist/client-mods
+          retention-days: 3
+          if-no-files-found: error
 
   unit:
     name: Judge and driver tests
@@ -358,9 +356,9 @@ jobs:
           - os: ubuntu-24.04
             tasks: ':bot-core:test :orchestrator:test :agent-core:test :agent-mcp:test'
           - os: windows-2025
-            tasks: ':bot-core:test'
+            tasks: ':bot-core:test :orchestrator:test'
           - os: macos-15
-            tasks: ''
+            tasks: ':orchestrator:test'
     defaults:
       run:
         shell: bash
@@ -411,7 +409,7 @@ jobs:
           set -euo pipefail
           dry=()
           for task in $TASKS; do dry+=("$task" --test-dry-run); done
-          bash client/ci/retry-downloads.sh ./gradlew "${dry[@]}" --no-daemon
+          bash client/ci/retry-downloads.sh ./gradlew "${dry[@]}" -Dvitaminmcp.systemTests=true --no-daemon
 
       - name: Keep the downloads for the next run
         if: matrix.tasks != '' && runner.os != 'Linux' && steps.downloads.outputs.cache-hit != 'true'
@@ -430,9 +428,31 @@ jobs:
           set -euo pipefail
           run=()
           for task in $TASKS; do run+=("$task" --rerun); done
-          ./gradlew "${run[@]}" --no-daemon --no-build-cache
-          needs_a_server=orchestrator/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.orchestrator.ManagedServerLiveTest.xml
+          command=(./gradlew "${run[@]}" -Dvitaminmcp.systemTests=true --no-daemon --no-build-cache)
+          if [ "$RUNNER_OS" = "Windows" ] && [ -n "$MEDIUM_WAY" ]; then
+            printf '%s\n' "${command[@]}" > "$RUNNER_TEMP/command.txt"
+            command=(pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY"
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" -AdministrativeShare -Minutes 25)
+          fi
+          status=0
+          "${command[@]}" || status=$?
+          reports=orchestrator/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.orchestrator
+          needs_a_server="${reports}.ManagedServerLiveTest.xml"
+          windows_only=("${reports}.client.MultiMcTest\$OnWindows.xml" "${reports}.client.NetworkDriveTest.xml")
+          needed=("${reports}.client.DetachedStartTest.xml")
+          excused=" ${needs_a_server} "
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            needed+=("${windows_only[@]}")
+          else
+            excused+="${windows_only[*]} "
+          fi
           failed=0
+          for result in "${needed[@]}"; do
+            if [ ! -f "$result" ]; then
+              echo "did not run: ${result}" >&2
+              failed=1
+            fi
+          done
           for task in $TASKS; do
             module=${task#:}
             module=${module%:test}
@@ -448,12 +468,17 @@ jobs:
               continue
             fi
             for result in "${results[@]}"; do
-              if [ "$result" != "$needs_a_server" ] && grep -q '<skipped' "$result"; then
+              if grep -qE '^[[:space:]]*<(failure|error)[ />]' "$result"; then
+                echo "a test failed: ${result}" >&2
+                failed=1
+              fi
+              if [[ "$excused" != *" ${result} "* ]] && grep -q '<skipped' "$result"; then
                 echo "a test was skipped: ${result}" >&2
                 failed=1
               fi
             done
           done
+          if [ "$status" != 0 ]; then exit "$status"; fi
           exit "$failed"
 
       - uses: actions/upload-artifact@v5
@@ -464,6 +489,37 @@ jobs:
             bot/bot-core/build/reports/tests
             orchestrator/build/reports/tests
             agent/*/build/reports/tests
+          if-no-files-found: warn
+
+  launch-windows:
+    name: Launch helper and rights on Windows
+    needs: [changes, jars]
+    if: needs.changes.outputs.client == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Fetch the MCP server
+        uses: actions/download-artifact@v5
+        with:
+          name: client-jars
+          path: jars
+
+      - name: Start a program out of the built jar and see the raised rights refused
+        shell: bash
+        run: python client/ci/launch/windows_start.py jars/mcp-server.jar start-and-leave-record.txt
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: start-and-leave-record
+          path: start-and-leave-record.txt
           if-no-files-found: warn
 
   contract-windows:
@@ -500,6 +556,53 @@ jobs:
             }
           }
 
+  libraries:
+    name: Libraries of the versions without a cache
+    needs: changes
+    if: >-
+      needs.changes.outputs.client == 'true' &&
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/feat/real-client')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Look for the libraries of these build files
+        id: kept
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          lookup-only: true
+
+      - uses: actions/setup-java@v5
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+
+      - name: Download the libraries of every version, without the game files
+        if: steps.kept.outputs.cache-hit != 'true'
+        working-directory: client/client-mod
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          bash ../ci/retry-downloads.sh ./gradlew assemble test --test-dry-run --no-daemon
+          bash ../ci/retry-downloads.sh ./gradlew downloadMarkerClient -x downloadAssets --no-daemon
+
+      - name: Keep them for the jobs of the versions without a cache
+        if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+
   mod:
     name: Mod tests ${{ matrix.mc }}
     needs: changes
@@ -523,8 +626,20 @@ jobs:
             21
             25
 
+      - name: Restore the libraries of the versions without a cache
+        id: shared
+        if: ${{ !matrix.cache }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: client-libs-
+
       - name: Restore the downloaded game and libraries
         id: downloads
+        if: matrix.cache || steps.shared.outputs.cache-matched-key == ''
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -538,7 +653,7 @@ jobs:
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
 
-      - name: Download everything the mod tests need and compile them
+      - name: Download everything the mod tests need, compile them and build the jar
         working-directory: client/client-mod
         env:
           MC: ${{ matrix.mc }}
@@ -546,11 +661,11 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_25_X64"
           for wait in 60 180 480; do
-            if ./gradlew ":${MC}:test" --test-dry-run --no-daemon; then exit 0; fi
+            if ./gradlew ":${MC}:assemble" ":${MC}:test" --test-dry-run --no-daemon; then exit 0; fi
             echo "::warning::the download failed, trying again in ${wait}s"
             sleep "$wait"
           done
-          ./gradlew ":${MC}:test" --test-dry-run --no-daemon
+          ./gradlew ":${MC}:assemble" ":${MC}:test" --test-dry-run --no-daemon
 
       - name: Keep the downloads, with the test dependencies, for the next run
         if: steps.downloads.outputs.cache-hit != 'true' && matrix.cache
@@ -573,6 +688,12 @@ jobs:
           ./gradlew ":${MC}:test" --rerun --offline --no-daemon
 
       - uses: actions/upload-artifact@v5
+        with:
+          name: client-mod-jar-${{ matrix.mc }}
+          path: client/client-mod/versions/${{ matrix.mc }}/build/libs/*.jar
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: client-mod-tests-${{ matrix.mc }}
@@ -582,7 +703,7 @@ jobs:
   smoke:
     name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})
     needs: [changes, jars]
-    if: needs.changes.outputs.client == 'true'
+    if: needs.changes.outputs.client == 'true' && needs.changes.outputs.smoke != '[]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -667,6 +788,7 @@ jobs:
 
       - name: Download the pinned Velocity proxy
         if: matrix.check == 'pairing'
+        shell: bash
         env:
           VELOCITY_FILE: velocity-3.5.1-615.jar
           VELOCITY_SHA256: b4e3164df5377346854dc6cb9e6a78022b1946ff69e89676313f5f6f1c6f0fb3
@@ -676,8 +798,20 @@ jobs:
             "https://fill-data.papermc.io/v1/objects/${VELOCITY_SHA256}/${VELOCITY_FILE}"
           echo "${VELOCITY_SHA256}  velocity.jar" | sha256sum -c -
 
+      - name: Restore the libraries of the versions without a cache
+        id: shared
+        if: ${{ !matrix.cache }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: client-libs-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: client-libs-
+
       - name: Restore the downloaded game and libraries
         id: downloads
+        if: matrix.cache || steps.shared.outputs.cache-matched-key == ''
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -806,9 +940,197 @@ jobs:
             !smoke-out/**/home/clients/**
           if-no-files-found: warn
 
+  launch:
+    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }}
+    needs: [changes, jars, client-mods]
+    if: needs.changes.outputs.client == 'true' && needs.changes.outputs.launch != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.launch) }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            25
+            21
+
+      - name: Widen the display so a 1280 pixel window fits
+        if: runner.os == 'Windows' && env.MEDIUM_WAY != ''
+        shell: pwsh
+        run: ./client/ci/set-display.ps1 -Width 1920 -Height 1080
+
+      - name: Fetch Mesa
+        if: runner.os == 'Windows' && env.MEDIUM_WAY != ''
+        shell: bash
+        env:
+          MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          $CURL -o "$temp/mesa.7z" "$MESA_URL"
+          echo "$MESA_SHA256  $temp/mesa.7z" | sha256sum -c -
+          7z x -y -o"$(cygpath -w "$temp/mesa")" "$(cygpath -w "$temp/mesa.7z")" 'x64\*' > /dev/null
+          echo "MESA_DIR=$(cygpath -m "$temp/mesa/x64")" >> "$GITHUB_ENV"
+
+      - name: Install Xvfb, a window manager, xdotool and llvmpipe
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool libgl1-mesa-dri libglx-mesa0 libgl1
+
+      - name: Fetch the MCP server and the agent plugin
+        uses: actions/download-artifact@v5
+        with:
+          name: client-jars
+          path: jars
+
+      - name: Fetch the client mods
+        uses: actions/download-artifact@v5
+        with:
+          name: client-mods
+          path: mods
+
+      - name: Download the pinned Paper server, the bot runner and the driver
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          pin=$(jq -r --arg mc "$MC" '.[$mc] | "\(.file) \(.sha256)"' client/ci/paper.json | tr -d '\r')
+          PAPER_FILE="${pin% *}"
+          PAPER_SHA256="${pin#* }"
+          $CURL -A vitaminmcp-ci -o paper.jar \
+            "https://fill-data.papermc.io/v1/objects/${PAPER_SHA256}/${PAPER_FILE}"
+          if command -v sha256sum > /dev/null; then
+            echo "${PAPER_SHA256}  paper.jar" | sha256sum -c -
+          else
+            echo "${PAPER_SHA256}  paper.jar" | shasum -a 256 -c -
+          fi
+          (cd bot/bot-runner-node && npm ci)
+          arch="${RUNNER_ARCH}"
+          if [ "$arch" = "ARM64" ]; then arch=arm64; fi
+          java21="JAVA_HOME_21_${arch}"
+          JAVA_HOME="${!java21}" bash client/ci/retry-downloads.sh ./gradlew -p client/smoke classes pack --no-daemon
+
+      - name: Pack the npm package as it is published
+        if: matrix.check == 'launch-ends' && (runner.os != 'Windows' || env.MEDIUM_WAY != '')
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/npm-package"
+          (cd npm && npm pack --pack-destination "$RUNNER_TEMP/npm-package")
+
+      - name: Set up the stand-in launcher with an offline game
+        if: runner.os != 'Windows' || env.MEDIUM_WAY != ''
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+        run: |
+          set -euo pipefail
+          python=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then python=python; fi
+          "$python" client/ci/stand_in.py prepare --work "$RUNNER_TEMP/stand-in" --loader 0.20.1 --minecraft "$MC"
+
+      - name: Run the launch check
+        shell: bash
+        env:
+          MC: ${{ matrix.mc }}
+          CHECK: ${{ matrix.check }}
+        run: |
+          set -euo pipefail
+          path() {
+            if [ "$RUNNER_OS" = "Windows" ]; then cygpath -m "$1"; else echo "$1"; fi
+          }
+          arch="${RUNNER_ARCH}"
+          if [ "$arch" = "ARM64" ]; then arch=arm64; fi
+          java21="JAVA_HOME_21_${arch}"
+          java25="JAVA_HOME_25_${arch}"
+          server_home="${!java21}"
+          case "$MC" in 26.*) server_home="${!java25}" ;; esac
+          export JAVA_HOME="${!java21}"
+          wrap=()
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            wrap=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox)
+          fi
+          out="$(path "$PWD")/smoke-out/run-1"
+          program="MultiMC"
+          more=()
+          task=smoke
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            program="MultiMC.exe"
+            if [ -n "$MEDIUM_WAY" ]; then
+              task=smokeArguments
+              more+=("-Pwindows.medium=true" "-Parguments.file=$(path "$RUNNER_TEMP")/smoke-arguments.txt")
+            fi
+          fi
+          if [ -d "$RUNNER_TEMP/npm-package" ]; then
+            more+=("-Pnpm.package=$(path "$(ls "$RUNNER_TEMP"/npm-package/*.tgz)")")
+          fi
+          status=0
+          ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke "$task" --no-daemon \
+            "-Pmc=${MC}" "-Pchecks=${CHECK}" -Pcommands=stdin -Peula=true \
+            "-Pmarker.out=${out}" \
+            "-Pserver.jar=$(path "$PWD/paper.jar")" \
+            "-Pserver.dir=$(path "$RUNNER_TEMP")/server" \
+            "-Pserver.java=$(path "$server_home")/bin/java" \
+            "-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" \
+            "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")" \
+            "-Plauncher=$(path "$RUNNER_TEMP")/stand-in/launcher/${program}" \
+            "-Pmod.jars=$(path "$PWD/mods")" \
+            "-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")" \
+            ${more[@]+"${more[@]}"} || status=$?
+          if [ "$task" = smokeArguments ] && [ "$status" = 0 ]; then
+            printf '%s\n' "$(cygpath -w "$JAVA_HOME/bin/java.exe")" "@$(cygpath -w "$RUNNER_TEMP/smoke-arguments.txt")" \
+              > "$RUNNER_TEMP/command.txt"
+            pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY" \
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" \
+              -Directory "$(cygpath -w "$PWD/client/smoke")" \
+              -PrivateHome "$(cygpath -w "$PWD/smoke-out/run-1/home")" -Minutes 40 || status=$?
+          fi
+          if [ -f smoke-out/run-1/smoke.json ]; then
+            {
+              echo '```json'
+              cat smoke-out/run-1/smoke.json
+              echo
+              echo '```'
+              jq -r '.skipped // {} | to_entries[] | "- not run: \(.key): \(.value)"' smoke-out/run-1/smoke.json
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then python=python; fi
+          if [ "$status" = 0 ]; then
+            "$python" client/ci/launch_record.py "$CHECK" "$RUNNER_OS" smoke-out/run-1/smoke.json || status=$?
+          fi
+          exit "$status"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.check }}-${{ matrix.os }}-${{ matrix.mc }}
+          path: |
+            smoke-out
+            !smoke-out/**/home/agents/**
+            !smoke-out/**/home/clients/**
+            ${{ runner.temp }}/stand-in/launcher/stand-in.log
+            ${{ runner.temp }}/stand-in/launcher/instances/*/minecraft/logs/latest.log
+          if-no-files-found: warn
+
   client:
     name: Client gate
-    needs: [changes, jars, unit, driver, modules, contract-windows, mod, client-mods, smoke]
+    needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke, launch]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -817,13 +1139,21 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           CLIENT: ${{ needs.changes.outputs.client }}
+          SMOKE: ${{ needs.changes.outputs.smoke }}
+          LAUNCH: ${{ needs.changes.outputs.launch }}
         run: |
           echo "$RESULTS"
           case " $RESULTS " in
             *" failure "*|*" cancelled "*) exit 1 ;;
           esac
           if [ "$CLIENT" = "true" ]; then
-            case " $RESULTS " in
-              *" skipped "*) exit 1 ;;
-            esac
+            asked_for_nothing=0
+            for list in "$SMOKE" "$LAUNCH"; do
+              if [ "$list" = "[]" ]; then asked_for_nothing=$((asked_for_nothing + 1)); fi
+            done
+            skipped=0
+            for result in $RESULTS; do
+              if [ "$result" = "skipped" ]; then skipped=$((skipped + 1)); fi
+            done
+            if [ "$skipped" -gt "$asked_for_nothing" ]; then exit 1; fi
           fi

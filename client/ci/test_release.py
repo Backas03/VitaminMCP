@@ -239,7 +239,9 @@ class Proof(unittest.TestCase):
         self.jobs = [{"name": name, "conclusion": "success"} for name in
                      ["Client gate", "Mod tests 1.21.8", "Mod tests 26.1.2"]
                      + [f"{check} {mc} on ubuntu-22.04 (1)" for mc in ("1.21.8", "26.1.2")
-                        for check in client_matrix.CHECKS]]
+                        for check in client_matrix.CHECKS]
+                     + [f"{check} 1.21.8 on ubuntu-22.04" for check in ("launch", "launch-ends", "launch-person")]
+                     + ["launch 26.1.2 on ubuntu-22.04"]]
         self.assertEqual(7, self.proof())
 
     def test_refuses_a_tag_with_the_mod_and_no_job_list(self):
@@ -269,6 +271,7 @@ class Proof(unittest.TestCase):
         self.assertIn(f"    name: {driver}${{{{ matrix.part }}}})\n", workflow)
         self.assertIn(f"    name: {modules}${{{{ matrix.os }}}}\n", workflow)
         self.assertIn("    name: Mod tests ${{ matrix.mc }}\n", workflow)
+        self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }}\n", workflow)
         self.assertIn("    name: ${{ matrix.check }} ${{ matrix.mc }} on ${{ matrix.os }} (${{ matrix.shard }})\n",
                       workflow)
 
@@ -317,6 +320,50 @@ class Workflows(unittest.TestCase):
                       "${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}\n",
                       workflow("client.yml"))
 
+    def test_the_client_run_runs_the_system_tests_of_the_launcher_on_every_system(self):
+        modules = job(workflow("client.yml"), "modules")
+        self.assertEqual(3, modules.count(":orchestrator:test"))
+        self.assertEqual(2, modules.count("-Dvitaminmcp.systemTests=true"))
+        for name in ("DetachedStartTest", "NetworkDriveTest", "MultiMcTest\\$OnWindows"):
+            self.assertIn(name, modules)
+
+    def test_windows_runs_the_launcher_at_the_way_to_medium_integrity_that_the_script_knows(self):
+        client = workflow("client.yml")
+        way = client.split("\n  MEDIUM_WAY: ")[1].splitlines()[0]
+        script = (CI / "launch/as_medium.ps1").read_text(encoding="utf-8")
+        self.assertIn(f"$Way -ne '{way}'", script)
+        for name in ("modules", "launch"):
+            self.assertIn('as_medium.ps1 -Way "$MEDIUM_WAY"', job(client, name), name)
+
+    def test_the_local_user_opens_what_it_kept_to_itself_before_the_upload(self):
+        self.assertIn('-PrivateHome "$(cygpath -w "$PWD/smoke-out/run-1/home")"', job(workflow("client.yml"), "launch"))
+        script = (CI / "launch/as_medium.ps1").read_text(encoding="utf-8")
+        for part in ("agents", "clients"):
+            self.assertIn(f"$PrivateHome\\{part}", script)
+
+    def test_the_secret_of_the_local_user_is_never_on_a_command_line_or_in_a_file(self):
+        for line in (CI / "launch/as_medium.ps1").read_text(encoding="utf-8").splitlines():
+            if "$secret" in line:
+                self.assertRegex(line, r"^\s*\$secret = |-Password |\[pscredential\]::new")
+
+    def test_every_step_with_a_script_that_windows_may_run_names_its_shell(self):
+        jobs = re.split(r"(?m)^  (?=[a-z][\w-]*:\n)", workflow("client.yml").split("\njobs:\n")[1])
+        looked, unnamed = set(), []
+        for text in jobs:
+            runs_on = re.search(r"runs-on: (.*)", text)
+            if not runs_on or not ("windows" in runs_on[1] or "matrix.os" in runs_on[1]):
+                continue
+            looked.add(text.split(":")[0])
+            if "    defaults:\n      run:\n        shell:" in text:
+                continue
+            for step in text.split("\n      - ")[1:]:
+                script = re.search(r"(?m)^(?:        )?run:", step)
+                elsewhere = re.search(r"(?m)^        if: runner\.os == '(Linux|macOS)'$", step)
+                if script and not elsewhere and not re.search(r"(?m)^        shell:", step):
+                    unnamed.append(step.splitlines()[0])
+        self.assertLessEqual({"modules", "smoke", "launch", "launch-windows", "contract-windows"}, looked)
+        self.assertEqual([], unnamed)
+
     def test_only_the_release_job_may_write(self):
         text = workflow("release.yml")
         self.assertEqual(["contents: read"], permissions(text, ""))
@@ -332,14 +379,83 @@ class Workflows(unittest.TestCase):
         self.assertEqual(1, runners.count(" node: "))
         self.assertIn("          node-version: ${{ matrix.node || '24' }}\n", runners)
 
+    def gate(self, results, smoke, launch):
+        text = job(workflow("client.yml"), "client")
+        script = "\n".join(line[10:] for line in text.split("        run: |\n")[1].splitlines())
+        return subprocess.run([shutil.which("bash"), "-c", script], capture_output=True, text=True,
+                              env={**os.environ, "RESULTS": results, "CLIENT": "true", "SMOKE": smoke,
+                                   "LAUNCH": launch}).returncode
+
+    def test_the_gate_accepts_a_skip_only_for_a_list_that_asked_for_nothing(self):
+        self.assertEqual(0, self.gate("success success", "[{}]", "[{}]"))
+        self.assertEqual(0, self.gate("success skipped", "[]", "[{}]"))
+        self.assertEqual(0, self.gate("skipped skipped", "[]", "[]"))
+        self.assertEqual(1, self.gate("success skipped", "[{}]", "[{}]"))
+        self.assertEqual(1, self.gate("skipped skipped", "[]", "[{}]"))
+        self.assertEqual(1, self.gate("failure success", "[{}]", "[{}]"))
+
+    def test_a_change_of_the_bot_runner_runs_the_client_jobs(self):
+        self.assertIn("|bot/bot-runner-node|", job(workflow("client.yml"), "changes"))
+
+    def step(self, text, name):
+        found = [part for part in text.split("\n      - ") if part.startswith("name: " + name + "\n")]
+        self.assertEqual(1, len(found), name)
+        return found[0]
+
+    def test_every_version_without_a_cache_of_its_own_gets_the_shared_libraries(self):
+        client = workflow("client.yml")
+        without = [entry["mc"] for entry in client_matrix.mods(CI.parents[1]) if not entry["cache"]]
+        self.assertTrue(without)
+        libraries = job(client, "libraries")
+        self.assertNotIn("CLIENT_VERSIONS", libraries)
+        self.assertIn("./gradlew assemble test --test-dry-run", libraries)
+        self.assertIn("./gradlew downloadMarkerClient -x downloadAssets", libraries)
+        saved = self.step(libraries, "Keep them for the jobs of the versions without a cache")
+        paths = saved.split("path: |\n")[1].split("key: ")[0]
+        key = saved.split("key: ")[1].splitlines()[0]
+        for name in ("mod", "smoke"):
+            text = job(client, name)
+            restored = self.step(text, "Restore the libraries of the versions without a cache")
+            self.assertIn("if: ${{ !matrix.cache }}", restored, name)
+            self.assertIn("path: |\n" + paths, restored, name)
+            self.assertIn("key: " + key + "\n", restored, name)
+            self.assertIn("restore-keys: client-libs-", restored, name)
+
     def test_the_client_run_builds_and_collects_the_mod_jars_as_the_release_does(self):
         client = job(workflow("client.yml"), "client-mods")
         released = job(workflow("release.yml"), "build-client-mods")
+        tested = job(workflow("client.yml"), "mod")
+        self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", released)
+        self.assertIn('./gradlew ":${MC}:assemble" ":${MC}:test" --test-dry-run', tested)
+        self.assertIn("name: client-mod-jar-${{ matrix.mc }}", tested)
+        self.assertIn("needs: [changes, mod]", client)
+        self.assertIn("pattern: client-mod-jar-*", client)
+        self.assertNotIn("gradlew", client)
         for text in (client, released):
-            self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", text)
             self.assertIn("release.py collect --version", text)
-        self.assertIn("needs: [changes, jars, unit, driver, modules, contract-windows, mod, client-mods, smoke]",
+        self.assertIn("needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke, launch]",
                       job(workflow("client.yml"), "client"))
+
+
+def lab_forgotten(environment, root):
+    master = environment.get("GITHUB_REF") == "refs/heads/master" or environment.get("GITHUB_BASE_REF") == "master"
+    return master and (root / ".github/workflows/stage5-lab.yml").exists()
+
+
+class Lab(unittest.TestCase):
+
+    def test_the_temporary_lab_workflow_does_not_go_to_master(self):
+        self.assertFalse(lab_forgotten(os.environ, CI.parents[1]),
+                         "remove .github/workflows/stage5-lab.yml before this goes to master")
+
+    def test_notices_the_lab_on_a_push_and_a_pull_request_to_master_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/stage5-lab.yml").write_text("")
+            self.assertTrue(lab_forgotten({"GITHUB_REF": "refs/heads/master"}, root))
+            self.assertTrue(lab_forgotten({"GITHUB_BASE_REF": "master"}, root))
+            self.assertFalse(lab_forgotten({"GITHUB_REF": "refs/heads/feat/real-client"}, root))
 
 
 class Retry(unittest.TestCase):

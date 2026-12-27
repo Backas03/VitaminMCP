@@ -45,10 +45,18 @@ public final class InputRunner {
         return current.result;
     }
 
-    public synchronized boolean escape() {
-        boolean held = held();
-        if (lease.stop() && current != null) {
-            current.stop = lease.stopped();
+    public boolean escape(Runnable stopped) {
+        boolean held;
+        boolean stops;
+        synchronized (this) {
+            held = held();
+            stops = lease.stop();
+            if (stops && current != null) {
+                current.stop = lease.stopped();
+            }
+        }
+        if (stops) {
+            stopped.run();
         }
         return held;
     }

@@ -46,6 +46,7 @@ import moe.vitamin.minecraft.mcp.client.game.GameWindow;
 import moe.vitamin.minecraft.mcp.client.game.GraphicsCard;
 import moe.vitamin.minecraft.mcp.client.game.Png;
 import moe.vitamin.minecraft.mcp.client.game.ScreenReader;
+import moe.vitamin.minecraft.mcp.client.game.ServerJoin;
 import moe.vitamin.minecraft.mcp.client.game.ServerLink;
 import moe.vitamin.minecraft.mcp.client.game.StateReader;
 import moe.vitamin.minecraft.mcp.client.game.Terrain;
@@ -55,6 +56,7 @@ import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
 import moe.vitamin.minecraft.mcp.client.input.RunReport;
+import moe.vitamin.minecraft.mcp.client.launch.LaunchedGame;
 import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActResult;
@@ -75,6 +77,7 @@ import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
@@ -105,11 +108,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final String minecraftVersion = version("minecraft");
     private final Path configFile = FabricLoader.getInstance().getConfigDir()
             .resolve(ModConfig.FILE_NAME).toAbsolutePath().normalize();
-    private final ServerLink link = new ServerLink(configFile);
+    private final LaunchedGame launched = LaunchedGame.current();
+    private final ServerLink link = new ServerLink(configFile, launched == null ? ModConfig::load : launched::config);
     private final GameHands hands = new GameHands(
-            GameHands::heldInWindow, button -> this.human.holding(button));
+            GameHands::heldInWindow, button -> this.human.holding(button), System::nanoTime);
     private final InputRunner input = new InputRunner(hands, System::nanoTime);
-    private final HumanInput human = new HumanInput(hands::taken, input::escape);
+    private final HumanInput human = new HumanInput(hands::taken, () -> input.escape(this::personStopped));
     private final CursorGrab cursor = new CursorGrab();
     private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
     private final RecentUse use = new RecentUse(System::nanoTime);
@@ -143,16 +147,20 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     static void start(boolean harness, Consumer<Diagnosis> log) throws IOException {
         ClientControl control = new ClientControl(harness);
+        LaunchedGame launched = control.launched;
         byte[] secret = new byte[TOKEN_BYTES];
         new SecureRandom().nextBytes(secret);
         String token = HexFormat.of().formatHex(secret);
         ControlServer server = new ControlServer(token, harness, control, INPUT_LIMIT);
         server.start();
         try {
-            HandshakeKeeper handshake = new HandshakeKeeper(new ClientHandshake(control.instanceId, server.port(),
+            HandshakeKeeper handshake = control.keeper(new ClientHandshake(control.instanceId, server.port(),
                     token, ClientWire.VERSION, control.modVersion, control.minecraftVersion));
             Runtime.getRuntime().addShutdownHook(new Thread(() -> remove(handshake), "VitaminMCP-client-exit"));
             handshake.write();
+            if (launched != null) {
+                launched.ready(UUID.fromString(control.instanceId));
+            }
             Executors.newSingleThreadScheduledExecutor(
                             task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-handshake").unstarted(task))
                     .scheduleWithFixedDelay(handshake::restore, 1, 1, TimeUnit.MINUTES);
@@ -166,6 +174,16 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         } catch (RuntimeException | LinkageError failure) {
             LOGGER.error("VitaminMCP cannot read the game's log. Diagnostics will hold no log lines and no problems "
                     + "that the game only logs; everything else works", failure);
+        }
+    }
+
+    private HandshakeKeeper keeper(ClientHandshake handshake) {
+        return launched == null ? new HandshakeKeeper(handshake) : new HandshakeKeeper(handshake, launched.home());
+    }
+
+    private void personStopped() {
+        if (launched != null) {
+            launched.personStopped();
         }
     }
 
@@ -261,6 +279,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void tick() {
+        if (launched != null) {
+            launched.stopWith(() -> Minecraft.getInstance().stop());
+            if (Minecraft.getInstance().screen instanceof TitleScreen) {
+                launched.join(ServerJoin::to);
+            }
+        }
         input.tick();
     }
 
@@ -465,8 +489,15 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             return refusal(now);
         }
         return link.access().control() ? elsewhere(now, request) : new Refusal(ClientError.CONTROL_DISABLED,
-                "Control is off in this game. Only the person at the game may turn it on, with control=true in "
-                        + configFile + ". Ask them, and do not change it yourself.");
+                launched == null
+                        ? "Control is off in this game. Only the person at the game may turn it on, with control=true in "
+                                + configFile + ". Ask them, and do not change it yourself."
+                        : "Control is off in this game, which VitaminMCP started. VitaminMCP decides this when it starts "
+                                + "a game: the person must have started VitaminMCP with VITAMINMCP_CLIENT_CONTROL=true, "
+                                + "and no VitaminMCP instance may have control=false in its " + ModConfig.FILE_NAME
+                                + ". A change counts from the next game that it starts; only the file of this game, "
+                                + configFile + ", is also looked at while the game runs. Ask the person, and do not "
+                                + "change it yourself.");
     }
 
     static Refusal elsewhere(Place now, ActRequest request) {

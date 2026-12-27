@@ -24,6 +24,7 @@ FIXED_JOBS = [
     "Module and launcher tests on ubuntu-24.04",
     "Module and launcher tests on windows-2025",
     "Module and launcher tests on macos-15",
+    "Launch helper and rights on Windows",
     "Build the client mod jars",
     "Client gate",
 ]
@@ -83,6 +84,23 @@ def smoke(root, full, os=None, mc=None, checks=None, shards=None):
     return entries
 
 
+def launches(root, full, os=None, mc=None, checks=None):
+    known = versions(root)
+    linux = [version for version in known if full or version in BASE]
+    others = [version for version in OTHER_SYSTEMS_VERSIONS if version in known]
+    product = [PRODUCT] if PRODUCT in known else []
+    entries = []
+    for system in SYSTEMS:
+        windows = system.startswith("windows")
+        played = linux if system == LINUX else product if windows else others
+        entries += [{"os": system, "mc": version, "check": "launch"} for version in played]
+        entries += [{"os": system, "mc": version, "check": check}
+                    for check in ("launch-ends", "launch-person") for version in product]
+    return [entry for entry in entries
+            if (not os or entry["os"] in os) and (not mc or entry["mc"] in mc)
+            and (not checks or entry["check"] in checks)]
+
+
 def mods(root):
     return [{"mc": version, "cache": version in BASE} for version in versions(root)]
 
@@ -90,7 +108,8 @@ def mods(root):
 def expected_jobs(root):
     return (FIXED_JOBS
             + [f"Mod tests {entry['mc']}" for entry in mods(root)]
-            + [f"{e['check']} {e['mc']} on {e['os']} ({e['shard']})" for e in smoke(root, full=True)])
+            + [f"{e['check']} {e['mc']} on {e['os']} ({e['shard']})" for e in smoke(root, full=True)]
+            + [f"{e['check']} {e['mc']} on {e['os']}" for e in launches(root, full=True)])
 
 
 def read(root, name):
@@ -139,13 +158,16 @@ def main(root="."):
         event = os.environ.get("GITHUB_EVENT_NAME", "")
         full = (event == "workflow_dispatch"
                 or (event == "push" and os.environ.get("GITHUB_REF") == "refs/heads/master"))
-        entries = smoke(root, full, chosen("WANTED_OS"), chosen("WANTED_MC"), chosen("WANTED_CHECK"),
-                        chosen("WANTED_SHARDS"))
+        wanted = chosen("WANTED_OS"), chosen("WANTED_MC"), chosen("WANTED_CHECK")
+        launched = launches(root, full, *wanted)
+        only_launch = bool(wanted[2]) and not set(wanted[2]) & set(CHECKS)
+        entries = [] if only_launch and launched else smoke(root, full, *wanted, chosen("WANTED_SHARDS"))
     except (Refused, ValueError) as refused:
         print(f"::error::{refused}", file=sys.stderr)
         return 1
     print(f"smoke={json.dumps(entries, separators=(',', ':'))}")
     print(f"mods={json.dumps(mods(root), separators=(',', ':'))}")
+    print(f"launch={json.dumps(launched, separators=(',', ':'))}")
     return 0
 
 

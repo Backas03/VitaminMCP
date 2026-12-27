@@ -20,6 +20,9 @@
     "HandshakesTest",
     "HudChecksTest",
     "JudgeTest",
+    "LaunchCallsTest",
+    "LaunchRunOrderTest",
+    "LaunchRunTest",
     "McpClientTest",
     "MenuChecksTest",
     "PackChecksTest",
@@ -28,6 +31,7 @@
     "ScenarioChecksTest",
     "SmokeMainTest",
     "SmokeRunTest",
+    "StandInDataTest",
     "TimingsTest",
     "TransportTest",
     "WalkerTest"

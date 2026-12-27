@@ -32,6 +32,7 @@ final class SessionTools {
     private final java.util.Map<String, Session> sessions = new java.util.LinkedHashMap<>();
 
     private final ClientTools clients;
+    private final LaunchTools launches;
     private final java.util.function.Supplier<java.nio.file.Path> configuredRunner;
 
     SessionTools() {
@@ -48,7 +49,13 @@ final class SessionTools {
 
     SessionTools(boolean clientTools,
             java.util.function.Supplier<java.nio.file.Path> configuredRunner) {
+        this(clientTools, null, configuredRunner);
+    }
+
+    SessionTools(boolean clientTools, LaunchTools launches,
+            java.util.function.Supplier<java.nio.file.Path> configuredRunner) {
         this.clients = clientTools ? new ClientTools() : null;
+        this.launches = launches;
         this.configuredRunner = configuredRunner;
     }
 
@@ -231,6 +238,9 @@ final class SessionTools {
             tools.add(tool(ClientTools.INSPECT, ClientTools.description(), ClientTools::describe));
             tools.add(tool(ClientTools.ACT, ClientTools.actDescription(), ClientTools::describeAct));
         }
+        if (launches != null) {
+            tools.add(tool(LaunchTools.LAUNCH, LaunchTools.description(), LaunchTools::describe));
+        }
 
         for (String name : PROXIED) {
             tools.add(passthroughTool(name,
@@ -261,6 +271,10 @@ final class SessionTools {
         }
         if (ClientTools.ACT.equals(name)) {
             return withClient(name).act(given(arguments), sessions, call);
+        }
+        if (launches != null && LaunchTools.LAUNCH.equals(name)) {
+            JsonNode args = given(arguments);
+            return launches.launch(args, sessions, () -> nameOf(require(args)), clients, call);
         }
         return ToolResult.of(call(name, arguments, call));
     }
@@ -868,7 +882,7 @@ final class SessionTools {
     private static final java.time.Duration RUNNER_DOWNLOAD_WAIT = java.time.Duration.ofMinutes(10);
 
     /** Finds the bot runner: named by the launcher, or sitting next to this server's own jar. */
-    private static java.nio.file.Path runnerBesideThisJar() {
+    static java.nio.file.Path runnerBesideThisJar() {
         String announced = System.getenv("VITAMINMCP_RUNNER_JAR");
         if (announced != null && !announced.isBlank()) {
             return awaitRunner(java.nio.file.Path.of(announced));
@@ -994,6 +1008,12 @@ final class SessionTools {
                             + " — pass 'session' to say which one this is for.");
         }
         return sessions.values().iterator().next();
+    }
+
+    void closeLaunch() {
+        if (launches != null) {
+            launches.close();
+        }
     }
 
     CompletableFuture<Void> stopControl() {

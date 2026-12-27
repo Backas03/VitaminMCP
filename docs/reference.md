@@ -37,7 +37,7 @@ plugin.
 | `VitaminMCP.jar` | **in the server, as a plugin** | Listens to every event, taps the log, and serves an authenticated MCP endpoint. The only piece with a view of server internals |
 | `mcp-server.jar` | on your machine | Speaks stdio or shared loopback HTTP to clients, HTTP to the plugin, and owns the bots |
 | `runner.mjs` or a platform `bot-runner-*` asset | on your machine, as a child of `mcp-server` | Connects real clients over the real protocol — login, packets, GUIs and all |
-| `vitaminmcp-client-mod-<minecraft version>.jar` | in the Minecraft client you play with, as a Fabric mod | Takes screenshots, reads the screen and the game's log, and presses keys if you allow it |
+| `vitaminmcp-client-mod-<minecraft version>.jar` | in the Minecraft client you play with, or in one that `client_launch` starts, as a Fabric mod | Takes screenshots, reads the screen and the game's log, and presses keys if you allow it |
 
 The plugin sees server-side events, logs, permissions and state; the Node runner sees what a real
 client receives. Neither draws anything: for what is on screen, `mcp-server` attaches to a
@@ -88,15 +88,16 @@ proxied from the plugin, so which ones exist is decided by the server you connec
 
 These need the mod in a Minecraft client on this machine:
 [installing it](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#5-attach-to-your-own-minecraft-client-if-you-want-screenshots),
-[using it](usage.md#b-3-looking-through-a-real-client). `session_start` lists the running ones under
-`clients`. On a shared `--http` server they are left out unless `VITAMINMCP_CLIENT_TOOLS=true`.
+[using it](usage.md#b-3-looking-through-a-real-client). A game that `client_launch` starts has it already.
+`session_start` lists the running games under `clients`. On a shared `--http` server they are left out unless `VITAMINMCP_CLIENT_TOOLS=true`.
 
 | | |
 |---|---|
 | `client_inspect` `what="screenshot"` | The picture the player sees, once it has stopped changing. `annotate` numbers the slots of a menu, `region` cuts out a part |
 | `client_inspect` `what="state"` | The open screen with its items, tooltips and slot positions, and the boss bars, action bar, title and sidebar on screen now |
 | `client_inspect` `what="diagnostics"` | The status of each resource pack, missing textures, models, fonts and glyphs, broken pack files, why the client was disconnected, and the game's log |
-| `client_act` | Press keys, click, type and turn the player. **Off by default**: needs `control=true` in the mod's config and an agent that is not read-only |
+| `client_act` | Press keys, click, type and turn the player. **Off by default**: needs `control=true` in the mod's config, or `VITAMINMCP_CLIENT_CONTROL=true` for a game that `client_launch` starts, and an agent that is not read-only |
+| `client_launch` | [Start the game](usage.md#starting-the-game--client_launch) through your own MultiMC and join a server on this computer. **Off by default**: [switching it on](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#6-let-your-assistant-start-the-game-if-you-use-multimc). Never on a shared `--http` server |
 
 **On Minecraft 1.21.1 and 1.21.3, `diagnostics` cannot list a `#texture` name that a model uses and
 nothing defines.** The game does not write it to its log there. If a model looks wrong and `problems`
@@ -216,6 +217,7 @@ These are the requirements for using a prebuilt release:
 | Java | 21 for the local MCP server. The Paper server has its own requirement: 21 for 1.21.x, 25 for 26.1 |
 | Node | 18.17 or later, for `npx` |
 | Your own Minecraft client | optional. Fabric Loader 0.20.1 or later, on one of [these versions](#real-client-versions), on the computer that runs the MCP server |
+| MultiMC | optional, for `client_launch` only: signed in, with a default account and Java 21 or 25. [Systems it was checked on](#starting-the-game-with-multimc) |
 
 ### Version support
 
@@ -283,7 +285,7 @@ the bot tools refuse with that reason, and `session_reset` tries the runner agai
 The client mod is one jar for each Minecraft version, and a jar loads on that version only. There is
 **no jar for 1.21, 1.21.2, 1.21.9, 1.21.10, 26.1 and 26.1.1**.
 
-<!-- client-versions: begin. Filled in for release 4.0.0. -->
+<!-- client-versions: begin. Filled in for release 4.1.0. -->
 
 | Minecraft version | Linux | Windows | macOS |
 |---|:---:|:---:|:---:|
@@ -297,15 +299,43 @@ The client mod is one jar for each Minecraft version, and a jar loads on that ve
 | 1.21.11 | 🟢 | | |
 | 26.1.2 | 🟢 | 🟢 | 🟢 |
 
-🟢 the checks passed in a real game with the mod of release 4.0.0. An empty cell means the jar is
+🟢 the checks passed in a real game with the mod of release 4.1.0. An empty cell means the jar is
 published but was not checked there. Which checks ran is in
-[the issue for 4.0.0](https://github.com/Backas03/VitaminMCP/issues/9). Linux runs the
+[the issue for 4.1.0](https://github.com/Backas03/VitaminMCP/issues/10). Linux runs the
 most checks. On Windows and macOS, `client_act` ran with 1.21.8 only, and on macOS only its basic
-steps.
+steps. The start of a game with `client_launch` was checked with a stand-in for MultiMC: with every version
+on Linux, with 1.21.8 on Windows, and with 1.21.8 and 26.1.2 on macOS.
 
 <!-- client-versions: end -->
 
 Dialogs exist from Minecraft 1.21.6 on, so clicking through one needs that version or later.
+
+### Starting the game with MultiMC
+
+`client_launch` starts the game whose client mod can join the server of the session:
+
+| Server | Game |
+|---|---|
+| 1.21, 1.21.1 | 1.21.1 |
+| 1.21.2, 1.21.3 | 1.21.3 |
+| 1.21.4 to 1.21.8, 1.21.11 | the same version |
+| 26.1, 26.1.1, 26.1.2 | 26.1.2 |
+
+Any other version is refused with `version_not_supported`. 1.21.x needs Java 21, and 26.1.x Java 25.
+
+<!-- client-launch: begin. Filled in for release 4.1.0. -->
+
+| System | A real MultiMC starts the instance | Also when MultiMC is open already | A game with a signed-in account | Version of MultiMC | Minecraft |
+|---|---|---|---|---|---|
+| Windows | yes | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
+| Linux | yes, with Qt 5 installed | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
+| macOS (Apple silicon) | yes | no, quit MultiMC first | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
+
+MultiMC had no account in these checks, and asked for one when it started the instance. The game itself was
+checked on every system with a stand-in for MultiMC. **Still open on every system: a game that a real
+MultiMC starts with a signed-in account.**
+
+<!-- client-launch: end -->
 
 ---
 
