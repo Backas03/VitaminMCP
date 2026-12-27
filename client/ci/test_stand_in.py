@@ -132,6 +132,25 @@ class StandInTest(unittest.TestCase):
         stand_in.end_started(self.data, ended.append, 7)
         self.assertEqual([41, 42], ended)
 
+    def test_ends_no_group_that_is_not_a_number_above_one(self):
+        (self.data / stand_in.STARTED).write_text("0\n1\n-1\n-42\nsoon\n4.5\n\u00b2\n42\n", encoding="utf-8")
+        ended = []
+        stand_in.end_started(self.data, ended.append, 7)
+        self.assertEqual([42], ended)
+
+    def test_leaves_a_group_of_somebody_else_and_says_so(self):
+        (self.data / stand_in.STARTED).write_text("41\n42\n")
+        ended = []
+
+        def end(group):
+            if group == 41:
+                raise PermissionError
+            ended.append(group)
+
+        stand_in.end_started(self.data, end, 7)
+        self.assertEqual([42], ended)
+        self.assertIn("41", (self.data / stand_in.LOG).read_text())
+
     def test_has_a_pinned_archive_for_every_runner(self):
         pinned = json.loads((stand_in.HERE / "portablemc.json").read_text(encoding="utf-8"))
         for system, machine in (("Linux", "x86_64"), ("Windows", "AMD64"), ("Darwin", "arm64"), ("Darwin", "x86_64")):

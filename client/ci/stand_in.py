@@ -65,7 +65,8 @@ def memory_of(data, instance):
 
 def started(data):
     file = data / STARTED
-    return [int(line) for line in file.read_text(encoding="utf-8").split()] if file.exists() else []
+    words = file.read_text(encoding="utf-8").split() if file.exists() else []
+    return [int(word) for word in words if word.isdecimal() and int(word) > 1]
 
 
 def end_started(data, end=None, own=None):
@@ -78,6 +79,8 @@ def end_started(data, end=None, own=None):
             end(group)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            note(data, f"left process group {group} alone, it belongs to somebody else now")
 
 
 def game_command(config, instance, server, memory):
