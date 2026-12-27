@@ -923,8 +923,22 @@ MultiMC they already use and are signed in to.
 **Why not start the game ourselves.** That would need a login of our own, tokens on disk, the download of
 the game, its libraries and Java, and an application registered with Microsoft that every user's login
 hangs on. The person's launcher has solved all of it, and the account stays where they put it. The price
-is that a launcher answers nothing: it says neither that a login has expired nor that it is downloading.
-The tool can only see that no game has come up, say so after a minute, and send the person to look.
+is that a launcher tells us almost nothing.
+
+**What it does tell** is the code with which its process ends. An error before the game starts is passed on
+at once, instead of after 15 minutes of waiting. So a helper of ours starts MultiMC and waits for that code.
+We listen only until the game connects. On a Mac we go on while MultiMC runs, so that a later answer can
+say whether the open MultiMC is one we started.
+
+**Why the first answer already sends the person to look.** What MultiMC waits for, a sign-in, a click or a
+download, is visible only in its window, and we do not read its account file.
+
+**Why `not_taken` exists, and is no failure.** A second MultiMC hands its request to the open one and ends
+with 0. On a Mac the open one gets nothing, because the path of its socket in the usual temporary folder is
+longer than macOS allows. The second one still ends with 0, so the code does not tell the two apart. The
+only hint is that no game has started five seconds later. That is a guess, so a game that comes after all is
+let in. We do not give MultiMC a shorter temporary folder, because its lock lies in the same one: it would
+not notice a MultiMC the person opened, and both would write the same accounts.
 
 **Why only MultiMC.** Each launcher differs in how it is called, where its data is and what it writes when
 a game starts. One that is supported has to be tried by hand, because CI cannot run a real launcher with
