@@ -468,6 +468,10 @@ jobs:
               continue
             fi
             for result in "${results[@]}"; do
+              if grep -qE '^[[:space:]]*<(failure|error)[ />]' "$result"; then
+                echo "a test failed: ${result}" >&2
+                failed=1
+              fi
               if [[ "$excused" != *" ${result} "* ]] && grep -q '<skipped' "$result"; then
                 echo "a test was skipped: ${result}" >&2
                 failed=1

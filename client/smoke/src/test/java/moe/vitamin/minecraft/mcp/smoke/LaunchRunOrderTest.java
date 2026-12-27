@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,6 +50,7 @@ class LaunchRunOrderTest {
     private boolean bot;
     private boolean personStopped;
     private boolean unconfirmed;
+    private boolean stalls;
     private long lingerMillis;
     private Path log;
 
@@ -175,6 +178,8 @@ class LaunchRunOrderTest {
                     yield said("{}");
                 }
                 case "client_launch" -> arguments.containsKey("stop") ? stop() : launch();
+                case "client_inspect" -> said("{\"disconnect\":\"Pipeline has no outbound protocol configured\\n"
+                        + "can't process packet ServerboundKeepAlivePacket 100%\"}");
                 default -> said("{}");
             };
         }
@@ -192,6 +197,10 @@ class LaunchRunOrderTest {
             told = unconfirmed && !told;
             if (told) {
                 return said("{\"status\":\"not_confirmed\"}");
+            }
+            if (stalls && state.equals("joining")) {
+                stalls = false;
+                return said("{\"status\":\"not_on_server\",\"client\":\"abc\"}");
             }
             if (state.equals("none") || state.equals("failed")) {
                 return start();
@@ -467,6 +476,29 @@ class LaunchRunOrderTest {
         run.play();
 
         assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
+    }
+
+    @Test
+    void warnsInTheRunsSummaryWhenItStartsTheGameOnceMore() {
+        stalls = true;
+        LaunchRun run = run();
+        PrintStream before = System.out;
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+        try {
+            run.ends();
+        } finally {
+            System.setOut(before);
+        }
+
+        assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
+        List<String> warnings = printed.toString(StandardCharsets.UTF_8).lines()
+                .filter(line -> line.startsWith("::warning::")).toList();
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.getFirst().contains("serverIsClosedWhileTheGameIsPlayed")
+                || warnings.getFirst().contains("serverIs"), warnings.getFirst());
+        assertTrue(warnings.getFirst().contains("configured%0Acan't process packet ServerboundKeepAlivePacket 100%25"),
+                warnings.getFirst());
     }
 
     @Test

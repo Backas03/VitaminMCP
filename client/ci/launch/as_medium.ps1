@@ -74,13 +74,6 @@ $lines += @(
     "call $quoted >> `"$lab\output.log`" 2>&1"
     'set CODE=%ERRORLEVEL%'
 )
-if ($PrivateHome) {
-    $lines += @(
-        "rmdir /s /q `"$PrivateHome\agents`" 2> nul"
-        "rmdir /s /q `"$PrivateHome\clients`" 2> nul"
-        "$system\icacls.exe `"$PrivateHome`" /grant `"*S-1-5-32-544:(OI)(CI)RX`" /T /C /Q > nul"
-    )
-}
 $lines += @(
     "echo %CODE% > `"$lab\done`""
     'exit /b'
@@ -91,6 +84,14 @@ $lines += @(
 Remove-Item "$lab\done", "$lab\output.log" -ErrorAction SilentlyContinue
 $file = "$lab\run.cmd"
 Set-Content -Encoding ascii $file $lines
+if ($PrivateHome) {
+    Set-Content -Encoding ascii "$lab\open.cmd" @(
+        '@echo off'
+        "rmdir /s /q `"$PrivateHome\agents`" 2> nul"
+        "rmdir /s /q `"$PrivateHome\clients`" 2> nul"
+        "$system\icacls.exe `"$PrivateHome`" /grant `"*S-1-5-32-544:(OI)(CI)RX`" /T /C /Q > nul"
+    )
+}
 
 $who = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
 $started = Start-Process -FilePath $file -Credential $who -LoadUserProfile -WorkingDirectory $lab -PassThru `
@@ -101,6 +102,13 @@ try {
 } finally {
     if (-not $ended) {
         & "$system\taskkill.exe" /T /F /PID $started.Id | Out-Host
+    }
+    if ($PrivateHome) {
+        $opened = Start-Process -FilePath "$lab\open.cmd" -Credential $who -LoadUserProfile -WorkingDirectory $lab `
+            -PassThru -RedirectStandardOutput "$lab\open.log" -RedirectStandardError "$lab\open-errors.log"
+        if (-not $opened.WaitForExit(5 * 60 * 1000)) {
+            Write-Host 'the private home was not opened in time'
+        }
     }
     if (Test-Path "$lab\output.log") {
         Get-Content "$lab\output.log"
