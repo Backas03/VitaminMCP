@@ -267,8 +267,9 @@ final class Launch {
 
     private void talk(Socket visitor) throws IOException, LaunchException {
         new LifelineLine.ServerSecret(ticket.serverSecret()).write(visitor.getOutputStream());
-        if (!(receive(visitor) instanceof LifelineLine.Game told)) {
-            throw unexpected();
+        LifelineLine first = receive(visitor);
+        if (!(first instanceof LifelineLine.Game told)) {
+            throw instead(first);
         }
         if (!meet(told)) {
             return;
@@ -281,7 +282,7 @@ final class Launch {
             switch (LifelineLine.read(visitor.getInputStream())) {
                 case LifelineLine.Joining line -> letJoin(visitor, told);
                 case LifelineLine.Instance line -> announce(line);
-                default -> throw unexpected();
+                case LifelineLine line -> throw instead(line);
             }
         }
     }
@@ -558,6 +559,14 @@ final class Launch {
 
     private static String spoken(Duration limit) {
         return limit.toMinutes() + " minutes";
+    }
+
+    private static LaunchException instead(LifelineLine line) {
+        return line instanceof LifelineLine.Refused refused
+                ? new LaunchException(LaunchError.LAUNCH_FAILED, "The VitaminMCP mod in the game could not do its work and "
+                        + "gave up (" + refused.reason() + "), so that game was turned away. The log of the game in MultiMC "
+                        + "says why. Tell the person.")
+                : unexpected();
     }
 
     private static LaunchException unexpected() {

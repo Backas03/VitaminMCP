@@ -767,6 +767,30 @@ class ClientLauncherTest {
     }
 
     @Test
+    void aModThatGivesUpIsToldAsThat() throws Exception {
+        for (boolean named : new boolean[] {true, false}) {
+            ClientLauncher launcher = launcher(QUICK);
+            launcher.begin(request("a", false, NOBODY));
+            LaunchTicket ticket = asked();
+            Game game = game(ticket);
+            if (named) {
+                game.introduce(javaProcess());
+                assertEquals(new LifelineLine.Start(), game.hear());
+            } else {
+                game.say(new LifelineLine.GameSecret(ticket.gameSecret()));
+                game.hear();
+            }
+            game.say(new LifelineLine.Refused("mod_failed"));
+
+            String message = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
+            assertTrue(message.contains("gave up") && message.contains("mod_failed"), message);
+            assertFalse(message.contains("versions"), message);
+            launcher.stop();
+            assertEquals(Optional.empty(), PersonStop.last());
+        }
+    }
+
+    @Test
     void stopBeforeTheGameIsThereFreesEverythingAtOnce() throws Exception {
         ClientLauncher launcher = launcher(QUICK);
         launcher.begin(request("a", false, NOBODY));
