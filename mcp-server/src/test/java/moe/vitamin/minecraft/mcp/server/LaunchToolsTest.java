@@ -503,6 +503,25 @@ class LaunchToolsTest {
     }
 
     @Test
+    void aGameThatLeavesBeforeItsPictureIsNotShownElsewhere() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        mod.during = path -> {
+            if (ClientWire.HELLO.equals(path) && mod.asked(ClientWire.HELLO).size() > 1) {
+                mod.hello.put("phase", "title").putNull("server");
+            }
+        };
+
+        JsonNode result = launch();
+
+        String why = said(result).path("noPicture").asText();
+        assertTrue(why.contains("not_paired: the game left the server"), result.toString());
+        assertFalse(why.contains("scenario"), why);
+        assertEquals("lobby", said(result).path("session").asText());
+        assertEquals(1, result.path("content").size());
+    }
+
+    @Test
     void whatTheServerRunsHasToFitAMod() throws IOException {
         agent.version = "1.21.9 (MC: 1.21.9)";
         assertRefused("version_not_supported", launch(), "1.21.9", ": 1.21.8.");

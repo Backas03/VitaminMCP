@@ -701,7 +701,10 @@ final class ClientTools {
         try {
             return work.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
-            throw new IllegalStateException(e.getCause().getMessage(), e);
+            String why = e.getCause().getMessage();
+            throw new IllegalStateException(why != null && why.startsWith(NOT_PAIRED)
+                    ? NOT_PAIRED + ": the game left the server before its picture was taken."
+                    : why, e);
         } catch (TimeoutException e) {
             throw new IllegalStateException(NO_TIME_LEFT, e);
         } catch (InterruptedException e) {
