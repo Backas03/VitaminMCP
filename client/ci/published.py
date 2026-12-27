@@ -552,7 +552,7 @@ class Mcp(Program):
 
     def works(self, name, tool, arguments, *wanted):
         failed, text, _ = self.call(tool, arguments)
-        record(f"{self.name}: {name}", not failed and all(word in text for word in wanted), text)
+        record(name, not failed and all(word in text for word in wanted), text)
         return {} if failed else json.loads(text)
 
     def stop(self):
@@ -736,6 +736,12 @@ def switch_on(file, before, after):
     file.write_text(re.sub(f"(?m)^{re.escape(before)}", after, text), encoding="utf-8")
 
 
+def allow_control(file):
+    text = file.read_text(encoding="utf-8")
+    record(f"{file.name} does not allow control by default", named.control_is_off(text, MOD_VERSION), text)
+    file.write_text(named.with_control_allowed(text), encoding="utf-8")
+
+
 def control(server, mcp):
     word = uuid.uuid4().hex[:8]
     connect_with_game(mcp, "with control", False)
@@ -743,7 +749,7 @@ def control(server, mcp):
     failed, text, _, _ = look(mcp)
     record("with control: the game has settled again", not failed, text)
     since = len(server.lines)
-    mcp.works("client_act", "client_act", {"steps": [
+    mcp.works(f"{mcp.name}: client_act", "client_act", {"steps": [
         {"action": "chat", "message": f"hello-{word}"}, {"action": "break_block", "x": 1, "y": -59, "z": 10}]})
     heard = server.until(lambda line: f"<{PLAYER}> hello-{word}" in line, 60, "the chat on the server", since)
     record("with control: what client_act typed is in the server's console", heard, heard)
@@ -756,7 +762,7 @@ def control(server, mcp):
 
 def bot_joins(server, mcp, step, name):
     since = len(server.lines)
-    mcp.works("bot_spawn", "bot_spawn", {"name": name}, name)
+    mcp.works(f"{mcp.name}: bot_spawn", "bot_spawn", {"name": name}, name)
     joined = server.until(lambda line: f"{name} joined the game" in line, 120, f"{name} on the server", since)
     record(f"{step}: {name} joined", joined, joined)
 
@@ -805,7 +811,7 @@ def with_npx(server):
            tools_of(mcp))
     attempt("the first screenshot", first_screenshot, server, mcp)
     close_game(game)
-    switch_on(GAME / "config/vitaminmcp-client.properties", "control=false", "control=true")
+    allow_control(GAME / "config/vitaminmcp-client.properties")
     return mcp
 
 

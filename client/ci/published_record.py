@@ -53,6 +53,16 @@ STARTING = "launch: the log of MultiMC shows our instance starting"
 SHOWN = "launch: MultiMC showed its main window when it was opened by hand"
 
 
+def control_is_off(settings, mod):
+    lines = re.findall(r"(?m)^\s*control\s*=.*$", settings)
+    return lines == (["control=false"] if mod == "4.0.0" else [])
+
+
+def with_control_allowed(settings):
+    kept = [line for line in settings.splitlines() if not re.match(r"\s*control\s*=", line)]
+    return "\n".join([*kept, "control=true"]) + "\n"
+
+
 def apt_packages(guide):
     found = re.search(r"sudo apt install ((?:libqt5[\w.-]+ ?)+)", guide)
     return found[1].split() if found else []
@@ -143,7 +153,7 @@ def _play(game):
             "by default: the only bot runner that runs is the published one",
             "by default: control is refused", "the mod answers its own route",
             "GET /harness/state answers 404", "POST /harness/input answers 404", "POST /harness/quit answers 404",
-            "vitaminmcp-client.properties has control=false by default",
+            "vitaminmcp-client.properties does not allow control by default",
             *_with_game("with control"),
             "with control: the game has settled again", "npx: client_act",
             "with control: what client_act typed is in the server's console",

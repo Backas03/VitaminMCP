@@ -25,7 +25,7 @@ def templates():
         if not all(isinstance(part, (ast.Constant, ast.FormattedValue)) for part in parts):
             continue
         pattern = "".join(re.escape(part.value) if isinstance(part, ast.Constant) else ".+" for part in parts)
-        found.append((".+: " if called == "works" else "") + pattern)
+        found.append(pattern)
     return found
 
 
@@ -46,6 +46,7 @@ class Record(unittest.TestCase):
         patterns = [re.compile(pattern, re.DOTALL) for pattern in templates()]
         unmatched = [name for name in every_required() if not any(pattern.fullmatch(name) for pattern in patterns)]
         self.assertEqual([], unmatched)
+        self.assertEqual([], [pattern.pattern for pattern in patterns if pattern.fullmatch("any step: any words")])
 
     def test_passes_when_every_named_check_ran_and_passed(self):
         names = named.required("launch")
@@ -66,6 +67,20 @@ class Record(unittest.TestCase):
     def test_is_red_for_a_check_the_list_does_not_know(self):
         results = passed([*named.required("launch"), "new"])
         self.assertEqual(["not in the list of the checks: new"], named.problems(named.required("launch"), results))
+
+
+class Control(unittest.TestCase):
+
+    def test_the_new_mod_writes_no_control_line_and_the_old_one_a_false_one(self):
+        self.assertTrue(named.control_is_off("allowed=127.0.0.1\n", "4.1.0"))
+        self.assertFalse(named.control_is_off("control=true\n", "4.1.0"))
+        self.assertFalse(named.control_is_off("control=false\n", "4.1.0"))
+        self.assertTrue(named.control_is_off("a=1\ncontrol=false\n", "4.0.0"))
+        self.assertFalse(named.control_is_off("a=1\n", "4.0.0"))
+
+    def test_the_line_of_the_guide_is_added_or_takes_the_place_of_the_old_one(self):
+        self.assertEqual("a=1\ncontrol=true\n", named.with_control_allowed("a=1\n"))
+        self.assertEqual("a=1\nb=2\ncontrol=true\n", named.with_control_allowed("a=1\ncontrol=false\nb=2\n"))
 
 
 class Launch(unittest.TestCase):
