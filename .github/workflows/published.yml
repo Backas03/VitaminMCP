@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/real-client-published
+      - real-client/published-410
 
   workflow_dispatch:
 
@@ -15,8 +16,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ready:
+    name: Is the release published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: client/ci
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python client/ci/published.py ready
+
   files:
     name: Compare the published files
+    needs: ready
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -42,7 +62,8 @@ jobs:
           if-no-files-found: error
 
   stranger:
-    name: Install on ${{ matrix.os }}${{ matrix.game && (matrix.fabric-api && ' with Fabric API' || ' without Fabric API') || ', bot runner only' }}
+    name: Install on ${{ matrix.os }}${{ matrix.game && (matrix.fabric-api && ' with Fabric API' || ' without Fabric API') || ', bot runner only' }}${{ matrix.old-mod && format(', mod {0}', matrix.old-mod) || '' }}${{ matrix.old-plugin && format(', plugin {0}', matrix.old-plugin) || '' }}
+    needs: ready
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -64,9 +85,19 @@ jobs:
           - os: macos-15-intel
             game: false
             fabric-api: false
+          - os: ubuntu-24.04
+            game: true
+            fabric-api: false
+            old-mod: 4.0.0
+          - os: ubuntu-24.04
+            game: true
+            fabric-api: false
+            old-plugin: 4.0.0
     env:
       GAME: ${{ matrix.game }}
       FABRIC_API: ${{ matrix.fabric-api }}
+      OLD_MOD: ${{ matrix.old-mod }}
+      OLD_PLUGIN: ${{ matrix.old-plugin }}
 
     steps:
       - uses: actions/checkout@v5
@@ -143,6 +174,77 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: ${{ matrix.os }}-${{ matrix.fabric-api && 'with' || 'without' }}-fabric-api
+          name: ${{ matrix.os }}-${{ matrix.fabric-api && 'with' || 'without' }}-fabric-api${{ matrix.old-mod && '-old-mod' || '' }}${{ matrix.old-plugin && '-old-plugin' || '' }}
+          path: published-out
+          if-no-files-found: error
+
+  launch:
+    name: client_launch with the real MultiMC on ${{ matrix.os }}${{ matrix.old-plugin && format(', plugin {0}', matrix.old-plugin) || '' }}
+    needs: ready
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: windows-2025
+          - os: macos-15
+          - os: ubuntu-24.04
+            old-plugin: 4.0.0
+    env:
+      OLD_PLUGIN: ${{ matrix.old-plugin }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: client/ci
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Xvfb and a window manager
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox
+
+      - name: Widen the display
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./client/ci/set-display.ps1 -Width 1920 -Height 1080
+
+      - name: Get the published files and MultiMC
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python client/ci/published.py prepare-launch
+
+      - name: Call client_launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            printf '%s\n' "$(python -c 'import sys; print(sys.executable)')" "$(cygpath -w "$PWD/client/ci/published.py")" \
+              launch > "$RUNNER_TEMP/command.txt"
+            pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way 'local user with Start-Process' \
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" -Minutes 35
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox python client/ci/published.py launch
+          else
+            python client/ci/published.py launch
+          fi
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: launch-${{ matrix.os }}${{ matrix.old-plugin && '-old-plugin' || '' }}
           path: published-out
           if-no-files-found: error

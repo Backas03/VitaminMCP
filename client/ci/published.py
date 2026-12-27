@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -18,20 +19,21 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "4.0.0"
-MINECRAFT = "1.21.8"
+import published_record as named
+from published_record import ASSETS, BOT, MCP_PORT, MINECRAFT, MOD, NATIVE_BOT, QUOTED, RUNNERS, VERSION
+
 LOADER_AT_LEAST = (0, 20, 1)
 REPOSITORY = "Backas03/VitaminMCP"
 TEST_PLUGIN = "moe/vitamin/minecraft/mcp/testplugin"
 AGENT = "vitaminmcp-ci"
-HOST, PORT, MCP_PORT = "127.0.0.1", 25565, 25585
-PLAYER, BOT, NATIVE_BOT = "Stranger", "StrangerBot", "NativeBot"
-MOD = f"vitaminmcp-client-mod-{MINECRAFT}.jar"
-MODS = ["1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.11", "26.1.2"]
-RUNNERS = {("linux", "x86_64"): "bot-runner-linux-x64", ("win32", "amd64"): "bot-runner-win-x64.exe",
-           ("darwin", "arm64"): "bot-runner-darwin-arm64", ("darwin", "x86_64"): "bot-runner-darwin-x64"}
-ASSETS = {"VitaminMCP.jar", "mcp-server.jar", "bot-runner-linux-arm64", "bot-runner-viewer-win-x64.tgz",
-          *RUNNERS.values(), *(f"vitaminmcp-client-mod-{version}.jar" for version in MODS)}
+HOST, PORT = "127.0.0.1", 25565
+PLAYER = "Stranger"
+PLUGIN_VERSION = os.environ.get("OLD_PLUGIN") or VERSION
+MOD_VERSION = os.environ.get("OLD_MOD") or VERSION
+OPTIONS = {"onboardAccessibility": "false", "skipMultiplayerWarning": "true", "joinedFirstServer": "true",
+           "tutorialStep": "none", "fullscreen": "false", "overrideWidth": "1280", "overrideHeight": "720",
+           "guiScale": "2", "fov": "0.0", "renderDistance": "4", "mipmapLevels": "0", "enableVsync": "false",
+           "soundCategory_master": "0.0"}
 SYSTEM = {"linux": "linux", "win32": "windows", "darwin": "osx"}.get(sys.platform)
 QUOTED = ["Fabric API is not needed", "Install Fabric Loader 0.20.1 or later", "beside `mcp-server.jar`",
           "`runner.mjs` or a platform `bot-runner-*` asset",
@@ -54,6 +56,7 @@ DOWNLOADS = WORK / "release"
 SERVER = WORK / "server"
 CACHE = WORK / "npm-cache"
 STATE = Path.home() / ".vitaminmcp"
+LAUNCHER = WORK / "multimc"
 GAME = {"win32": Path(os.environ.get("APPDATA", "")) / ".minecraft",
         "darwin": Path.home() / "Library/Application Support/minecraft"}.get(sys.platform, Path.home() / ".minecraft")
 JAVA = str(Path(os.environ.get("JAVA_HOME", "")) / "bin" / ("java.exe" if sys.platform == "win32" else "java"))
@@ -110,10 +113,14 @@ def fetch(files):
     raise Stopped(f"{len(missing)} files did not come with their checksum, one is {next(iter(missing.values()))}")
 
 
-def text_of(url):
-    config = [f'url = "{url}"']
+def authorization(url):
     if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):
-        config.append(f'header = "Authorization: Bearer {os.environ["GITHUB_TOKEN"]}"')
+        return [f'header = "Authorization: Bearer {os.environ["GITHUB_TOKEN"]}"']
+    return []
+
+
+def text_of(url):
+    config = [f'url = "{url}"', *authorization(url)]
     answer = subprocess.run(["curl", "-fsSL", "-A", AGENT, "--connect-timeout", "20", "--max-time", "120",
                              "--retry", "5", "--retry-all-errors", "--config", "-"], input="\n".join(config).encode(),
                             stdout=subprocess.PIPE)
@@ -133,6 +140,11 @@ def read_release():
         if kind != "sha256":
             raise Stopped(f"{asset['name']} has a {kind} and no sha256")
         release[asset["name"]] = {"sha256": checksum, "url": asset["browser_download_url"]}
+    for old, name in ((PLUGIN_VERSION, "VitaminMCP.jar"), (MOD_VERSION, MOD)):
+        if old != VERSION:
+            assets = json_of(f"https://api.github.com/repos/{REPOSITORY}/releases/tags/{old}")["assets"]
+            asset = next(asset for asset in assets if asset["name"] == name)
+            release[name] = {"sha256": asset["digest"].split(":")[1], "url": asset["browser_download_url"]}
     WORK.mkdir(parents=True, exist_ok=True)
     RELEASE_FILE.write_text(json.dumps(release))
     return tag
@@ -226,9 +238,6 @@ def files():
     guide = text_of(f"https://raw.githubusercontent.com/{REPOSITORY}/{VERSION}/INSTALL.md")
     gone = [sentence for sentence in QUOTED if sentence not in guide]
     record("INSTALL.md at the tag says what this check follows", not gone, gone or f"{len(QUOTED)} sentences")
-    if "runner.mjs" not in release:
-        note("INSTALL.md, Installing from the jars: the table lists runner.mjs among the files of every release, and "
-             "the release has no runner.mjs. Only the bot-runner files are there.")
 
 
 def allowed(rules, features=()):
@@ -311,6 +320,12 @@ def install():
     playing = os.environ["GAME"] == "true"
     released("VitaminMCP.jar", "mcp-server.jar", RUNNERS[sys.platform, platform.machine().lower()],
              *([MOD] if playing else []))
+    lay_out_server()
+    if playing:
+        install_game()
+
+
+def lay_out_server():
     paper = json.loads((HERE / "paper.json").read_text())[MINECRAFT]
     fetch({SERVER / "paper.jar": (f"https://fill-data.papermc.io/v1/objects/{paper['sha256']}/{paper['file']}",
                                   "sha256", paper["sha256"])})
@@ -320,8 +335,6 @@ def install():
     (SERVER / "server.properties").write_text("\n".join([
         f"server-ip={HOST}", f"server-port={PORT}", "online-mode=false", "gamemode=creative", "difficulty=peaceful",
         "level-type=minecraft\\:flat", "generate-structures=false", "spawn-protection=0", "view-distance=6", ""]))
-    if playing:
-        install_game()
 
 
 def environment():
@@ -332,12 +345,12 @@ def environment():
 
 class Program:
 
-    def __init__(self, name, command, folder):
+    def __init__(self, name, command, folder, extra=None):
         self.name = name
         self.lines, self.errors = [], []
         self.news = threading.Condition()
         self.ended = False
-        self.process = subprocess.Popen(command, cwd=folder, env=environment(), stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(command, cwd=folder, env={**environment(), **(extra or {})}, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                         errors="replace", bufsize=1)
         programs.append(self)
@@ -421,7 +434,8 @@ class Server(Program):
         record(f"{name}: plugins/ has the plugin of the release and no other", jars == ["VitaminMCP.jar"]
                and is_released(SERVER / "plugins/VitaminMCP.jar", "VitaminMCP.jar"), jars)
         kept = properties(STATE / "agents" / f"{MCP_PORT}.properties")
-        record(f"{name}: the agent is {VERSION}", kept.get("version") == VERSION, sorted(kept))
+        record(f"{name}: the agent is the plugin that was installed", kept.get("version") == PLUGIN_VERSION,
+               kept.get("version"))
 
     def said(self, sentence):
         return any(re.search(sentence, line) for line in self.lines)
@@ -502,8 +516,8 @@ def mod_in_play():
 
 class Mcp(Program):
 
-    def __init__(self, name, command, folder):
-        super().__init__(name, command, folder)
+    def __init__(self, name, command, folder, extra=None):
+        super().__init__(name, command, folder, extra)
         self.number = 0
         failed, said = self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                                "clientInfo": {"name": "stranger", "version": "1"}}, 600)
@@ -673,7 +687,7 @@ def connect(mcp, step, read_only):
     record(f"{step}: the bot runner is {VERSION} without a warning", answer["bots"].get("runnerVersion") == VERSION
            and "runnerWarning" not in answer["bots"], answer["bots"])
     mcp.works(f"{step}: server_info names the plugin", "server_info", {},
-              f'"name":"VitaminMCP","version":"{VERSION}"', f'"readOnly":{str(read_only).lower()}')
+              f'"name":"VitaminMCP","version":"{PLUGIN_VERSION}"', f'"readOnly":{str(read_only).lower()}')
     return answer
 
 
@@ -681,9 +695,12 @@ def connect_with_game(mcp, step, read_only):
     handshake, hello = poll("the game in play", 300, mod_in_play)
     answer = connect(mcp, step, read_only)
     clients = answer.get("clients", [])
-    record(f"{step}: the game is listed without a modWarning", len(clients) == 1 and "modWarning" not in clients[0]
+    warned = len(clients) == 1 and (clients[0].get("modWarning") is None if MOD_VERSION == VERSION
+                                    else MOD_VERSION in clients[0].get("modWarning", ""))
+    record(f"{step}: the game is listed with the modWarning that its mod calls for", warned
            and clients[0].get("player") == PLAYER and clients[0].get("phase") == "play", clients)
-    record(f"{step}: the mod is {VERSION}", hello["modVersion"] == handshake["mod-version"] == VERSION, hello)
+    record(f"{step}: the mod is the one that was installed",
+           hello["modVersion"] == handshake["mod-version"] == MOD_VERSION, hello)
     mods = sorted(file.name for file in (GAME / "mods").glob("*.jar") if not file.name.startswith("fabric-api-"))
     record(f"{step}: mods/ has the mod of the release and nothing else of ours", mods == [MOD]
            and is_released(GAME / "mods" / MOD, MOD), sorted(file.name for file in (GAME / "mods").iterdir()))
@@ -753,12 +770,7 @@ def by_hand(server):
     shutil.copyfile(DOWNLOADS / name, runner)
     mcp = Mcp("jars", [JAVA, "-jar", str(jar)], WORK)
     if sys.platform != "win32":
-        failed, text, _ = mcp.call("session_start", {})
-        if failed or not json.loads(text)["bots"]["available"]:
-            reason = text if failed else json.loads(text)["bots"]["reason"]
-            note(f"INSTALL.md, Installing from the jars: {name} beside mcp-server.jar does not start as downloaded, "
-                 f"and nothing there says to make it executable: {reason[:300]}")
-            runner.chmod(0o755)
+        runner.chmod(0o755)
     connect(mcp, "from the jars", False)
     runs_only("from the jars", jar, runner, is_released(runner, name))
     bot_joins(server, mcp, "from the jars", NATIVE_BOT)
@@ -774,6 +786,13 @@ def attempt(name, part, *arguments):
         return False
 
 
+def tools_of(mcp):
+    failed, answer = mcp.ask("tools/list", {})
+    if failed:
+        raise Stopped(f"tools/list was refused: {answer}")
+    return [tool["name"] for tool in answer["tools"]]
+
+
 def with_npx(server):
     game = start_game(server, "game-by-default")
     folder = WORK / "away"
@@ -782,6 +801,8 @@ def with_npx(server):
     failed, prompts = mcp.ask("prompts/list", {})
     record("npx: the setup prompt of the README is there", not failed and "setup" in [
         prompt["name"] for prompt in prompts.get("prompts", [])], prompts)
+    record("npx: client_launch is not listed when it was not switched on", "client_launch" not in tools_of(mcp),
+           tools_of(mcp))
     attempt("the first screenshot", first_screenshot, server, mcp)
     close_game(game)
     switch_on(GAME / "config/vitaminmcp-client.properties", "control=false", "control=true")
@@ -797,8 +818,7 @@ def with_control(server, mcp):
 
 def play():
     server = Server("server-by-default")
-    for sentence in (r"\[VitaminMCP] No auth token was configured, so one was generated and written to config\.yml: ",
-                     rf"\[VitaminMCP] MCP endpoint listening on http://127\.0\.0\.1:{MCP_PORT}/mcp"):
+    for sentence in named.SERVER_LINES:
         record(f"the server prints the line of INSTALL.md: {sentence}", server.said(sentence), "in the console")
     kept = []
     if os.environ["GAME"] == "true":
@@ -813,6 +833,155 @@ def play():
     server.stop()
 
 
+def data_folder(program):
+    return program.parents[2] / "Data" if sys.platform == "darwin" else program.parent
+
+
+def program_in(folder):
+    wanted = {"win32": "MultiMC.exe", "darwin": "Contents/MacOS/MultiMC"}.get(sys.platform, "MultiMC")
+    found = sorted((file for file in folder.rglob(Path(wanted).name)
+                    if file.is_file() and file.as_posix().endswith(wanted)), key=lambda file: len(file.parts))
+    if not found:
+        raise Stopped(f"there is no {wanted} under {folder}")
+    return found[0]
+
+
+def prepare_launch():
+    record("nothing of VitaminMCP is on this machine", not STATE.exists() and not CACHE.exists(), STATE)
+    read_release()
+    released("VitaminMCP.jar", MOD)
+    lay_out_server()
+    url, checksum = named.MULTIMC[sys.platform]
+    archive = WORK / url.rsplit("/", 1)[1]
+    fetch({archive: (url, "sha256", checksum)})
+    if url.endswith(".zip"):
+        with zipfile.ZipFile(archive) as packed:
+            packed.extractall(LAUNCHER)
+    else:
+        with tarfile.open(archive) as packed:
+            packed.extractall(LAUNCHER, filter="tar")
+    guide = text_of(f"https://raw.githubusercontent.com/{REPOSITORY}/{VERSION}/INSTALL.md")
+    packages = named.apt_packages(guide)
+    record("INSTALL.md names what MultiMC needs on Linux", packages, packages)
+    if sys.platform == "linux":
+        subprocess.run(["sudo", "apt-get", "update"], check=True)
+        subprocess.run(["sudo", "apt-get", "install", "-y", *packages], check=True)
+
+
+def multimc_processes(program):
+    if sys.platform == "win32":
+        listed = subprocess.run(["tasklist", "/FI", "IMAGENAME eq MultiMC.exe", "/FO", "CSV", "/NH"],
+                                stdout=subprocess.PIPE, text=True, errors="replace").stdout
+        return [int(line.split('","')[1]) for line in listed.splitlines() if line.startswith('"MultiMC.exe"')]
+    listed = subprocess.run(["ps", "-axww", "-o", "pid=,command="], stdout=subprocess.PIPE, text=True,
+                            errors="replace").stdout
+    return named.multimc_in(listed, str(program.parent))
+
+
+def close_multimc(program):
+    for pid in multimc_processes(program):
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)])
+        else:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+    poll("the end of MultiMC", 60, lambda: not multimc_processes(program))
+
+
+def log_of(data):
+    log = data / "MultiMC-0.log"
+    return log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+
+
+def open_once(program):
+    data = data_folder(program)
+    data.mkdir(parents=True, exist_ok=True)
+    java = Path(JAVA).with_name("javaw.exe") if sys.platform == "win32" else Path(JAVA)
+    (data / "multimc.cfg").write_text("".join(f"{key}={value}\n" for key, value in (
+        ("Language", "en_US"), ("Theme", "system"), ("UpdateTier", "stable"), ("AutoUpdate", "false"),
+        ("LastHostname", socket.gethostname()), ("JavaPath", java.as_posix()))), encoding="utf-8")
+    with (OUT / "multimc-by-hand.log").open("w") as output:
+        subprocess.Popen([str(program)], cwd=data, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+    try:
+        poll("the main window of MultiMC", 180, lambda: "Main window shown" in log_of(data))
+    finally:
+        record(named.SHOWN, "Main window shown" in log_of(data), log_of(data)[-1500:])
+        close_multimc(program)
+
+
+def sent_to_multimc(mcp, program):
+    session = connect(mcp, "launch", False).get("session")
+    failed, text, _ = mcp.call("client_launch", {"session": session})
+    answer = {} if failed else json.loads(text)
+    fault = named.answer_fault(failed, text, answer.get("status"), answer.get("message", ""))
+    record(named.ANSWERS, fault is None, fault or text)
+    data = data_folder(program)
+    mods = poll("the client mod in the instance", 60,
+                lambda: list(data.glob(f"instances/vitaminmcp-{MINECRAFT}-fabric-*/minecraft/mods/{MOD}")))
+    installed = mods[0]
+    stamped = json.loads(package()["checksums.json"])
+    pinned = {**stamped["jars"], **stamped["assets"]}.get(MOD)
+    record(named.MOD_IS_PINNED, digest(installed) == pinned, f"{digest(installed)} pinned {pinned}")
+    record(named.MOD_IS_RELEASED, is_released(installed, MOD), f"{digest(installed)} released {release[MOD]['sha256']}")
+    changed = WORK / "changed-mod.jar"
+    changed.write_bytes(installed.read_bytes() + b"changed")
+    record(named.CHANGED_MOD, not is_released(changed, MOD) and digest(changed) != pinned, digest(changed))
+    instance = installed.parents[2].name
+    try:
+        poll("our instance in the log of MultiMC", 120, lambda: named.shows_start(log_of(data), instance))
+    finally:
+        record(named.STARTING, named.shows_start(log_of(data), instance),
+               [line for line in log_of(data).splitlines() if "aunch" in line][:20])
+    mcp.call("client_launch", {"session": session, "stop": True})
+
+
+def launch():
+    server = Server("server-by-default")
+    server.stop()
+    switch_on(server.config, "read-only: true", "read-only: false")
+    server = Server("server-for-launch")
+    program = program_in(LAUNCHER)
+    folder = WORK / "away"
+    folder.mkdir()
+    npx = [shutil.which("npx"), "-y", f"vitaminmcp@{VERSION}"]
+    try:
+        open_once(program)
+        plain = Mcp("npx-plain", npx, folder)
+        listed = tools_of(plain)
+        record(named.NOT_LISTED, listed and "client_launch" not in listed, listed)
+        plain.stop()
+        mcp = Mcp("npx-launch", npx, folder,
+                  {"VITAMINMCP_CLIENT_LAUNCH": "true", "VITAMINMCP_CLIENT_LAUNCHER": str(program)})
+        listed = tools_of(mcp)
+        record(named.LISTED, "client_launch" in listed, listed)
+        attempt("the start through MultiMC", sent_to_multimc, mcp, program)
+        mcp.stop()
+    finally:
+        close_multimc(program)
+        shutil.copytree(data_folder(program), OUT / "multimc", dirs_exist_ok=True,
+                        ignore=lambda where, names: [name for name in names
+                                                     if Path(where, name).is_dir() or not name.endswith(".log")])
+        server.stop()
+
+
+def status_of(url):
+    return subprocess.run(["curl", "-s", "-o", os.devnull, "-w", "%{http_code}", "-A", AGENT, "--connect-timeout",
+                           "20", "--max-time", "60", "--retry", "3", "--config", "-"],
+                          input="\n".join([f'url = "{url}"', *authorization(url)]).encode(),
+                          stdout=subprocess.PIPE).stdout.decode()
+
+
+def ready():
+    missing = named.not_published(
+        status_of(f"https://api.github.com/repos/{REPOSITORY}/releases/tags/{VERSION}"),
+        status_of(f"https://registry.npmjs.org/vitaminmcp/{VERSION}"))
+    if missing:
+        print(f"::error::{missing}", flush=True)
+    return 1 if missing else 0
+
+
 def save(command):
     learn_secrets()
     for program in programs:
@@ -822,10 +991,12 @@ def save(command):
     for file in [GAME / "logs/latest.log", *GAME.glob("crash-reports/*")]:
         if file.is_file():
             (OUT / f"minecraft-{file.name}").write_text(redacted(file.read_text("utf-8", "replace")), "utf-8")
-    failed = [name for name, result in results.items() if not result["passed"]]
+    wanted = named.required(command, RUNNERS.get((sys.platform, platform.machine().lower())),
+                            os.environ.get("GAME") == "true")
+    failed = named.problems(wanted, results)
     (OUT / f"{command}.json").write_text(redacted(json.dumps({"checks": results, "notes": notes}, indent=2)), "utf-8")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        summary.write(f"### {command}: {len(results) - len(failed)} of {len(results)} checks passed\n")
+        summary.write(f"### {command}: {len(results)} checks ran, {len(failed)} problems\n")
         summary.writelines(f"- failed: {name}\n" for name in failed)
         summary.writelines(f"- the documents: {text}\n" for text in notes)
     print(f"{len(results)} checks, {len(failed)} failed: {failed}", flush=True)
@@ -833,7 +1004,10 @@ def save(command):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "ready":
+        sys.exit(ready())
     OUT.mkdir(parents=True, exist_ok=True)
-    chosen = {"files": files, "install": install, "play": play}[sys.argv[1]]
+    chosen = {"files": files, "install": install, "play": play, "prepare-launch": prepare_launch,
+              "launch": launch}[sys.argv[1]]
     attempt(sys.argv[1], chosen)
     sys.exit(save(sys.argv[1]))

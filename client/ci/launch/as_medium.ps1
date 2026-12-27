@@ -56,7 +56,7 @@ $set = [ordered]@{
     TMP          = "$userFolder\AppData\Local\Temp"
     GRADLE_USER_HOME = $gradle
 }
-foreach ($variable in Get-ChildItem env: | Where-Object { $_.Name -match '^(PATH|CI|JAVA_HOME.*|RUNNER_TEMP|RUNNER_OS|MESA_DIR)$' }) {
+foreach ($variable in Get-ChildItem env: | Where-Object { $_.Name -match '^(PATH|CI|JAVA_HOME.*|RUNNER_TEMP|RUNNER_OS|MESA_DIR|GITHUB_ACTIONS|GITHUB_WORKSPACE|GITHUB_STEP_SUMMARY)$' }) {
     $set[$variable.Name] = $variable.Value
 }
 $lines = @('@echo off')
