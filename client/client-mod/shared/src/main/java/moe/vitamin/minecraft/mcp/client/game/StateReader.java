@@ -36,7 +36,7 @@ public final class StateReader {
 
     private static ClientState.Hud cut(ClientState.Hud hud) {
         return new ClientState.Hud(hud.bossBars().subList(0, ClientState.MOST_BOSS_BARS),
-                hud.actionBar(), hud.title(), hud.subtitle(), hud.sidebar());
+                hud.actionBar(), hud.title(), hud.subtitle(), hud.sidebar(), hud.truncated());
     }
 
     private static ClientState.Player player(LocalPlayer player) {

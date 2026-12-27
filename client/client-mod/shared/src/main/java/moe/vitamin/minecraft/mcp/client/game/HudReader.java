@@ -21,7 +21,7 @@ final class HudReader {
     private static final int FIRST_BOSS_BAR = 12;
     private static final int BOSS_BAR_HEIGHT = 19;
     private static final int MOST_SIDEBAR_LINES = 15;
-    private static final ClientState.Hud HIDDEN = new ClientState.Hud(List.of(), null, null, null, null);
+    private static final ClientState.Hud HIDDEN = new ClientState.Hud(List.of(), null, null, null, null, false);
 
     private HudReader() {
     }
@@ -42,7 +42,7 @@ final class HudReader {
                 hud.vitaminmcp$actionBarTime() > 0 ? shown(hud.vitaminmcp$actionBar(), cut) : null,
                 title ? shown(hud.vitaminmcp$title(), cut) : null,
                 title ? shown(hud.vitaminmcp$subtitle(), cut) : null,
-                sidebar(scoreboard, player, cut));
+                sidebar(scoreboard, player, cut), false);
     }
 
     private static String shown(Component text, boolean[] cut) {
