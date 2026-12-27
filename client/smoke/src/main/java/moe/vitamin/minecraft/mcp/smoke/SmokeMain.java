@@ -345,7 +345,8 @@ final class SmokeMain {
                     new LaunchRun.Servers(() -> launchingServer(settings), packaged), standIn,
                     new LaunchRun.Site(server, port, agent, host), settings.home(), settings.out(),
                     system.startsWith("Linux") ? new XdotoolHands() : null,
-                    system.startsWith("Windows") && !settings.launching().windowsMedium());
+                    system.startsWith("Windows") && !settings.launching().windowsMedium(),
+                    minecraftFolder(system), LaunchRun.Limits.USUAL);
             try {
                 switch (settings.check()) {
                     case LAUNCH -> run.play();
@@ -357,6 +358,16 @@ final class SmokeMain {
             }
             return run.checks().exitCode();
         }
+    }
+
+    private static Path minecraftFolder(String system) {
+        Path home = Path.of(System.getProperty("user.home"));
+        if (system.startsWith("Windows")) {
+            return Path.of(System.getenv("APPDATA"), ".minecraft");
+        }
+        return system.startsWith("Mac")
+                ? home.resolve("Library").resolve("Application Support").resolve("minecraft")
+                : home.resolve(".minecraft");
     }
 
     private static McpClient launchingServer(Settings settings) {

@@ -176,6 +176,12 @@ class StandInTest(unittest.TestCase):
         self.assertEqual("fabric-1.21.8-0.20.1", written["inheritsFrom"])
         self.assertEqual(["--server", "abc.vitaminmcp.invalid", "--port", "1"], written["arguments"]["game"])
 
+    def test_names_the_player_as_its_settings_say(self):
+        self.configure(username="MarkerClient")
+        self.launch("--launch", "ours")
+        asked = json.loads(self.asked.read_text())
+        self.assertEqual("MarkerClient", asked[asked.index("--username") + 1])
+
     def test_records_which_game_it_started_and_how_it_ended(self):
         self.launch("--launch", "ours")
         lines = (self.data / stand_in.GAMES).read_text().splitlines()

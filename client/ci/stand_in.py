@@ -24,7 +24,8 @@ HOLD = "stand-in.hold"
 NOT_IMITATED = (
     "a launcher that is already open: MultiMC hands the request to it, here every call is a process of its own",
     "two requests for one instance: MultiMC does not start a running instance again, here a second game starts",
-    "how --server reaches the game: here always portablemc --join-server, never the old --server and --port arguments",
+    "how --server reaches the game: here portablemc --join-server, or --server and --port through a version of its own "
+    "when the settings ask for the old form, which is not how MultiMC is known to build its command line",
     "MinMemAlloc, the Java settings and every other setting of the launcher and the instance",
 )
 SETTINGS = "multimc.cfg"
@@ -120,7 +121,7 @@ def game_command(config, instance, server, memory):
     command = list(config["portablemc"]) + [
         "--main-dir", config["main"], "start", version,
         "--mc-dir", str(game_folder(instance)), "--jvm-policy", "mojang",
-        "--username", PLAYER, "--uuid", UUID, f"--jvm-arg=-Xmx{memory}M"]
+        "--username", config.get("username", PLAYER), "--uuid", UUID, f"--jvm-arg=-Xmx{memory}M"]
     command += [f"--jvm-arg={argument}" for argument in config.get("jvm", [])]
     if server and not old_form:
         command += ["--join-server", host, "--join-server-port", port]
