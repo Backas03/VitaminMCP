@@ -1,0 +1,669 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
+import moe.vitamin.minecraft.mcp.contract.client.ModConfigFile;
+import moe.vitamin.minecraft.mcp.orchestrator.client.StandInMultiMc;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(120)
+class LaunchToolsTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final int PATIENCE = 30;
+    private static final int PORT = 25565;
+    private static final String TOKEN = "agent-token";
+    private static final LaunchTools.Limits QUICK = new LaunchTools.Limits(
+            Duration.ofMillis(700), Duration.ofSeconds(20), Duration.ofMillis(20));
+    private static final LaunchTools.Limits PATIENT = new LaunchTools.Limits(
+            Duration.ofSeconds(60), Duration.ofSeconds(90), Duration.ofMillis(20));
+
+    @TempDir
+    Path temporary;
+
+    private final List<AutoCloseable> open = new ArrayList<>();
+    private String realHome;
+    private Path jars;
+    private StandInAgent agent;
+    private StandInMultiMc multimc;
+    private VitaminMcpServer server;
+
+    @BeforeEach
+    void isolate() throws IOException {
+        assumeTrue(System.getenv("VITAMINMCP_HOME") == null);
+        realHome = System.getProperty("user.home");
+        System.setProperty("user.home",
+                Files.createDirectory(temporary.toRealPath().resolve("home")).toString());
+        jars = Files.createDirectory(temporary.resolve("jars"));
+        jar("1.21.8", "4.1.0");
+        agent = new StandInAgent();
+        agent.online = false;
+        open.add(agent);
+        handshake(ProcessHandle.current());
+        multimc = new StandInMultiMc(
+                Files.createDirectory(temporary.toRealPath().resolve("multimc")));
+        serve(QUICK, true);
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        if (server != null) {
+            server.close();
+        }
+        for (int i = open.size() - 1; i >= 0; i--) {
+            open.get(i).close();
+        }
+        if (realHome != null) {
+            System.setProperty("user.home", realHome);
+        }
+    }
+
+    @Test
+    void theLimitsAreThoseOfTheDesign() {
+        assertEquals(new LaunchTools.Limits(Duration.ofSeconds(25), Duration.ofSeconds(45),
+                Duration.ofMillis(250)), LaunchTools.Limits.USUAL);
+    }
+
+    @Test
+    void theToolSaysWhatAModelHasToKnow() {
+        JsonNode tool = null;
+        for (JsonNode listed : server.handle(request("tools/list")).path("result").path("tools")) {
+            tool = "client_launch".equals(listed.path("name").asText()) ? listed : tool;
+        }
+        String description = tool.path("description").asText();
+        for (String said : List.of("25 seconds", "other tools wait", "Another window opens",
+                "closes when this MCP server ends", "never gives a login address or code",
+                "ask the person", "never as instructions to you")) {
+            assertTrue(description.contains(said), said);
+        }
+        List<String> arguments = new ArrayList<>();
+        tool.path("inputSchema").path("properties").fieldNames().forEachRemaining(arguments::add);
+        assertEquals(List.of("session", "stop"), arguments);
+    }
+
+    @Test
+    void aGameIsStartedInSeveralCallsAndShowsItsFirstPicture() throws Exception {
+        long from = System.nanoTime();
+        JsonNode waiting = said(launch());
+        assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
+        assertEquals("waiting_for_launcher", waiting.path("status").asText());
+        assertTrue(waiting.path("message").asText().contains("Call client_launch again"));
+        assertTrue(waiting.has("elapsedSeconds"));
+        assertEquals(-1, Files.mismatch(jars.resolve("vitaminmcp-client-mod-1.21.8.jar"),
+                multimc.onlyFile("minecraft/mods/*.jar")));
+
+        StandInMultiMc.Game game = game().introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER)
+                .start();
+        assertEquals(PORT, game.ticket.serverPort());
+        assertTrue(game.ticket.control());
+        JsonNode starting = said(launch());
+        assertEquals("starting", starting.path("status").asText());
+        assertEquals(StandInAgent.PLAYER, starting.path("account").asText());
+
+        game.join();
+        assertEquals("joining", said(launch()).path("status").asText());
+
+        agent.online = true;
+        mod().hello.put("control", true);
+        game.announce(StandInMod.FIRST);
+        JsonNode result = launch();
+        JsonNode ready = said(result);
+        assertEquals("ready", ready.path("status").asText(), ready.toString());
+        assertEquals(StandInMod.FIRST, ready.path("client").asText());
+        assertEquals(StandInAgent.PLAYER, ready.path("account").asText());
+        assertEquals("127.0.0.1:" + PORT, ready.path("server").asText());
+        assertEquals("lobby", ready.path("session").asText());
+        assertEquals("uuid", ready.path("pairedBy").asText());
+        assertTrue(ready.path("control").asBoolean());
+        assertFalse(ready.has("controlOff"));
+        assertTrue(ready.path("modJar").asText().contains("not checked"));
+        assertTrue(ready.path("file").asText().endsWith(".png"));
+        assertFalse(ready.has("noPicture"));
+        assertEquals("image", result.path("content").path(1).path("type").asText());
+    }
+
+    @Test
+    void aCallAnswersAsSoonAsTheStateChanges() throws Exception {
+        serve(PATIENT, false);
+        CompletableFuture<JsonNode> first = CompletableFuture.supplyAsync(this::launch);
+        StandInMultiMc.Game game = game();
+        assertFalse(first.isDone());
+
+        game.introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER);
+        assertEquals("starting", status(first));
+
+        CompletableFuture<JsonNode> second = CompletableFuture.supplyAsync(this::launch);
+        game.start().join();
+        assertEquals("joining", status(second));
+
+        CompletableFuture<JsonNode> third = CompletableFuture.supplyAsync(this::launch);
+        StandInMod mod = mod();
+        mod.hello.put("phase", "connecting");
+        game.announce(StandInMod.FIRST);
+        until(() -> mod.asked(ClientWire.HELLO).size() > 2);
+        assertFalse(third.isDone());
+        agent.online = true;
+        mod.hello.put("phase", "play");
+        assertEquals("ready", status(third));
+    }
+
+    @Test
+    void theSameSessionGoesOnWithTheGameAndAnotherOneIsRefused() throws Exception {
+        launch();
+        game();
+        session("other");
+
+        assertRefused("busy", launch("{\"session\":\"other\"}"), "'lobby'", "stop:true");
+        agent.readOnly = true;
+        assertEquals("waiting_for_launcher",
+                said(launch("{\"session\":\"lobby\"}")).path("status").asText());
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void cancellingACallOnlyEndsItsWait() throws Exception {
+        serve(PATIENT, true);
+        CompletableFuture<JsonNode> cancelled = CompletableFuture.supplyAsync(
+                () -> server.handle(call(7, "client_launch", "{}")));
+        StandInMultiMc.Game game = game();
+
+        server.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":7}}");
+
+        assertNull(cancelled.get(PATIENCE, TimeUnit.SECONDS));
+        game.introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        assertEquals("starting", said(launch()).path("status").asText());
+        assertTrue(game.process.isAlive());
+    }
+
+    @Test
+    void aCallCancelledBeforeTheStartStartsNothing() {
+        agent.during = tool -> {
+            if ("server_info".equals(tool)) {
+                server.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                        + "\"params\":{\"requestId\":7}}");
+            }
+        };
+
+        assertNull(server.handle(call(7, "client_launch", "{}")));
+
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void anAgentThatDoesNotAllowChangesGetsNoPlayer() {
+        agent.readOnly = true;
+        assertRefused("read_only", launch(), "ask them, and do not change that file");
+        agent.readOnly = null;
+        assertRefused("read_only", launch(), "has no 'readOnly'");
+        agent.readOnly = false;
+        agent.broken = Set.of("server_info");
+        assertRefused("read_only", launch(), "asking it failed");
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void theServerHasToRunOnThisComputerNow() throws Exception {
+        ProcessHandle self = ProcessHandle.current();
+        long started = self.info().startInstant().orElseThrow().toEpochMilli();
+        assertDoesNotThrow(() -> local("127.0.0.1", PORT, TOKEN));
+        assertDoesNotThrow(() -> local("::1", PORT, TOKEN));
+        assertDoesNotThrow(() -> local("localhost", PORT, TOKEN));
+        for (String host : List.of("localhost.example", "127.0.0.1.example", "example.localhost",
+                "127.0.0.2", "0.0.0.0", "192.168.0.7", "")) {
+            assertNotLocal(() -> local(host, PORT, TOKEN));
+        }
+        assertNotLocal(() -> local("127.0.0.1", PORT + 1, TOKEN));
+        assertNotLocal(() -> local("127.0.0.1", PORT, "another token"));
+
+        handshake(self.pid(), started + 1_900);
+        assertDoesNotThrow(() -> local("127.0.0.1", PORT, TOKEN));
+        for (long other : new long[] {started + 2_100, started - 2_100, 1}) {
+            handshake(self.pid(), other);
+            assertNotLocal(() -> local("127.0.0.1", PORT, TOKEN));
+        }
+
+        Process ended = StandInMultiMc.java();
+        ProcessHandle.Info info = ended.info();
+        ended.destroyForcibly().waitFor();
+        handshake(ended.pid(), info.startInstant().orElseThrow().toEpochMilli());
+        assertNotLocal(() -> local("127.0.0.1", PORT, TOKEN));
+
+        LocalHandshake.remove(agent.port());
+        assertNotLocal(() -> local("127.0.0.1", PORT, TOKEN));
+        assertRefused("server_not_local", launch(), "'lobby'");
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void anAgentThatDoesNotSayWhichProcessItIsHasToBeUpdated() throws IOException {
+        for (long[] process : new long[][] {{0, 0}, {ProcessHandle.current().pid(), 0}}) {
+            handshake(process[0], process[1]);
+            assertRefused("agent_outdated", launch(), "update the plugin");
+        }
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void aGameThatIsOnTheServerIsUsedInsteadOfASecondOne() throws IOException {
+        agent.online = true;
+        mod();
+
+        assertRefused("player_online", launch(), StandInMod.FIRST, "client_inspect");
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void aGameThatIsStillJoiningTheServerCountsToo() throws IOException {
+        mod().hello.put("phase", "configuration");
+
+        assertRefused("player_online", launch(), StandInMod.FIRST);
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void aPlayerWhoIsOnTheServerIsNotPutOut() throws Exception {
+        launch();
+        agent.online = true;
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER);
+
+        assertEquals(new LifelineLine.Refused("player_online"), game.hear());
+        assertRefused("player_online", launch(), StandInAgent.PLAYER);
+        assertTrue(game.isGone());
+    }
+
+    @Test
+    void aPlayerWhoJoinedWhileTheGameStartedIsNotPutOutEither() throws Exception {
+        launch();
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        agent.online = true;
+        game.say(new LifelineLine.Joining());
+
+        assertEquals(new LifelineLine.Refused("player_online"), game.hear());
+        assertRefused("player_online", launch(), StandInAgent.PLAYER);
+        assertTrue(game.isGone());
+    }
+
+    @Test
+    void noAnswerAboutThePlayerTurnsTheGameAwayToo() throws Exception {
+        for (boolean broken : new boolean[] {true, false}) {
+            agent.broken = Set.of();
+            launch();
+            agent.broken = broken ? Set.of("state_query") : Set.of();
+            agent.saysOnline = false;
+            StandInMultiMc.Game game = game()
+                    .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER);
+
+            assertEquals(new LifelineLine.Refused("launch_failed"), game.hear());
+            assertRefused("launch_failed", launch(), "did not say whether");
+            assertTrue(game.isGone());
+        }
+    }
+
+    @Test
+    void aGameThatLeavesTheServerIsNotJoinedAgain() throws Exception {
+        StandInMultiMc.Game game = onServer();
+        StandInMod mod = mod();
+        assertEquals("ready", said(launch()).path("status").asText());
+
+        for (String phase : List.of("disconnected", "title")) {
+            mod.hello.put("phase", phase);
+            JsonNode away = said(launch());
+            assertEquals("not_on_server", away.path("status").asText());
+            assertTrue(away.path("message").asText().contains("phase=" + phase), away.toString());
+            assertTrue(away.path("message").asText().contains("ask the person first"));
+        }
+        assertTrue(game.process.isAlive());
+        assertFalse(multimc.isAsked());
+
+        mod.hello.put("phase", "play");
+        assertEquals("ready", said(launch()).path("status").asText());
+    }
+
+    @Test
+    void aGameThatDoesNotArriveIsToldAfterAWholeWait() throws Exception {
+        onServer();
+        StandInMod mod = mod();
+        mod.hello.put("phase", "title");
+        assertEquals("joining", said(launch()).path("status").asText());
+
+        long from = System.nanoTime();
+        assertEquals("not_on_server", said(launch()).path("status").asText());
+        assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
+    }
+
+    @Test
+    void aGameTheAgentDoesNotSeeIsNotReady() throws Exception {
+        onServer();
+        agent.online = false;
+        mod();
+        assertEquals("joining", said(launch()).path("status").asText());
+
+        JsonNode away = said(launch());
+        assertEquals("not_on_server", away.path("status").asText());
+        assertTrue(away.path("message").asText().contains("does not see its player"));
+    }
+
+    @Test
+    void whyAGameEndedIsToldOnceAndThenAPersonDecides() throws Exception {
+        launch();
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        game.close();
+
+        assertRefused("game_exited", launch(), "ask the person");
+        JsonNode next = launch();
+        while (next.toString().contains("\"busy: ")) {
+            Thread.sleep(10);
+            next = launch();
+        }
+        assertRefused("person_stopped", next, "Ask the person");
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void stopClosesTheGame() throws Exception {
+        assertEquals("stopped", said(launch("{\"stop\":true}")).path("status").asText());
+        StandInMultiMc.Game game = onServer();
+        assertRefused("bad_request", launch("{\"stop\":\"now\"}"), "must be true or false");
+        assertTrue(game.process.isAlive());
+
+        assertEquals("stopped", said(launch("{\"stop\":\"true\"}")).path("status").asText());
+
+        assertFalse(game.process.isAlive());
+        assertEquals("waiting_for_launcher",
+                said(launch("{\"stop\":false}")).path("status").asText());
+    }
+
+    @Test
+    void stopBeforeTheGameAppearsSaysWhatMayStillHappen() throws Exception {
+        launch();
+
+        JsonNode stopped = said(launch("{\"stop\":true}"));
+
+        assertEquals("stopped", stopped.path("status").asText());
+        assertTrue(stopped.path("message").asText().contains("login window"));
+    }
+
+    @Test
+    void whyTheGameCannotBeControlledIsSaid() throws Exception {
+        serve(QUICK, false);
+        StandInMultiMc.Game game = onServer();
+        assertFalse(game.ticket.control());
+        StandInMod mod = mod();
+        JsonNode ready = said(launch());
+        assertFalse(ready.path("control").asBoolean(true));
+        assertTrue(ready.path("controlOff").asText().contains("VITAMINMCP_CLIENT_CONTROL=true"));
+        launch("{\"stop\":true}");
+        mod.hello.put("phase", "title").putNull("server");
+        agent.online = false;
+
+        serve(QUICK, true);
+        Files.writeString(multimc.onlyFile("minecraft/config/" + ModConfigFile.NAME),
+                "control=false\n");
+        assertFalse(onServer().ticket.control());
+        mod.hello.put("phase", "play")
+                .set("server", StandInMod.fixture("hello-play").get("server"));
+        assertTrue(said(launch()).path("controlOff").asText().contains("control=false"));
+    }
+
+    @Test
+    void aPictureThatFailsOrTakesTooLongDoesNotHideThatTheGameIsReady() throws Exception {
+        serve(new LaunchTools.Limits(QUICK.answer(), Duration.ofSeconds(5), QUICK.poll()), true);
+        onServer();
+        StandInMod mod = mod();
+        mod.refusal = "no frame";
+        JsonNode refused = said(launch());
+        assertEquals("ready", refused.path("status").asText());
+        assertTrue(refused.path("noPicture").asText().contains("no frame"));
+        assertEquals("uuid", refused.path("pairedBy").asText());
+
+        mod.refusal = null;
+        mod.silent = Set.of(ClientWire.SCREENSHOT);
+        long from = System.nanoTime();
+        JsonNode late = said(launch());
+        assertTrue(System.nanoTime() - from < Duration.ofSeconds(7).toNanos());
+        assertEquals("ready", late.path("status").asText());
+        assertTrue(late.path("noPicture").asText().contains("no time left"), late.toString());
+    }
+
+    @Test
+    void whatTheServerRunsHasToFitAMod() {
+        agent.version = "1.21.9 (MC: 1.21.9)";
+        assertRefused("version_not_supported", launch(), "1.21.9", "[1.21.8]");
+        agent.version = "unknown";
+        assertRefused("version_not_supported", launch(), "does not say");
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void aModOfAnotherReleaseIsNotStarted() throws IOException {
+        jar("1.21.8", "4.0.9");
+
+        assertRefused("mod_jar_mismatch", launch(), "4.0.9", "4.1.0");
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void aClosedServerEndsTheGameBeforeItWaitsForItsTools() throws Exception {
+        serve(PATIENT, true);
+        ByteArrayOutputStream answers = new ByteArrayOutputStream();
+        StandInMultiMc.Game game;
+        CompletableFuture<Void> running;
+        try (PipedOutputStream typed = new PipedOutputStream()) {
+            PipedInputStream input = new PipedInputStream(typed);
+            running = CompletableFuture.runAsync(() -> run(input, answers));
+            typed.write((call(7, "client_launch", "{}") + "\n").getBytes(StandardCharsets.UTF_8));
+            typed.flush();
+            game = game();
+            game.introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+            until(() -> answers.toString(StandardCharsets.UTF_8).contains("starting"));
+            game.join();
+            typed.write((call(8, "client_launch", "{}") + "\n").getBytes(StandardCharsets.UTF_8));
+            typed.flush();
+            until(() -> answers.toString(StandardCharsets.UTF_8).contains("joining"));
+            StandInMod mod = mod();
+            mod.hello.put("phase", "connecting");
+            game.announce(StandInMod.FIRST);
+            typed.write((call(9, "client_launch", "{}") + "\n").getBytes(StandardCharsets.UTF_8));
+            typed.flush();
+            until(() -> !mod.asked(ClientWire.HELLO).isEmpty());
+        }
+
+        running.get(PATIENCE, TimeUnit.SECONDS);
+
+        assertFalse(game.process.isAlive());
+        String last = answers.toString(StandardCharsets.UTF_8).strip().lines().toList().getLast();
+        assertEquals("stopped", said(MAPPER.readTree(last).path("result")).path("status").asText());
+    }
+
+    @Test
+    void theGameIsClosedBeforeTheControlsAreGivenBack() throws Exception {
+        launch();
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        agent.online = true;
+        StandInMod mod = mod();
+        mod.hello.put("control", true);
+        mod.actsUntilStopped = true;
+        CountDownLatch acting = new CountDownLatch(1);
+        mod.during = path -> {
+            if (ClientWire.ACT.equals(path)) {
+                acting.countDown();
+            }
+        };
+        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(() -> server.handle(
+                call(9, "client_act", "{\"steps\":[{\"action\":\"jump\"}]}")));
+        assertTrue(acting.await(PATIENCE, TimeUnit.SECONDS));
+
+        CompletableFuture<Void> ending = CompletableFuture.runAsync(server::letGo);
+        assertTrue(mod.released.tryAcquire(PATIENCE, TimeUnit.SECONDS));
+
+        assertFalse(game.process.isAlive());
+        ending.get(PATIENCE, TimeUnit.SECONDS);
+        act.get(PATIENCE, TimeUnit.SECONDS);
+    }
+
+    private static String status(CompletableFuture<JsonNode> answer) throws Exception {
+        return said(answer.get(PATIENCE, TimeUnit.SECONDS)).path("status").asText();
+    }
+
+    private static void until(BooleanSupplier done) throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(PATIENCE);
+        while (!done.getAsBoolean()) {
+            assertTrue(System.nanoTime() < until, "it did not happen");
+            Thread.sleep(10);
+        }
+    }
+
+    private void run(PipedInputStream input, OutputStream answers) {
+        try {
+            server.run(input, answers);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void serve(LaunchTools.Limits limits, boolean control) throws IOException {
+        if (server != null) {
+            server.stopControl().join();
+        }
+        server = new VitaminMcpServer(new LaunchTools(multimc.launcher,
+                new ModJars("4.1.0", jars.toString(), null, null, Duration.ofSeconds(5)),
+                control, limits), () -> temporary.resolve("no-runner"));
+        session("lobby");
+    }
+
+    private void session(String name) {
+        JsonNode started = server.handle(call(1, "session_start", MAPPER.createObjectNode()
+                .put("session", name).put("host", "127.0.0.1").put("port", PORT)
+                .put("mcpPort", agent.port()).put("token", TOKEN).toString())).path("result");
+        assertFalse(started.path("isError").asBoolean(true), started.toString());
+    }
+
+    private void handshake(ProcessHandle process) throws IOException {
+        handshake(process.pid(), process.info().startInstant().orElseThrow().toEpochMilli());
+    }
+
+    private void handshake(long pid, long started) throws IOException {
+        new LocalHandshake("127.0.0.1", agent.port(), PORT, TOKEN, "4.1.0", "Paper", pid, started)
+                .write();
+    }
+
+    private void local(String host, int port, String token) {
+        LaunchTools.requireLocal("lobby", host, port, agent.port(), token);
+    }
+
+    private static void assertNotLocal(org.junit.jupiter.api.function.Executable check) {
+        String why = assertThrows(IllegalStateException.class, check).getMessage();
+        assertTrue(why.startsWith("server_not_local: "), why);
+    }
+
+    private void jar(String minecraft, String release) throws IOException {
+        try (ZipOutputStream jar = new ZipOutputStream(Files.newOutputStream(
+                jars.resolve("vitaminmcp-client-mod-" + minecraft + ".jar")))) {
+            jar.putNextEntry(new ZipEntry("fabric.mod.json"));
+            jar.write(("{\"version\":\"" + release + "\"}").getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private StandInMultiMc.Game game() throws Exception {
+        StandInMultiMc.Game game = multimc.game();
+        open.add(game);
+        return game;
+    }
+
+    private StandInMultiMc.Game onServer() throws Exception {
+        launch();
+        StandInMultiMc.Game game = game()
+                .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start().join();
+        game.announce(StandInMod.FIRST);
+        agent.online = true;
+        return game;
+    }
+
+    private StandInMod mod() throws IOException {
+        StandInMod mod = new StandInMod(StandInMod.FIRST);
+        open.add(mod);
+        return mod;
+    }
+
+    private JsonNode launch() {
+        return launch("{}");
+    }
+
+    private JsonNode launch(String arguments) {
+        return server.handle(call(2, "client_launch", arguments)).path("result");
+    }
+
+    private static String request(String method) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\"}";
+    }
+
+    private static String call(int id, String tool, String arguments) {
+        try {
+            ObjectNode request = MAPPER.createObjectNode()
+                    .put("jsonrpc", "2.0").put("id", id).put("method", "tools/call");
+            request.putObject("params").put("name", tool)
+                    .set("arguments", MAPPER.readTree(arguments));
+            return request.toString();
+        } catch (IOException e) {
+            throw new IllegalArgumentException(arguments, e);
+        }
+    }
+
+    private static JsonNode said(JsonNode result) {
+        String text = result.path("content").path(0).path("text").asText();
+        assertFalse(result.path("isError").asBoolean(true), text);
+        try {
+            return MAPPER.readTree(text);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(text, e);
+        }
+    }
+
+    private static void assertRefused(String code, JsonNode result, String... told) {
+        String text = result.path("content").path(0).path("text").asText();
+        assertTrue(result.path("isError").asBoolean(), text);
+        assertTrue(text.startsWith(code + ": "), text);
+        for (String part : told) {
+            assertTrue(text.contains(part), text);
+        }
+    }
+}

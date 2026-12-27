@@ -173,7 +173,7 @@ public final class AgentClient {
         return serverInfo(CALL_TIMEOUT);
     }
 
-    JsonNode serverInfo(Duration timeout) {
+    public JsonNode serverInfo(Duration timeout) {
         try {
             return call("server_info", arguments(), timeout);
         } catch (ConnectionLostException e) {

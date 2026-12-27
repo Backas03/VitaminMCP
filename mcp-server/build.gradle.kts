@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":testkit"))
 
     implementation(project(":bot-core"))
+    implementation(project(":orchestrator"))
     implementation("com.fasterxml.jackson.core:jackson-databind:2.17.2")
 }
 
