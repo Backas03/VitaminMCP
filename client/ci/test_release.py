@@ -297,6 +297,27 @@ class Workflows(unittest.TestCase):
                       job(workflow("client.yml"), "client"))
 
 
+def lab_forgotten(environment, root):
+    master = environment.get("GITHUB_REF") == "refs/heads/master" or environment.get("GITHUB_BASE_REF") == "master"
+    return master and (root / ".github/workflows/stage5-lab.yml").exists()
+
+
+class Lab(unittest.TestCase):
+
+    def test_the_temporary_lab_workflow_does_not_go_to_master(self):
+        self.assertFalse(lab_forgotten(os.environ, CI.parents[1]),
+                         "remove .github/workflows/stage5-lab.yml before this goes to master")
+
+    def test_notices_the_lab_on_a_push_and_a_pull_request_to_master_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/stage5-lab.yml").write_text("")
+            self.assertTrue(lab_forgotten({"GITHUB_REF": "refs/heads/master"}, root))
+            self.assertTrue(lab_forgotten({"GITHUB_BASE_REF": "master"}, root))
+            self.assertFalse(lab_forgotten({"GITHUB_REF": "refs/heads/feat/real-client"}, root))
+
+
 class Retry(unittest.TestCase):
 
     def run_it(self, says, fails):
