@@ -145,11 +145,11 @@ final class Launch {
                     multimc.arguments(instance.name(), LaunchAddress.of(ticket.launchId())));
             watch(sign);
         } catch (UnknownStartException | RuntimeException unclear) {
-            fail(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was "
+            failWithoutLifeline(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was "
                     + "started, because starting it gave no clear answer. Tell the person to look whether it is open."
                     + CLOSE_WINDOWS, unclear));
         } catch (IOException unable) {
-            fail(new LaunchException(LaunchError.LAUNCH_FAILED,
+            failWithoutLifeline(new LaunchException(LaunchError.LAUNCH_FAILED,
                     "MultiMC was not started. Tell the person: " + unable.getMessage(), unable));
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

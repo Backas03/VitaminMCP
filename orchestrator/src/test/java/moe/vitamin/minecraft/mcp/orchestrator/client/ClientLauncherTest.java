@@ -504,6 +504,38 @@ class ClientLauncherTest {
     }
 
     @Test
+    void aStarterWithoutAnAnswerDoesNotEndAGameThatIsThere() throws Exception {
+        CountDownLatch joined = new CountDownLatch(1);
+        CountDownLatch given = new CountDownLatch(1);
+        ClientLauncher launcher = launcher(() -> true, (executable, arguments) -> {
+            ask(executable, arguments);
+            try {
+                joined.await(60, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            given.countDown();
+            throw new UnknownStartException("no answer");
+        }, GameProcess::end, QUICK);
+        launcher.begin(request("a", false, NOBODY));
+        LaunchTicket ticket = asked();
+        Process process = javaProcess();
+        Game game = joined(ticket, process);
+        until(launcher, Phase.JOINING);
+        launcher.await(Duration.ZERO);
+
+        joined.countDown();
+        assertTrue(given.await(20, TimeUnit.SECONDS));
+
+        Status later = launcher.await(Duration.ofSeconds(1));
+        assertEquals(Phase.JOINING, later.phase(), later.message());
+        assertTrue(process.isAlive());
+        UUID instanceId = UUID.randomUUID();
+        game.say(new LifelineLine.Instance(instanceId));
+        assertEquals(Optional.of(instanceId), launcher.await(SOON).instanceId());
+    }
+
+    @Test
     void anUnfinishedInstanceIsToldToThePerson() throws Exception {
         String left = "vitaminmcp-1.21.8-fabric-0.20.1.0f9b7a52-3c41-4d8e-9a6b-1c2d3e4f5a6b.tmp";
         Files.createDirectory(stage.instances.resolve(left));
