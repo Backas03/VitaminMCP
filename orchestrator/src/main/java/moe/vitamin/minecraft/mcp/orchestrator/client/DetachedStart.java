@@ -13,6 +13,8 @@ final class DetachedStart {
     private static final List<String> SETSID = List.of("setsid", "-f");
     private static final List<String> PERL = List.of("perl", "-MPOSIX", "-e",
             "defined(my $child = fork) or exit 1; exit 0 if $child; POSIX::setsid(); exec { $ARGV[0] } @ARGV");
+    private static final List<String> TELLING = List.of("sh", "-c",
+            "exec 2>/dev/null; \"$@\" >/dev/null; echo \"" + StartReport.ENDED + "$?\"", "sh");
     private static final String NEEDS_ADMINISTRATOR = "error=740,";
     private static final Set<String> PASSED_ON = Set.of(
             "path", "home", "user", "logname", "shell", "lang", "language", "tz", "tmpdir", "temp", "tmp",
@@ -30,16 +32,29 @@ final class DetachedStart {
     private DetachedStart() {
     }
 
-    static void start(Path executable, List<String> arguments) throws IOException {
+    static ClientLauncher.Started start(Path executable, List<String> arguments) throws IOException {
         if (!SystemTool.isProgram(executable)) {
             throw new IOException(executable + " is not a program of this system");
         }
         List<String> launcher = new ArrayList<>(List.of(executable.toString()));
         launcher.addAll(arguments);
-        if (SystemTool.WINDOWS) {
-            judge(SystemTool.run(quiet(helper()), String.join("\n", launcher), SystemTool.LIMIT));
-        } else if (!runs(SETSID, launcher, executable) && !runs(PERL, launcher, executable)) {
-            throw new IOException("neither setsid nor perl could start it");
+        StartReport report = StartReport.create();
+        boolean started = false;
+        try {
+            if (SystemTool.WINDOWS) {
+                List<String> teller = new ArrayList<>(helper(StartAndTell.class));
+                teller.addAll(StartAndTell.arguments(report, launcher));
+                judge(SystemTool.run(quiet(helper(StartAndLeave.class)), String.join("\n", teller), SystemTool.LIMIT));
+                report.awaitStart(SystemTool.LIMIT);
+            } else if (!runs(SETSID, launcher, executable, report) && !runs(PERL, launcher, executable, report)) {
+                throw new IOException("neither setsid nor perl could start it");
+            }
+            started = true;
+            return report;
+        } finally {
+            if (!started) {
+                report.close();
+            }
         }
     }
 
@@ -48,12 +63,12 @@ final class DetachedStart {
         return PASSED_ON.contains(name) || PASSED_ON_WITH.stream().anyMatch(name::startsWith);
     }
 
-    static List<String> helper() throws IOException {
+    static List<String> helper(Class<?> part) throws IOException {
         try {
-            Path ours = Path.of(StartAndLeave.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path ours = Path.of(part.getProtectionDomain().getCodeSource().getLocation().toURI());
             String java = SystemTool.WINDOWS ? "java.exe" : "java";
             return List.of(Path.of(System.getProperty("java.home"), "bin", java).toString(),
-                    "-cp", ours.toString(), StartAndLeave.class.getName());
+                    "-cp", ours.toString(), part.getName());
         } catch (URISyntaxException unusable) {
             throw new IOException("the program files of VitaminMCP were not found", unusable);
         }
@@ -66,22 +81,27 @@ final class DetachedStart {
         if (!helper.ended() || helper.exit() != StartAndLeave.REFUSED) {
             throw new UnknownStartException("the program that starts MultiMC gave no answer");
         }
-        if (helper.text().contains(NEEDS_ADMINISTRATOR)) {
-            throw new IOException("Windows is set to run it only as administrator, and VitaminMCP starts nothing with "
-                    + "those rights. The person can turn that off in the properties of the program.");
-        }
-        throw new IOException(helper.text());
+        throw refusal(helper.text());
     }
 
-    private static boolean runs(List<String> detach, List<String> launcher, Path executable) throws IOException {
+    static IOException refusal(String why) {
+        return new IOException(why.contains(NEEDS_ADMINISTRATOR)
+                ? "Windows is set to run it only as administrator, and VitaminMCP starts nothing with those rights. The "
+                        + "person can turn that off in the properties of the program."
+                : why);
+    }
+
+    private static boolean runs(List<String> detach, List<String> launcher, Path executable, StartReport report)
+            throws IOException {
         List<String> command = new ArrayList<>(detach);
+        command.addAll(TELLING);
         command.addAll(launcher);
         SystemTool.Answer answer;
         try {
             answer = SystemTool.run(quiet(command)
                     .directory(executable.getParent().toFile())
                     .redirectInput(StartAndLeave.NOTHING)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD), "", SystemTool.LIMIT);
+                    .redirectOutput(report.file().toFile()), "", SystemTool.LIMIT);
         } catch (IOException notInstalled) {
             return false;
         }

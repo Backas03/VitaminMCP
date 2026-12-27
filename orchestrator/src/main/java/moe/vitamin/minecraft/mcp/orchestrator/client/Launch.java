@@ -9,7 +9,9 @@ import java.nio.channels.FileChannel;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -17,6 +19,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
@@ -26,6 +29,7 @@ import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Limits;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Phase;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Player;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Request;
+import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Started;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Starter;
 import moe.vitamin.minecraft.mcp.orchestrator.client.ClientLauncher.Status;
 
@@ -48,6 +52,7 @@ final class Launch {
     private final Starter starter;
     private final Ending ending;
     private final Limits limits;
+    private final Optional<Started> earlier;
     private final Semaphore places = new Semaphore(CONNECTIONS_AT_ONCE);
     private final Queue<Socket> strangers = new ArrayDeque<>();
     private final long begun = System.nanoTime();
@@ -60,6 +65,7 @@ final class Launch {
     private boolean endedByPerson;
     private long personStopUntil;
     private Instant asked;
+    private Started launcher;
     private Socket lifeline;
     private boolean talking;
     private ProcessHandle game;
@@ -78,7 +84,8 @@ final class Launch {
             FileChannel lock,
             Starter starter,
             Ending ending,
-            Limits limits) {
+            Limits limits,
+            Optional<Started> earlier) {
         this.request = request;
         this.multimc = multimc;
         this.instance = instance;
@@ -89,6 +96,7 @@ final class Launch {
         this.starter = starter;
         this.ending = ending;
         this.limits = limits;
+        this.earlier = earlier;
     }
 
     void begin() {
@@ -142,6 +150,17 @@ final class Launch {
         return answer();
     }
 
+    boolean endsUntaken() {
+        synchronized (this) {
+            if (phase != Phase.NOT_TAKEN || lifeline != null) {
+                return false;
+            }
+            finish(Phase.STOPPED, null);
+        }
+        release();
+        return true;
+    }
+
     private void askTheLauncher() {
         try {
             if (instance.isNew()) {
@@ -155,9 +174,18 @@ final class Launch {
                 }
                 asked = now;
             }
-            starter.start(multimc.executable(),
+            Started started = starter.start(multimc.executable(),
                     multimc.arguments(instance.name(), LaunchAddress.of(ticket.launchId())));
-            watch(sign);
+            synchronized (this) {
+                launcher = multimc.isMacApp() ? started : null;
+            }
+            try {
+                watch(sign, started);
+            } finally {
+                if (!multimc.isMacApp() || !started.isRunning()) {
+                    started.close();
+                }
+            }
         } catch (UnknownStartException | RuntimeException unclear) {
             failWithoutLifeline(new LaunchException(LaunchError.LAUNCH_FAILED, "It is not known whether MultiMC was "
                     + "started, because starting it gave no clear answer. Tell the person to look whether it is open."
@@ -170,15 +198,38 @@ final class Launch {
         }
     }
 
-    private void watch(MultiMc.StartSign sign) throws InterruptedException {
+    synchronized Optional<Started> leftOpen() {
+        for (Started started : Stream.concat(Stream.ofNullable(launcher), earlier.stream()).toList()) {
+            if (started.isRunning()) {
+                return Optional.of(started);
+            }
+            started.close();
+        }
+        return Optional.empty();
+    }
+
+    private void watch(MultiMc.StartSign sign, Started started) throws InterruptedException {
         long until = System.nanoTime() + limits.launcher().toNanos();
+        Long endedSince = null;
         while (System.nanoTime() < until) {
             if (!pause(limits.poll())) {
                 return;
             }
-            if (isWaiting() && sign.isGiven()) {
+            if (!isWaiting()) {
+                continue;
+            }
+            OptionalInt exit = started.exit();
+            if (sign.isGiven()) {
                 until = System.nanoTime() + limits.connection().toNanos();
-                move(Phase.WAITING_FOR_LAUNCHER, Phase.STARTING);
+                seeTheStart();
+            } else if (exit.isPresent() && exit.getAsInt() != 0) {
+                failWithoutLifeline(endedWith(exit.getAsInt()));
+                return;
+            } else if (exit.isPresent() && multimc.isMacApp()) {
+                endedSince = endedSince == null ? System.nanoTime() : endedSince;
+                if (System.nanoTime() - endedSince >= limits.handover().toNanos()) {
+                    move(Phase.WAITING_FOR_LAUNCHER, Phase.NOT_TAKEN);
+                }
             }
         }
         failWithoutLifeline(isWaiting()
@@ -484,7 +535,14 @@ final class Launch {
     }
 
     private synchronized boolean isWaiting() {
-        return phase == Phase.WAITING_FOR_LAUNCHER;
+        return phase == Phase.WAITING_FOR_LAUNCHER || phase == Phase.NOT_TAKEN;
+    }
+
+    private synchronized void seeTheStart() {
+        if (isWaiting()) {
+            phase = Phase.STARTING;
+            changed();
+        }
     }
 
     private synchronized boolean isLifeline(Socket visitor) {
@@ -517,14 +575,34 @@ final class Launch {
     private String message() {
         return switch (phase) {
             case WAITING_FOR_LAUNCHER -> elapsed().compareTo(limits.person()) < 0
-                    ? "MultiMC was asked to start \"" + instance.title() + "\" and has not started the game yet."
-                            + unfinishedInstances()
+                    ? "MultiMC was asked to start \"" + instance.title() + "\" and has not started the game yet. "
+                            + "Ask the person to look at MultiMC: it may be downloading the game, ask them to sign in, or "
+                            + "wait for a click." + unfinishedInstances()
                     : "MultiMC has not started the game after " + elapsed().toSeconds() + " seconds. " + lookAtMultiMc();
+            case NOT_TAKEN -> notTaken();
             case STARTING -> "The game is starting.";
             case JOINING -> "The game is joining the server.";
             case STOPPED -> afterStop();
             case FAILED -> toldFailure().getMessage();
         };
+    }
+
+    private String notTaken() {
+        return "It looks as if MultiMC did not take the request. On a Mac that is so while it is open already"
+                + (earlier.filter(Started::isRunning).isPresent()
+                        ? ", and the one that VitaminMCP started earlier still is. It may be at work or wait for the person, "
+                                + "such as at the window for signing in, so ask them to finish that first and then "
+                        : ". Ask the person ")
+                + "to quit MultiMC with Cmd+Q, because closing its window may not be enough. Once they did, call again: that "
+                + "makes a new request. If the game starts all the same, it is let in.";
+    }
+
+    private static LaunchException endedWith(int exit) {
+        return new LaunchException(LaunchError.LAUNCH_FAILED, "MultiMC ended with code "
+                + (exit < 0 ? "0x" + Integer.toHexString(exit).toUpperCase(Locale.ROOT) : exit) + " before it started the "
+                + "game. Someone may have closed a window of it, such as the one for signing in, or it cannot run here. Ask "
+                + "the person to start MultiMC by hand, do what it asks, and quit it; then call again. On Linux, starting it "
+                + "in a terminal shows which library is missing.");
     }
 
     private LaunchException toldFailure() {

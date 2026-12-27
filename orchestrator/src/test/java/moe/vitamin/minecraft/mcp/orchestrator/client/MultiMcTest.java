@@ -94,7 +94,10 @@ class MultiMcTest {
         Files.createDirectories(app.resolve("Data").resolve("instances"));
         Files.writeString(app.resolve("Data").resolve("multimc.cfg"), "");
 
-        assertEquals(app.resolve("Data").resolve("instances"), MultiMc.find(program.toString(), "").instances());
+        MultiMc found = MultiMc.find(program.toString(), "");
+        assertEquals(app.resolve("Data").resolve("instances"), found.instances());
+        assertTrue(found.isMacApp());
+        assertFalse(find().isMacApp());
         notFound(app.toString(), "");
     }
 

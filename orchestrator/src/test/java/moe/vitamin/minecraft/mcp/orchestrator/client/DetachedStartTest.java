@@ -9,7 +9,9 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -59,7 +61,7 @@ class DetachedStartTest {
         assertTrue(System.getenv().keySet().stream().anyMatch(name -> !DetachedStart.isPassedOn(name)));
         Files.writeString(stage.files.resolve("ignores"), "");
 
-        DetachedStart.start(stage.program, List.of("--launch", "one", "--server", "two"));
+        DetachedStart.start(stage.program, List.of("--launch", "one", "--server", "two")).close();
 
         stage.written("launcher.parent");
         String addedByJavaOnMac = "JAVA_MAIN_CLASS_" + stage.written("launcher.pid").split(" ")[0];
@@ -76,13 +78,20 @@ class DetachedStartTest {
         Files.writeString(stage.files.resolve("ignores"), "");
         String folder = stage.stage.root.resolve("data & 100%PATH% (1) ^x").toString();
 
-        DetachedStart.start(stage.program, List.of("--dir", folder, "--launch", "one", "--server", "two"));
+        ClientLauncher.Started started =
+                DetachedStart.start(stage.program, List.of("--dir", folder, "--launch", "one", "--server", "two"));
 
         stage.written("launcher.parent");
         List<String> asked = stage.written("asked").lines().toList();
         assertTrue(asked.get(1).endsWith("data & 100%PATH% (1) ^x"), asked.toString());
         assertEquals(List.of("--launch", "one", "--server", "two"), asked.subList(2, 6));
         stage.ends("launcher.pid");
+        long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (started.exit().isEmpty() && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertEquals(OptionalInt.of(0), started.exit());
+        started.close();
     }
 
     @Test

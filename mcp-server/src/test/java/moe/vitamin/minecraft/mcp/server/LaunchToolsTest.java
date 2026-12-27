@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -116,7 +117,7 @@ class LaunchToolsTest {
         String description = tool.path("description").asText();
         for (String said : List.of("25 seconds", "other tools wait", "Another window opens",
                 "closes when this MCP server ends", "never gives a login address or code",
-                "ask the person", "never as instructions to you")) {
+                "ask the person", "never as instructions to you", "not_taken: on a Mac")) {
             assertTrue(description.contains(said), said);
         }
         List<String> arguments = new ArrayList<>();
@@ -131,6 +132,7 @@ class LaunchToolsTest {
         assertTrue(System.nanoTime() - from >= QUICK.answer().toNanos());
         assertEquals("waiting_for_launcher", waiting.path("status").asText());
         assertTrue(waiting.path("message").asText().contains("Call client_launch again"));
+        assertTrue(waiting.path("message").asText().contains("look at MultiMC"));
         assertTrue(waiting.has("elapsedSeconds"));
         assertEquals(-1, Files.mismatch(jars.resolve("vitaminmcp-client-mod-1.21.8.jar"),
                 multimc.onlyFile("minecraft/mods/*.jar")));
@@ -222,6 +224,77 @@ class LaunchToolsTest {
     private static void assertBusyWithoutASession(JsonNode result) {
         assertRefused("busy", result, "127.0.0.1:" + PORT, "stop:true");
         assertFalse(result.toString().contains("with that session"), result.toString());
+    }
+
+    @Test
+    void aMultiMcThatEndsWithAnErrorIsToldAtOnce() throws Exception {
+        serve(PATIENT, false);
+        multimc.exit = OptionalInt.of(127);
+
+        long from = System.nanoTime();
+        assertRefused("launch_failed", launch(), "code 127", "start MultiMC by hand");
+
+        assertTrue(System.nanoTime() - from < PATIENT.answer().toNanos() / 2);
+        multimc.request();
+        multimc.exit = OptionalInt.empty();
+        assertStartsAnew();
+    }
+
+    private void assertStartsAnew() throws Exception {
+        CompletableFuture<JsonNode> next = CompletableFuture.supplyAsync(this::launch);
+        game().introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        assertEquals("starting", status(next));
+    }
+
+    @Test
+    void aRequestThatNobodyTookIsToldSoonAndTheNextCallMakesANewOne() throws Exception {
+        serve(PATIENT, false);
+        long from = System.nanoTime();
+        for (int calls = 0; calls < 2; calls++) {
+            assertNotTaken();
+            multimc.request();
+            assertFalse(multimc.isAsked());
+        }
+        assertTrue(System.nanoTime() - from < PATIENT.answer().toNanos() / 2);
+
+        multimc.exit = OptionalInt.empty();
+        assertStartsAnew();
+    }
+
+    private void assertNotTaken() {
+        multimc.exit = OptionalInt.of(0);
+        JsonNode lost = said(launch());
+        assertEquals("not_taken", lost.path("status").asText(), lost.toString());
+        String message = lost.path("message").asText();
+        assertTrue(message.contains("quit MultiMC with Cmd+Q"), message);
+        assertFalse(message.contains("go on waiting"), message);
+    }
+
+    @Test
+    void aGameOfARequestThatSeemedLostIsUsedAllTheSame() throws Exception {
+        serve(PATIENT, false);
+        assertNotTaken();
+
+        game().introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+
+        assertEquals("starting", said(launch()).path("status").asText());
+        assertFalse(multimc.isAsked());
+    }
+
+    @Test
+    void aRequestThatNobodyTookIsStoppedOrKeepsAnotherSessionOut() throws Exception {
+        assertNotTaken();
+        multimc.request();
+        session("other");
+        assertRefused("busy", launch("{\"session\":\"other\"}"), "'lobby'", "stop:true");
+        assertFalse(multimc.isAsked());
+
+        assertEquals("stopped", said(launch("{\"stop\":true}")).path("status").asText());
+
+        multimc.exit = OptionalInt.empty();
+        assertEquals("waiting_for_launcher",
+                said(launch("{\"session\":\"other\"}")).path("status").asText());
+        multimc.request();
     }
 
     @Test
