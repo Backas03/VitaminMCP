@@ -437,6 +437,19 @@ class ClientLauncherTest {
     }
 
     @Test
+    void anUnfinishedInstanceIsToldToThePerson() throws Exception {
+        String left = "vitaminmcp-1.21.8-fabric-0.20.1.0f9b7a52-3c41-4d8e-9a6b-1c2d3e4f5a6b.tmp";
+        Files.createDirectory(stage.instances.resolve(left));
+        Files.createDirectory(stage.instances.resolve("vitaminmcp-notes.tmp"));
+
+        Status begun = launcher(QUICK).begin(request("a", false, NOBODY));
+
+        assertTrue(begun.message().contains(left), begun.message());
+        assertFalse(begun.message().contains("notes"), begun.message());
+        assertTrue(Files.exists(stage.instances.resolve(left)));
+    }
+
+    @Test
     void aStopThatCannotBeReadHoldsAsWell() throws Exception {
         PersonStop.write(Instant.EPOCH);
         stage.unreadable(PersonStop.file());
@@ -531,8 +544,8 @@ class ClientLauncherTest {
 
         String failed = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
         assertTrue(failed.contains("login window"), failed);
-        assertThrows(NoSuchFileException.class, () -> LaunchTicket.take(launchId));
         launcher.stop();
+        assertThrows(NoSuchFileException.class, () -> LaunchTicket.take(launchId));
         assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
     }
 

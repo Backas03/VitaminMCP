@@ -1,10 +1,12 @@
 package moe.vitamin.minecraft.mcp.orchestrator.client;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -14,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -204,6 +208,23 @@ class OwnInstanceTest {
         } finally {
             Files.delete(place);
         }
+    }
+
+    @Test
+    void whatAnotherProgramHoldsForAMomentIsRenamedLater() throws Exception {
+        Path unfinished = Files.writeString(stage.root.resolve("unfinished"), "whole");
+        Path finished = stage.root.resolve("finished");
+        InputStream held = new FileInputStream(unfinished.toFile());
+        CompletableFuture<Void> release = CompletableFuture.runAsync(() -> assertDoesNotThrow(held::close),
+                CompletableFuture.delayedExecutor(500, TimeUnit.MILLISECONDS));
+
+        try {
+            OwnInstance.rename(unfinished, finished);
+        } finally {
+            release.get(20, TimeUnit.SECONDS);
+        }
+
+        assertEquals("whole", Files.readString(finished));
     }
 
     @Test

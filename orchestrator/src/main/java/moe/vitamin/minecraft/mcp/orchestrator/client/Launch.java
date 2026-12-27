@@ -436,6 +436,7 @@ final class Launch {
         return switch (phase) {
             case WAITING_FOR_LAUNCHER -> elapsed().compareTo(limits.person()) < 0
                     ? "MultiMC was asked to start \"" + instance.title() + "\" and has not started the game yet."
+                            + unfinishedInstances()
                     : "MultiMC has not started the game after " + elapsed().toSeconds() + " seconds. " + lookAtMultiMc();
             case STARTING -> "The game is starting.";
             case JOINING -> "The game is joining the server.";
@@ -445,6 +446,12 @@ final class Launch {
                             + "moment and end by itself." + CLOSE_WINDOWS;
             case FAILED -> failure.getMessage();
         };
+    }
+
+    private String unfinishedInstances() {
+        return instance.unfinished().isEmpty() ? "" : " An earlier call was cut off and left unfinished folders in "
+                + instance.folder().getParent() + ": " + String.join(", ", instance.unfinished())
+                + ". Tell the person that they can delete them; do not do that for them.";
     }
 
     private String lookAtMultiMc() {
