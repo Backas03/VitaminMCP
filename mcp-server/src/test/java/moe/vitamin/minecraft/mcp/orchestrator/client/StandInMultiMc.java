@@ -32,6 +32,7 @@ public final class StandInMultiMc {
 
     private static final Duration SOON = Duration.ofSeconds(20);
     private static final Duration LONGEST = Duration.ofSeconds(90);
+    public static final Duration LONGEST_HANDOVER = Duration.ofSeconds(2);
 
     public final ClientLauncher launcher;
     public final Path instances;
@@ -68,7 +69,8 @@ public final class StandInMultiMc {
                         && GameProcess.end(game, patience),
                 new ClientLauncher.Limits(Duration.ofMillis(1), Duration.ofMillis(20),
                         Duration.ofSeconds(60), LONGEST, LONGEST, Duration.ofSeconds(5),
-                        Duration.ofSeconds(5), Duration.ofMillis(300), Duration.ofMillis(100)));
+                        Duration.ofSeconds(5), Duration.ofMillis(300), Duration.ofMillis(100),
+                        LONGEST_HANDOVER));
     }
 
     private static boolean isOpen(CountDownLatch gate) {

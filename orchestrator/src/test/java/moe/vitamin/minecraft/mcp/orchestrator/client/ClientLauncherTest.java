@@ -58,7 +58,7 @@ class ClientLauncherTest {
     private static final Limits QUICK = new Limits(
             Duration.ofMillis(100), Duration.ofMillis(50), Duration.ofSeconds(60), Duration.ofSeconds(30),
             Duration.ofSeconds(30), Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofMillis(300),
-            Duration.ofMillis(400));
+            Duration.ofMillis(400), Duration.ofSeconds(10));
     private static final Duration SOON = Duration.ofSeconds(20);
     private static final UUID PLAYER = UUID.fromString("0f9b7a52-3c41-4d8e-9a6b-1c2d3e4f5a6b");
     private static final PlayerCheck NOBODY = (player, name) -> false;
@@ -181,7 +181,7 @@ class ClientLauncherTest {
     void theLimitsAreThoseOfTheDesign() {
         assertEquals(new Limits(Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(60),
                 Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(5), Duration.ofSeconds(10),
-                Duration.ofSeconds(8), Duration.ofSeconds(5)), Limits.USUAL);
+                Duration.ofSeconds(8), Duration.ofSeconds(5), Duration.ofSeconds(15)), Limits.USUAL);
     }
 
     @Test
@@ -297,7 +297,8 @@ class ClientLauncherTest {
     @Test
     void aConnectionThatSaysTooLittleIsClosedAfterTheWholeTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
+                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket ticket = asked();
@@ -324,7 +325,8 @@ class ClientLauncherTest {
     @Test
     void afterTheSecretTheGameHasToNameItselfInTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                Duration.ofMillis(500), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
+                Duration.ofMillis(500), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket ticket = asked();
@@ -410,7 +412,8 @@ class ClientLauncherTest {
     void aServerThatDoesNotAnswerCountsAsARefusal() throws Exception {
         CountDownLatch never = new CountDownLatch(1);
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                QUICK.line(), Duration.ofMillis(300), QUICK.ending(), QUICK.handover());
+                QUICK.line(), Duration.ofMillis(300), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover());
         List<PlayerCheck> checks = List.of(
                 (player, name) -> {
                     throw new IOException("no answer");
@@ -815,7 +818,8 @@ class ClientLauncherTest {
     @Test
     void stopBeforeTheRequestWentOutKeepsItFromGoingOut() throws Exception {
         Limits limits = new Limits(Duration.ofSeconds(2), QUICK.poll(), QUICK.person(), QUICK.launcher(),
-                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
+                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
 
@@ -827,7 +831,8 @@ class ClientLauncherTest {
     @Test
     void aLauncherThatIgnoresTheRequestFailsAfterTheWholeTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), Duration.ofMillis(500), Duration.ofSeconds(4),
-                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
+                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover());
         ClientLauncher launcher = launcher(limits);
         Status begun = launcher.begin(request("a", false, NOBODY));
         assertTrue(begun.message().contains("Ask the person to look at MultiMC"), begun.message());
@@ -846,7 +851,8 @@ class ClientLauncherTest {
     @Test
     void aGameWithoutOurModFailsAfterItsOwnTime() throws Exception {
         Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(),
-                Duration.ofMillis(500), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover());
+                Duration.ofMillis(500), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                QUICK.longestHandover());
         ClientLauncher launcher = launcher(limits);
         launcher.begin(request("a", false, NOBODY));
         asked();
@@ -905,10 +911,14 @@ class ClientLauncherTest {
     }
 
     private ClientLauncher onAMac() throws IOException {
-        return onAMac((executable, arguments) -> () -> exit);
+        return onAMac(QUICK);
     }
 
-    private ClientLauncher onAMac(ClientLauncher.Starter starter) throws IOException {
+    private ClientLauncher onAMac(Limits limits) throws IOException {
+        return onAMac((executable, arguments) -> () -> exit, limits);
+    }
+
+    private ClientLauncher onAMac(ClientLauncher.Starter starter, Limits limits) throws IOException {
         Path app = stage.root.resolve("MultiMC.app");
         Path program = Stage.program(Files.createDirectories(app.resolve("Contents").resolve("MacOS")).resolve("MultiMC"),
                 Stage.windowsProgram());
@@ -917,7 +927,7 @@ class ClientLauncherTest {
         ClientLauncher launcher = new ClientLauncher(program.toString(), null, () -> true, (executable, arguments) -> {
             asks.add(arguments);
             return starter.start(executable, arguments);
-        }, GameProcess::end, QUICK);
+        }, GameProcess::end, limits);
         launchers.add(launcher);
         return launcher;
     }
@@ -946,7 +956,7 @@ class ClientLauncherTest {
             told.exit = exit;
             started.add(told);
             return told;
-        });
+        }, QUICK);
         launcher.begin(request("a", false, NOBODY));
         Told ours = started.poll(20, TimeUnit.SECONDS);
         launcher.stop();
@@ -980,7 +990,7 @@ class ClientLauncherTest {
         until(() -> elsewhere.closed);
 
         Told onAMac = new Told();
-        ClientLauncher mac = onAMac((executable, arguments) -> onAMac);
+        ClientLauncher mac = onAMac((executable, arguments) -> onAMac, QUICK);
         mac.begin(request("a", false, NOBODY));
         asked();
         mac.stop();
@@ -1025,6 +1035,26 @@ class ClientLauncherTest {
         assertThrows(ConnectException.class, () -> game(lost));
         joined(ticket, javaProcess());
         until(launcher, Phase.JOINING);
+    }
+
+    @Test
+    void aMultiMcThatRanForAWhileAndWasClosedIsNotSaidToBeOpen() throws Exception {
+        ClientLauncher launcher = onAMac(new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(),
+                QUICK.connection(), QUICK.line(), QUICK.playerCheck(), QUICK.ending(), QUICK.handover(),
+                Duration.ofMillis(200)));
+        launcher.begin(request("a", false, NOBODY));
+        asked();
+        launcher.await(Duration.ZERO);
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.await(Duration.ofSeconds(1)).phase());
+        exit = OptionalInt.of(0);
+
+        String message = until(launcher, Phase.NOT_TAKEN).message();
+
+        assertEquals("MultiMC was closed before it started the game. If the person still wants the game, call again: that "
+                + "makes a new request.", message);
+        exit = OptionalInt.empty();
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
+        asked();
     }
 
     @Test

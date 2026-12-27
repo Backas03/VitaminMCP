@@ -115,12 +115,13 @@ public final class ClientLauncher implements AutoCloseable {
             Duration line,
             Duration playerCheck,
             Duration ending,
-            Duration handover) {
+            Duration handover,
+            Duration longestHandover) {
 
         static final Limits USUAL = new Limits(
                 Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(60), Duration.ofMinutes(15),
                 Duration.ofMinutes(2), Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(8),
-                Duration.ofSeconds(5));
+                Duration.ofSeconds(5), Duration.ofSeconds(15));
     }
 
     private final String launcher;
