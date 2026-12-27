@@ -337,7 +337,8 @@ bot/
   bot-core/          runner handle, line protocol, handshake, server ping, and the
                      process boundary. No protocol library
   bot/bot-runner-node/ Node runner source and optional native SEA build
-orchestrator/        native server startup / world reset / version matrix
+orchestrator/        native server startup / world reset / version matrix, and starting the
+                     person's client (§17.5)
 testkit/             scenario runner, wait_for, assertions
 mcp-server/          tool exposure + assembly (entry point)
 client/
@@ -827,7 +828,7 @@ Every check that can fail runs before step 1. Nothing here can be unpublished.
 A bot takes the real path through the protocol and stops where drawing starts. Whether a pack GUI
 lines up, a glyph exists or a tooltip fits is decided after that point, in a program that only a
 player runs. So the MCP server attaches to a Minecraft client that a person started, reads what it
-drew, and can press its keys.
+drew, and can press its keys. §17.5 is about starting that client for the person.
 
 The bots stay. A bot is light and several can join at once. A real client is for the questions a bot
 cannot answer.
@@ -913,6 +914,57 @@ screen and their account, so the mod's defaults are narrower still.
 - **What happens is visible to the person.** The window title says when the client is in use and when
   it is under control, and the game's log has a line for every picture and every run. The title is
   used because a mark inside the window would be in the pictures.
+
+### 17.5 Starting the game through the person's launcher
+
+`client_launch` saves the person one step: starting the game and joining. It does that by asking the
+MultiMC they already use and are signed in to.
+
+**Why not start the game ourselves.** That would need a login of our own, tokens on disk, the download of
+the game, its libraries and Java, and an application registered with Microsoft that every user's login
+hangs on. The person's launcher has solved all of it, and the account stays where they put it. The price
+is that a launcher answers nothing: it says neither that a login has expired nor that it is downloading.
+The tool can only see that no game has come up, say so after a minute, and send the person to look.
+
+**Why only MultiMC.** Each launcher differs in how it is called, where its data is and what it writes when
+a game starts. One that is supported has to be tried by hand, because CI cannot run a real launcher with
+a real account. A person with another launcher starts the game and attaches, which needs none of this.
+
+- **The person names the program.** Several copies may be installed, and the copy decides which account
+  plays. So the path is a variable of the MCP server and not an argument of the tool, and nothing is
+  searched for. The same goes for control. This is the reason of §14.4 once more.
+- **An instance of its own.** Putting a mod into an instance the person plays with would change their game.
+  Ours is built under another name and renamed when it is complete, because MultiMC looks at a new
+  folder once. A file in it marks it as ours. A folder without that file, or one in which something
+  leads elsewhere, is left alone. What the person changes in it stays.
+- **MultiMC is given a placeholder, not the server.** The address in its command line ends in `.invalid`
+  and names one start. The server, the permission to control and two one-time secrets are in a file
+  readable by the owner, which the mod deletes as it reads it. So nothing secret is in a command line or
+  in MultiMC's log, permissions of one start do not stay in the instance for a game started by hand, and
+  a game without our mod joins nothing.
+- **An open connection is the lifeline.** The mod connects to a loopback port of the MCP server and ends
+  the game when that connection breaks. However the server ends, the operating system closes it. A
+  heartbeat would have to tell late from dead, and gets it wrong when the computer sleeps or a debugger
+  holds the process. A game that comes up after its start was given up finds no file and ends itself.
+- **Only a server on this computer.** Host, ports and token have to match a local handshake, and the
+  process that wrote it has to be alive with the same start time. Without that, a forwarded port would
+  pass for a local server. The mod compares the real address again at every connection, so a transfer
+  leads nowhere.
+- **The person's own game comes first.** The account is not known before the start, because it is in the
+  file that also holds the tokens, and that file is not opened. So the mod reports the name from the
+  launch arguments, and the agent is asked whether that player is online: before the game goes on, and
+  again before it joins. No answer counts as yes.
+- **What the person stopped stays stopped.** After Esc, or when a game ends without having been asked to,
+  no new one starts for 60 seconds, also not from a restarted MCP server. A person who closes the
+  window and a crash look the same from here.
+- **Not with `--http`.** Every account on the computer could start a game with this person's account
+  (§16.2).
+- **Not with administrator rights.** The game and every mod in it would inherit them. On Windows the check is the integrity level of the process, so
+  with UAC turned off or in the built-in Administrator account nothing is started at all. That is a loss
+  for those users, and there is no switch for it, because attaching still works for them.
+
+These barriers bind a model that has only the tools. One with a shell can read and change the same files
+as the person.
 
 ---
 
