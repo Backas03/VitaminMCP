@@ -728,7 +728,8 @@ that ends in `ready` also takes the first screenshot, and can take up to 45 seco
 
 | `status` | Meaning | What to do |
 |---|---|---|
-| `waiting_for_launcher` | MultiMC was asked, and has not started the game yet | Tell the person what `message` asks of them, then call again. MultiMC may be downloading, or need a click that only they may make |
+| `waiting_for_launcher` | MultiMC was asked, and has not started the game yet | Ask the person to look at MultiMC, then call again. It may be downloading the game, ask them to sign in, or wait for a click that only they may make. After 60 seconds `message` names the common reasons |
+| `not_taken` | on a Mac: MultiMC was open already and did not take the request | Ask the person to quit MultiMC with Cmd+Q. Closing its window may not be enough. If it is still at work or asks them to sign in, they finish that first. Then call again, which makes a new request. A game that starts all the same is used |
 | `starting` | the game is loading | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `joining` | the game is on its way to the server | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `ready` | the server's agent sees the player. The first screenshot is in the answer | Go on with `client_inspect` |
@@ -1090,6 +1091,7 @@ When the cause is not visible there, dig in this order:
 | `client_inspect` and `client_act` are missing | The MCP server is shared over `--http`, where they are [off unless switched on](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#client-tools-on-a-shared-server), or it is older than 4.0.0 |
 | `client_launch` is missing | It is [off until switched on](https://github.com/Backas03/VitaminMCP/blob/master/INSTALL.md#switch-it-on), a shared `--http` server never has it, and it needs an MCP server of 4.1.0 or later |
 | `client_launch` stays at `waiting_for_launcher` | MultiMC is downloading or waits for a click: a sign-in, a setup window, an update, a missing Java. Look at its window |
+| `client_launch` answers `not_taken` | On a Mac, MultiMC is open already. Quit it with Cmd+Q, then call again. Closing its window may not be enough |
 | `image_too_large` | The screenshot is too big to send. Make the game window smaller |
 | `client_moved` | The game changed servers during the call. Wait until it has arrived, then call again |
 | The game does not answer, again and again | Restart the game |
