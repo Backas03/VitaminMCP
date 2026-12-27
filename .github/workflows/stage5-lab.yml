@@ -36,35 +36,6 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  integrity:
-    name: Find a way to medium integrity on Windows
-    needs: jar
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - uses: actions/download-artifact@v5
-        with:
-          name: lab-mcp-server
-          path: jars
-
-      - name: Try each way and say what it gave
-        shell: pwsh
-        run: ./client/ci/launch/medium.ps1 -Jar jars/mcp-server.jar
-
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: integrity
-          path: integrity.txt
-          if-no-files-found: warn
-
   stand-in:
     name: Stand-in launcher on ${{ matrix.os }}
     needs: jar

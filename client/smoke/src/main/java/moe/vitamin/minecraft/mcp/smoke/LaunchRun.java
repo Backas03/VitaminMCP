@@ -59,7 +59,7 @@ final class LaunchRun {
     }
 
     private static final String RAISED = "the runner has high integrity and the launcher refuses to start anything "
-            + "there; stage5-lab.yml has to show a way to medium integrity first";
+            + "there, and this run was given no way to medium integrity";
 
     private final Spec spec;
     private final Servers servers;
