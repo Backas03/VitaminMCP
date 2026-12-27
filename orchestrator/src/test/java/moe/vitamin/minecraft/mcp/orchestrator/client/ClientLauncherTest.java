@@ -508,6 +508,7 @@ class ClientLauncherTest {
 
         process.destroyForcibly();
         gone(process);
+        assertEquals("The game was closed. MultiMC stays open.", launcher.status().message());
         assertEquals(Phase.WAITING_FOR_LAUNCHER, beginWhenFree(launcher).phase());
     }
 
@@ -516,7 +517,8 @@ class ClientLauncherTest {
         ClientLauncher launcher = launcher(() -> true, this::ask, (game, patience) -> false, QUICK);
         launcher.begin(request("a", false, (player, name) -> true));
         Game game = game(asked());
-        game.introduce(javaProcess());
+        Process process = javaProcess();
+        game.introduce(process);
         assertEquals(new LifelineLine.Refused("player_online"), game.hear());
 
         Status stopped = launcher.stop();
@@ -525,6 +527,15 @@ class ClientLauncherTest {
         for (String message : List.of(stopped.message(), stopped.failure().orElseThrow().getMessage())) {
             assertTrue(message.contains("may still be open"), message);
             assertFalse(message.contains("was closed"), message);
+        }
+
+        process.destroyForcibly();
+        gone(process);
+        Status later = launcher.status();
+        assertEquals(LaunchError.PLAYER_ONLINE, later.failure().orElseThrow().error());
+        for (String message : List.of(later.message(), later.failure().orElseThrow().getMessage())) {
+            assertTrue(message.contains("Some Player"), message);
+            assertFalse(message.contains("may still be open"), message);
         }
     }
 
@@ -588,9 +599,7 @@ class ClientLauncherTest {
 
     @Test
     void aCrowdOfSilentConnectionsTakesFewThreadsAndKeepsNoGameOut() throws Exception {
-        Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
-                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending());
-        ClientLauncher launcher = launcher(limits);
+        ClientLauncher launcher = launcher(Limits.USUAL);
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket ticket = asked();
         for (int i = 0; i < 30; i++) {
@@ -602,11 +611,83 @@ class ClientLauncherTest {
                     .filter(thread -> thread.getName().equals("client-launch-lifeline")).count());
             Thread.sleep(20);
         }
-        assertTrue(most > 0 && most <= 8, most + " threads");
+        assertTrue(most > 0 && most < 16, most + " threads");
 
+        CompletableFuture<Integer> crowd = CompletableFuture.supplyAsync(() -> connectAgainAndAgain(ticket));
+        Process process = javaProcess();
+        long begun = System.nanoTime();
         Game game = game(ticket);
-        game.introduce(javaProcess());
+        game.introduce(process);
         assertEquals(new LifelineLine.Start(), game.hear());
+        Duration took = Duration.ofNanos(System.nanoTime() - begun);
+
+        assertTrue(took.compareTo(Duration.ofSeconds(5)) < 0, took.toString());
+        process.destroyForcibly();
+        assertTrue(crowd.get(60, TimeUnit.SECONDS) > 0);
+    }
+
+    private static int connectAgainAndAgain(LaunchTicket ticket) {
+        List<Game> crowd = new ArrayList<>();
+        try {
+            while (true) {
+                crowd.add(new Game(ticket));
+                Thread.sleep(50);
+            }
+        } catch (IOException closed) {
+            crowd.forEach(silent -> assertDoesNotThrow(silent::close));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return crowd.size();
+    }
+
+    private FileChannel lock() throws IOException {
+        return FileChannel.open(stage.root.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+
+    private Launch launch(ServerSocket door, LaunchTicket ticket, FileChannel lock, ClientLauncher.Ending ending)
+            throws Exception {
+        Launch launch = new Launch(request("a", false, NOBODY), MultiMc.find(stage.executable.toString(), null),
+                OwnInstance.prepare(stage.instances, "1.21.8"), Optional.empty(), ticket, door, lock,
+                this::ask, ending, QUICK);
+        opened.add(launch::stop);
+        launch.begin();
+        assertFalse(asks.poll(SOON.toSeconds(), TimeUnit.SECONDS).isEmpty());
+        return launch;
+    }
+
+    @Test
+    void aGameThatNamesItselfWhileItIsStoppedIsEndedAndToldAsWell() throws Exception {
+        ServerSocket door = new ServerSocket(0, 5, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
+        LaunchTicket ticket = LaunchTicket.create(door.getLocalPort(), 25565, false, stage.home);
+        FileChannel lock = lock();
+        BlockingQueue<Long> ended = new LinkedBlockingQueue<>();
+        Launch launch = launch(door, ticket, lock, (game, patience) -> {
+            ended.add(game.pid());
+            return false;
+        });
+        Game game = game(ticket);
+        game.say(new LifelineLine.GameSecret(ticket.gameSecret()));
+        game.hear();
+        Process process = javaProcess();
+
+        Status stopped;
+        synchronized (launch) {
+            game.say(told(process));
+            Thread.sleep(1000);
+            stopped = launch.stop();
+        }
+
+        assertTrue(stopped.message().contains("may still be open"), stopped.message());
+        assertEquals(List.of(process.pid()), List.copyOf(ended));
+        assertTrue(lock.isOpen());
+        process.destroyForcibly();
+        gone(process);
+        long until = System.nanoTime() + SOON.toNanos();
+        while (lock.isOpen() && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertFalse(lock.isOpen());
     }
 
     @Test
@@ -624,14 +705,7 @@ class ClientLauncherTest {
             }
         };
         LaunchTicket ticket = LaunchTicket.create(door.getLocalPort(), 25565, false, stage.home);
-        FileChannel lock = FileChannel.open(stage.root.resolve("lock"),
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        Launch launch = new Launch(request("a", false, NOBODY), MultiMc.find(stage.executable.toString(), null),
-                OwnInstance.prepare(stage.instances, "1.21.8"), Optional.empty(), ticket, door, lock,
-                this::ask, GameProcess::end, QUICK);
-        opened.add(launch::stop);
-        launch.begin();
-        asks.poll(SOON.toSeconds(), TimeUnit.SECONDS);
+        launch(door, ticket, lock(), GameProcess::end);
         Thread.sleep(300);
 
         Game game = game(ticket);
@@ -687,6 +761,30 @@ class ClientLauncherTest {
             assertEquals(new LifelineLine.Refused("launch_failed"), answer);
             failure(launcher, LaunchError.LAUNCH_FAILED);
             gone(process);
+            launcher.stop();
+            assertEquals(Optional.empty(), PersonStop.last());
+        }
+    }
+
+    @Test
+    void aModThatGivesUpIsToldAsThat() throws Exception {
+        for (boolean named : new boolean[] {true, false}) {
+            ClientLauncher launcher = launcher(QUICK);
+            launcher.begin(request("a", false, NOBODY));
+            LaunchTicket ticket = asked();
+            Game game = game(ticket);
+            if (named) {
+                game.introduce(javaProcess());
+                assertEquals(new LifelineLine.Start(), game.hear());
+            } else {
+                game.say(new LifelineLine.GameSecret(ticket.gameSecret()));
+                game.hear();
+            }
+            game.say(new LifelineLine.Refused("mod_failed"));
+
+            String message = failure(launcher, LaunchError.LAUNCH_FAILED).getMessage();
+            assertTrue(message.contains("gave up") && message.contains("mod_failed"), message);
+            assertFalse(message.contains("versions"), message);
             launcher.stop();
             assertEquals(Optional.empty(), PersonStop.last());
         }

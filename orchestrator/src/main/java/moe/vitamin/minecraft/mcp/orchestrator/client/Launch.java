@@ -8,12 +8,15 @@ import java.net.SocketException;
 import java.nio.channels.FileChannel;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
 import moe.vitamin.minecraft.mcp.contract.client.LifelineLine;
@@ -46,17 +49,19 @@ final class Launch {
     private final Ending ending;
     private final Limits limits;
     private final Semaphore places = new Semaphore(CONNECTIONS_AT_ONCE);
+    private final Queue<Socket> strangers = new ArrayDeque<>();
     private final long begun = System.nanoTime();
 
     private Phase phase = Phase.WAITING_FOR_LAUNCHER;
     private LaunchException failure;
     private boolean settled;
-    private boolean stillOpen;
+    private ProcessHandle stuck;
     private boolean over;
     private boolean endedByPerson;
     private long personStopUntil;
     private Instant asked;
     private Socket lifeline;
+    private boolean talking;
     private ProcessHandle game;
     private Player player;
     private UUID instanceId;
@@ -100,7 +105,7 @@ final class Launch {
     }
 
     synchronized boolean isStillOpen() {
-        return stillOpen;
+        return stuck != null && stuck.isAlive();
     }
 
     synchronized Duration personStopLeft() {
@@ -126,14 +131,14 @@ final class Launch {
 
     synchronized Status status() {
         return new Status(phase, elapsed(), message(), ticket.control(), controlRefusedBy,
-                Optional.ofNullable(player), Optional.ofNullable(instanceId), Optional.ofNullable(failure));
+                Optional.ofNullable(player), Optional.ofNullable(instanceId), Optional.ofNullable(toldFailure()));
     }
 
     Status stop() {
         if (finish(Phase.STOPPED, null)) {
             release();
         }
-        awaitRelease();
+        waitUntil(() -> settled);
         return answer();
     }
 
@@ -186,15 +191,28 @@ final class Launch {
 
     private void listen() {
         while (!door.isClosed()) {
-            places.acquireUninterruptibly();
             try {
                 Socket visitor = door.accept();
+                makePlaceFor(visitor);
                 run("client-launch-lifeline", () -> serve(visitor));
             } catch (IOException failed) {
-                places.release();
                 rest();
             }
         }
+    }
+
+    private void makePlaceFor(Socket visitor) {
+        synchronized (this) {
+            if (strangers.size() == CONNECTIONS_AT_ONCE) {
+                ClientLauncher.discard(strangers.poll());
+            }
+            strangers.add(visitor);
+        }
+        places.acquireUninterruptibly();
+    }
+
+    private synchronized void forget(Socket visitor) {
+        strangers.remove(visitor);
     }
 
     private void rest() {
@@ -209,7 +227,11 @@ final class Launch {
         try {
             visitor.setTcpNoDelay(true);
             if (receive(visitor) instanceof LifelineLine.GameSecret offered && takes(offered, visitor)) {
-                talk(visitor);
+                try {
+                    talk(visitor);
+                } finally {
+                    stopTalking();
+                }
             }
         } catch (LaunchException refused) {
             refuse(visitor, refused);
@@ -221,6 +243,7 @@ final class Launch {
             }
         } finally {
             ClientLauncher.discard(visitor);
+            forget(visitor);
             places.release();
         }
     }
@@ -230,15 +253,23 @@ final class Launch {
             return false;
         }
         lifeline = visitor;
+        talking = true;
+        strangers.remove(visitor);
         ClientLauncher.discard(door);
         notifyAll();
         return true;
     }
 
+    private synchronized void stopTalking() {
+        talking = false;
+        notifyAll();
+    }
+
     private void talk(Socket visitor) throws IOException, LaunchException {
         new LifelineLine.ServerSecret(ticket.serverSecret()).write(visitor.getOutputStream());
-        if (!(receive(visitor) instanceof LifelineLine.Game told)) {
-            throw unexpected();
+        LifelineLine first = receive(visitor);
+        if (!(first instanceof LifelineLine.Game told)) {
+            throw instead(first);
         }
         if (!meet(told)) {
             return;
@@ -251,7 +282,7 @@ final class Launch {
             switch (LifelineLine.read(visitor.getInputStream())) {
                 case LifelineLine.Joining line -> letJoin(visitor, told);
                 case LifelineLine.Instance line -> announce(line);
-                default -> throw unexpected();
+                case LifelineLine line -> throw instead(line);
             }
         }
     }
@@ -269,16 +300,14 @@ final class Launch {
                 LaunchError.LAUNCH_FAILED, "The program that answered is not a game that was started for this call, so it "
                         + "was refused. Tell the person."));
         synchronized (this) {
+            game = process;
+            player = new Player(told.player(), told.name());
             if (!hasEnded()) {
-                game = process;
-                player = new Player(told.player(), told.name());
                 phase = Phase.STARTING;
-                changed();
-                return true;
             }
+            changed();
+            return !hasEnded();
         }
-        ending.end(process, limits.ending());
-        return false;
     }
 
     private synchronized void announce(LifelineLine.Instance line) throws LaunchException {
@@ -385,6 +414,7 @@ final class Launch {
         ProcessHandle started;
         synchronized (this) {
             ClientLauncher.discard(lifeline);
+            waitUntil(() -> !talking || game != null);
             started = game;
         }
         ClientLauncher.discard(door);
@@ -400,17 +430,14 @@ final class Launch {
             if (gone) {
                 free();
             } else {
-                keep();
+                keep(started);
                 started.onExit().thenRun(this::free);
             }
         }
     }
 
-    private synchronized void keep() {
-        if (failure != null) {
-            failure = new LaunchException(failure.error(), failure.getMessage() + " " + STILL_OPEN, failure);
-        }
-        stillOpen = true;
+    private synchronized void keep(ProcessHandle started) {
+        stuck = started;
         settled = true;
         changed();
     }
@@ -418,16 +445,15 @@ final class Launch {
     private void free() {
         ClientLauncher.discard(lock);
         synchronized (this) {
-            stillOpen = false;
             settled = true;
             over = true;
             notifyAll();
         }
     }
 
-    private synchronized void awaitRelease() {
+    private synchronized void waitUntil(BooleanSupplier reached) {
         boolean interrupted = false;
-        while (!settled) {
+        while (!reached.getAsBoolean()) {
             try {
                 wait();
             } catch (InterruptedException later) {
@@ -497,12 +523,18 @@ final class Launch {
             case STARTING -> "The game is starting.";
             case JOINING -> "The game is joining the server.";
             case STOPPED -> afterStop();
-            case FAILED -> failure.getMessage();
+            case FAILED -> toldFailure().getMessage();
         };
     }
 
+    private LaunchException toldFailure() {
+        return failure == null || !isStillOpen()
+                ? failure
+                : new LaunchException(failure.error(), failure.getMessage() + " " + STILL_OPEN, failure);
+    }
+
     private String afterStop() {
-        if (stillOpen) {
+        if (isStillOpen()) {
             return STILL_OPEN;
         }
         if (player == null) {
@@ -527,6 +559,14 @@ final class Launch {
 
     private static String spoken(Duration limit) {
         return limit.toMinutes() + " minutes";
+    }
+
+    private static LaunchException instead(LifelineLine line) {
+        return line instanceof LifelineLine.Refused refused
+                ? new LaunchException(LaunchError.LAUNCH_FAILED, "The VitaminMCP mod in the game could not do its work and "
+                        + "gave up (" + refused.reason() + "), so that game was turned away. The log of the game in MultiMC "
+                        + "says why. Tell the person.")
+                : unexpected();
     }
 
     private static LaunchException unexpected() {
