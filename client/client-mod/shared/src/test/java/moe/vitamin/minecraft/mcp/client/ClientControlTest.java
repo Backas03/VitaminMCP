@@ -276,6 +276,9 @@ class ClientControlTest {
                     Refusal off = control.barred(now, request);
                     assertEquals("control_disabled", off.code());
                     assertTrue(off.getMessage().contains("VITAMINMCP_CLIENT_CONTROL"), off.getMessage());
+                    assertTrue(off.getMessage().contains("counts from the next game"), off.getMessage());
+                    assertTrue(off.getMessage().contains(config.toAbsolutePath().normalize() + ", is also looked at"),
+                            off.getMessage());
                 } else {
                     assertFalse(Files.exists(PersonStop.file()));
                 }

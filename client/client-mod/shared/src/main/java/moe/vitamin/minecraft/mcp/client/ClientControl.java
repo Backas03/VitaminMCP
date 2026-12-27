@@ -492,10 +492,12 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 launched == null
                         ? "Control is off in this game. Only the person at the game may turn it on, with control=true in "
                                 + configFile + ". Ask them, and do not change it yourself."
-                        : "Control is off in this game, which VitaminMCP started. It is on only when the person starts "
-                                + "VitaminMCP with VITAMINMCP_CLIENT_CONTROL=true and no VitaminMCP instance has "
-                                + "control=false in its " + ModConfig.FILE_NAME + ". Ask them, and do not change it "
-                                + "yourself.");
+                        : "Control is off in this game, which VitaminMCP started. VitaminMCP decides this when it starts "
+                                + "a game: the person must have started VitaminMCP with VITAMINMCP_CLIENT_CONTROL=true, "
+                                + "and no VitaminMCP instance may have control=false in its " + ModConfig.FILE_NAME
+                                + ". A change counts from the next game that it starts; only the file of this game, "
+                                + configFile + ", is also looked at while the game runs. Ask the person, and do not "
+                                + "change it yourself.");
     }
 
     static Refusal elsewhere(Place now, ActRequest request) {
