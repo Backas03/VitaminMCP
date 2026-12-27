@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchTicket;
@@ -30,6 +31,7 @@ final class Launch {
     static final String STILL_OPEN = "The process of the game did not go away, not even by force, so the game may still be "
             + "open. Ask the person to close it. No other game is started before that.";
 
+    private static final int CONNECTIONS_AT_ONCE = 8;
     private static final String CLOSE_WINDOWS = " If a login window of MultiMC or a game without VitaminMCP is open, "
             + "ask the person to close it before you call again.";
 
@@ -43,6 +45,7 @@ final class Launch {
     private final Starter starter;
     private final Ending ending;
     private final Limits limits;
+    private final Semaphore places = new Semaphore(CONNECTIONS_AT_ONCE);
     private final long begun = System.nanoTime();
 
     private Phase phase = Phase.WAITING_FOR_LAUNCHER;
@@ -182,13 +185,23 @@ final class Launch {
     }
 
     private void listen() {
-        try {
-            while (true) {
+        while (!door.isClosed()) {
+            places.acquireUninterruptibly();
+            try {
                 Socket visitor = door.accept();
                 run("client-launch-lifeline", () -> serve(visitor));
+            } catch (IOException failed) {
+                places.release();
+                rest();
             }
-        } catch (IOException closed) {
-            ClientLauncher.discard(door);
+        }
+    }
+
+    private void rest() {
+        try {
+            pause(limits.poll());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -208,6 +221,7 @@ final class Launch {
             }
         } finally {
             ClientLauncher.discard(visitor);
+            places.release();
         }
     }
 

@@ -13,11 +13,15 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.ConnectException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
@@ -580,6 +584,60 @@ class ClientLauncherTest {
         assertTrue(begun.message().contains(left), begun.message());
         assertFalse(begun.message().contains("notes"), begun.message());
         assertTrue(Files.exists(stage.instances.resolve(left)));
+    }
+
+    @Test
+    void aCrowdOfSilentConnectionsTakesFewThreadsAndKeepsNoGameOut() throws Exception {
+        Limits limits = new Limits(QUICK.notice(), QUICK.poll(), QUICK.person(), QUICK.launcher(), QUICK.connection(),
+                Duration.ofSeconds(1), QUICK.playerCheck(), QUICK.ending());
+        ClientLauncher launcher = launcher(limits);
+        launcher.begin(request("a", false, NOBODY));
+        LaunchTicket ticket = asked();
+        for (int i = 0; i < 30; i++) {
+            game(ticket);
+        }
+        long most = 0;
+        for (int i = 0; i < 20; i++) {
+            most = Math.max(most, Thread.getAllStackTraces().keySet().stream()
+                    .filter(thread -> thread.getName().equals("client-launch-lifeline")).count());
+            Thread.sleep(20);
+        }
+        assertTrue(most > 0 && most <= 8, most + " threads");
+
+        Game game = game(ticket);
+        game.introduce(javaProcess());
+        assertEquals(new LifelineLine.Start(), game.hear());
+    }
+
+    @Test
+    void oneFailedAcceptDoesNotCloseTheDoor() throws Exception {
+        ServerSocket door = new ServerSocket(0, 5, InetAddress.getByAddress(new byte[] {127, 0, 0, 1})) {
+            private boolean failed;
+
+            @Override
+            public Socket accept() throws IOException {
+                if (!failed) {
+                    failed = true;
+                    throw new SocketException("No buffer space available");
+                }
+                return super.accept();
+            }
+        };
+        LaunchTicket ticket = LaunchTicket.create(door.getLocalPort(), 25565, false, stage.home);
+        FileChannel lock = FileChannel.open(stage.root.resolve("lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        Launch launch = new Launch(request("a", false, NOBODY), MultiMc.find(stage.executable.toString(), null),
+                OwnInstance.prepare(stage.instances, "1.21.8"), Optional.empty(), ticket, door, lock,
+                this::ask, GameProcess::end, QUICK);
+        opened.add(launch::stop);
+        launch.begin();
+        asks.poll(SOON.toSeconds(), TimeUnit.SECONDS);
+        Thread.sleep(300);
+
+        Game game = game(ticket);
+        game.introduce(javaProcess());
+
+        assertEquals(new LifelineLine.Start(), game.hear());
     }
 
     @Test
