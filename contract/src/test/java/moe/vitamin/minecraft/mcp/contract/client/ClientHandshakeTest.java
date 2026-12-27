@@ -53,6 +53,18 @@ class ClientHandshakeTest {
     }
 
     @Test
+    void canBeLeftUnderAnotherHome() throws IOException {
+        Path other = home.resolve("other");
+
+        HANDSHAKE.writeUnder(other);
+
+        assertEquals(List.of(), ClientHandshake.readAll());
+        assertEquals(true, Files.isRegularFile(other.resolve("clients").resolve(ID + ".properties")));
+        ClientHandshake.removeUnder(other, ID);
+        assertFalse(Files.exists(other.resolve("clients").resolve(ID + ".properties")));
+    }
+
+    @Test
     void livesBesideTheAgentsAndGoesAwayWhenRemoved() throws IOException {
         HANDSHAKE.write();
         assertEquals(home.resolve(".vitaminmcp").resolve("clients"), ClientHandshake.directory());
