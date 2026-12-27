@@ -49,10 +49,10 @@ final class LaunchTools implements AutoCloseable {
     private static final String THEIR_OWN_GAME = " The person can also start their own game and "
             + "join the server themselves; client_inspect works with that game.";
 
-    record Limits(Duration answer, Duration whole, Duration poll) {
+    record Limits(Duration answer, Duration whole, Duration poll, Duration arrival) {
 
-        static final Limits USUAL = new Limits(
-                Duration.ofSeconds(25), Duration.ofSeconds(45), Duration.ofMillis(250));
+        static final Limits USUAL = new Limits(Duration.ofSeconds(25), Duration.ofSeconds(45),
+                Duration.ofMillis(250), Duration.ofSeconds(60));
     }
 
     private record Game(String session, String host, int port, int mcpPort, boolean verified) {
@@ -78,6 +78,9 @@ final class LaunchTools implements AutoCloseable {
 
     private Game game;
     private String told = STOPPED;
+    private long toldSince;
+    private ClientHello strayed;
+    private long strayedSince;
 
     LaunchTools(ClientLauncher launcher, ModJars jars, boolean control, boolean display,
             Limits limits) {
@@ -128,9 +131,10 @@ final class LaunchTools implements AutoCloseable {
                 + "until 'status' is 'ready', which comes with the first screenshot. "
                 + "waiting_for_launcher: MultiMC was asked and has not started the game yet; pass "
                 + "on to the person what 'message' asks of them. starting and joining: go on "
-                + "calling. not_on_server: the game is open but not on that server; it never "
-                + "joins again by itself. stopped: nothing is waited for any more; 'message' says "
-                + "whether a game may still be open. "
+                + "calling, and pass on what 'message' asks too. not_on_server: the game is open "
+                + "but not on that server; it never joins again by itself. stopped: "
+                + "nothing is waited for any more; 'message' says whether a game may still be "
+                + "open. "
                 + "The game uses the default account of MultiMC, which cannot be chosen here. It "
                 + "joins only a server that runs on this computer now and whose agent is not "
                 + "read-only, and it is turned away while that player is on the server. One game "
@@ -316,12 +320,14 @@ final class LaunchTools implements AutoCloseable {
             if (now.phase() == ClientLauncher.Phase.FAILED) {
                 throw failed(now, call);
             }
-            Seen seen = seen(now, sessions, clients, last);
+            Seen seen = seen(now, sessions, clients);
             if (last || !seen.status().equals(told) || !PASSING.contains(seen.status())) {
-                if (!call.cancelled()) {
+                ToolResult result = described(now, seen, sessions, clients, from);
+                if (!call.cancelled() && !seen.status().equals(told)) {
                     told = seen.status();
+                    toldSince = System.nanoTime();
                 }
-                return described(now, seen, sessions, clients, from);
+                return result;
             }
             try {
                 launcher.await(shorter(limits.poll(), Duration.ofNanos(until - System.nanoTime())));
@@ -337,23 +343,33 @@ final class LaunchTools implements AutoCloseable {
     }
 
     private Seen seen(ClientLauncher.Status now, Map<String, Session> sessions,
-            ClientTools clients, boolean last) {
+            ClientTools clients) {
         return switch (now.phase()) {
             case WAITING_FOR_LAUNCHER -> new Seen(WAITING, now.message(), null, false);
-            case STARTING -> new Seen(STARTING, now.message(), null, false);
+            case STARTING -> onItsWay(STARTING, now);
             case JOINING -> now.instanceId()
-                    .map(id -> inGame(now, id, sessions, clients, last))
-                    .orElseGet(() -> joining(now));
+                    .map(id -> inGame(now, id, sessions, clients))
+                    .orElseGet(() -> onItsWay(JOINING, now));
             default -> new Seen(STOPPED, now.message(), null, false);
         };
     }
 
-    private static Seen joining(ClientLauncher.Status now) {
-        return new Seen(JOINING, now.message(), null, false);
+    private Seen onItsWay(String status, ClientLauncher.Status now) {
+        String message = now.message();
+        if (status.equals(told)) {
+            Duration taken = Duration.ofNanos(System.nanoTime() - toldSince);
+            message += " That has taken " + taken.toSeconds() + " seconds so far.";
+            if (taken.compareTo(limits.arrival()) >= 0) {
+                message += " Ask the person to look at the window of the game: it may still be "
+                        + "loading, wait for a click, or hang. If they want it closed, call "
+                        + "client_launch with stop:true.";
+            }
+        }
+        return new Seen(status, message, null, false);
     }
 
     private Seen inGame(ClientLauncher.Status now, UUID instanceId,
-            Map<String, Session> sessions, ClientTools clients, boolean last) {
+            Map<String, Session> sessions, ClientTools clients) {
         ClientTools.Own own = clients.own(instanceId.toString(), game.session(), sessions);
         if (own.pairedBy() != null) {
             return new Seen(READY, "The game is on the server.", own.pairedBy(),
@@ -362,18 +378,35 @@ final class LaunchTools implements AutoCloseable {
         ClientHello hello = own.hello();
         if (hello != null
                 && (hello.in(ClientPhase.CONNECTING) || hello.in(ClientPhase.CONFIGURATION))) {
-            return joining(now);
+            strayed = null;
+            return onItsWay(JOINING, now);
         }
         boolean disconnected = hello != null && hello.in(ClientPhase.DISCONNECTED);
         boolean wasThere = READY.equals(told) || NOT_ON_SERVER.equals(told);
-        if (disconnected || wasThere || last && JOINING.equals(told)) {
+        if (disconnected || wasThere || neverSetOut(own)) {
             return new Seen(NOT_ON_SERVER, "The game is open, but " + own.why()
                     + " It does not join again by itself, because the person may have left on "
                     + "purpose. client_inspect with what='diagnostics' and client '" + instanceId
                     + "' may say why. To start over, ask the person first, then call "
                     + "client_launch with stop:true and once more without it.", null, false);
         }
-        return joining(now);
+        return onItsWay(JOINING, now);
+    }
+
+    private boolean neverSetOut(ClientTools.Own own) {
+        if (!own.known()) {
+            strayed = null;
+            return false;
+        }
+        long now = System.nanoTime();
+        ClientHello seen = own.hello();
+        if (strayed == null || strayed.visit() != seen.visit()
+                || !strayed.phase().equals(seen.phase())) {
+            strayed = seen;
+            strayedSince = now;
+        }
+        return JOINING.equals(told)
+                && Math.min(now - strayedSince, now - toldSince) >= limits.arrival().toNanos();
     }
 
     private ToolResult described(ClientLauncher.Status now, Seen seen,

@@ -639,7 +639,7 @@ final class ClientTools {
         };
     }
 
-    record Own(ClientHello hello, String pairedBy, String why) {
+    record Own(ClientHello hello, String pairedBy, String why, boolean known) {
     }
 
     String playingOn(String session, Map<String, Session> sessions) {
@@ -664,21 +664,22 @@ final class ClientTools {
                             "it has not left its address yet")), INSPECT_WAIT);
         } catch (ClientLink.ClientException e) {
             return new Own(null, null, "it does not say where it is ("
-                    + ClientReport.printable(e.code(), MAX_CODE_CHARS) + ").");
+                    + ClientReport.printable(e.code(), MAX_CODE_CHARS) + ").", false);
         }
         if (disallowed(hello)) {
-            return new Own(hello, null, "it is on a server its mod does not allow.");
+            return new Own(hello, null, "it is on a server its mod does not allow.", true);
         }
         if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
             return new Own(hello, null, "it is not in play on a server now (phase="
-                    + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").");
+                    + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").", true);
         }
         Map<String, String> failures = new LinkedHashMap<>();
         Session joined = sessions.get(session);
         String pairedBy = pair(hello, session, Map.of(session, joined), failures).pairedBy();
         return new Own(hello, pairedBy, pairedBy != null ? null : "the agent of session '"
                 + session + "' does not see its player '" + ClientReport.printable(
-                        hello.player().name(), MAX_NAME_CHARS) + "'." + notAsked(failures));
+                        hello.player().name(), MAX_NAME_CHARS) + "'." + notAsked(failures),
+                failures.isEmpty());
     }
 
     ToolResult pictureWithin(String client, String session, Map<String, Session> sessions,
