@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   MCP_SERVER_JAR, assetPath, ensureAsset, ensureJar,
 } from '../lib/jars.mjs';
-import { checkJava, findJava, mcpServerArgs } from '../lib/java.mjs';
+import {
+  checkJava, findJava, mcpServerArgs, serverEnvironment,
+} from '../lib/java.mjs';
 import { checkNode, findNode, runnerAssetName, viewerAssetName } from '../lib/node.mjs';
 import { runServiceAction, serviceAction } from '../lib/service.mjs';
 
@@ -58,6 +60,13 @@ Environment
   VITAMINMCP_RUNNER_JAR   use this runner path instead of selecting one automatically
   VITAMINMCP_NODE         Node executable for the source runner fallback
   VITAMINMCP_NODE_RUNNER  path to a bundled runner.mjs when Node is available
+
+  To let the tools start your own Minecraft client, not with --http
+  VITAMINMCP_CLIENT_LAUNCH         true switches the tool client_launch on
+  VITAMINMCP_CLIENT_LAUNCHER       full path of your MultiMC program
+  VITAMINMCP_CLIENT_LAUNCHER_DATA  folder with multimc.cfg, when it is not beside the program
+  VITAMINMCP_CLIENT_CONTROL        true also lets the tools press keys in that client
+  VITAMINMCP_CLIENT_MOD_JARS       folder with the client mod jars, instead of downloading them
 `;
 
 async function main() {
@@ -136,23 +145,8 @@ async function main() {
   }
 
   await runnerReady;
-  const env = serverEnvironment(runner, release, viewerAsset, node);
+  const env = serverEnvironment({ runner, release, viewerAsset, node });
   return await run(java, server, env, argv);
-}
-
-function serverEnvironment(runner, release, viewerAsset, node) {
-  const env = {
-    ...process.env,
-    VITAMINMCP_RUNNER_JAR: runner,
-    VITAMINMCP_NODE: node,
-    VITAMINMCP_VERSION: release,
-    VITAMINMCP_VIEWER_ASSET: viewerAsset,
-  };
-  // The loader imports the pinned archive only when the Node runner receives bot_view(world).
-  if (!env.VITAMINMCP_VIEWER_PATH) {
-    env.VITAMINMCP_VIEWER_PATH = path.join(HERE, '..', 'lib', 'viewer-loader.mjs');
-  }
-  return env;
 }
 
 /** Runs the server jar, and lives exactly as long as it does. */

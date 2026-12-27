@@ -17,6 +17,8 @@ export const MCP_SERVER_JAR = 'mcp-server.jar';
 /** The optional viewer archive fetched only when a world view is requested. */
 export const VIEWER_ASSET = 'bot-runner-viewer-win-x64.tgz';
 
+export const CHECKSUMS = path.join(HERE, '..', 'checksums.json');
+
 let checksumsPromise;
 let manifestPromise;
 
@@ -35,7 +37,7 @@ const REPORT = 'https://github.com/Backas03/VitaminMCP/issues';
  */
 async function checksums(version) {
   checksumsPromise ??= fs
-    .readFile(path.join(HERE, '..', 'checksums.json'), 'utf8')
+    .readFile(CHECKSUMS, 'utf8')
     .then(JSON.parse)
     .catch((cause) => {
       throw new Error(
@@ -58,7 +60,7 @@ async function checksums(version) {
 
 async function assetChecksums(version) {
   manifestPromise ??= fs
-    .readFile(path.join(HERE, '..', 'checksums.json'), 'utf8')
+    .readFile(CHECKSUMS, 'utf8')
     .then(JSON.parse);
   const stamped = await manifestPromise;
   if (stamped.version !== version) {
