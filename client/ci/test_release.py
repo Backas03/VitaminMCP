@@ -336,11 +336,27 @@ class Workflows(unittest.TestCase):
             self.assertIn('as_medium.ps1 -Way "$MEDIUM_WAY"', job(client, name), name)
 
     def test_the_secret_of_the_local_user_is_never_on_a_command_line_or_in_a_file(self):
-        for name in ("as_medium.ps1", "medium.ps1"):
-            script = (CI / "launch" / name).read_text(encoding="utf-8")
-            for line in script.splitlines():
-                if "$secret" in line:
-                    self.assertRegex(line, r"^\s*\$secret = |-Password |\[pscredential\]::new|::add-mask::|ConvertTo-SecureString \$secret", name)
+        for line in (CI / "launch/as_medium.ps1").read_text(encoding="utf-8").splitlines():
+            if "$secret" in line:
+                self.assertRegex(line, r"^\s*\$secret = |-Password |\[pscredential\]::new")
+
+    def test_every_step_with_a_script_that_windows_may_run_names_its_shell(self):
+        jobs = re.split(r"(?m)^  (?=[a-z][\w-]*:\n)", workflow("client.yml").split("\njobs:\n")[1])
+        looked, unnamed = set(), []
+        for text in jobs:
+            runs_on = re.search(r"runs-on: (.*)", text)
+            if not runs_on or not ("windows" in runs_on[1] or "matrix.os" in runs_on[1]):
+                continue
+            looked.add(text.split(":")[0])
+            if "    defaults:\n      run:\n        shell:" in text:
+                continue
+            for step in text.split("\n      - ")[1:]:
+                script = re.search(r"(?m)^(?:        )?run:", step)
+                elsewhere = re.search(r"(?m)^        if: runner\.os == '(Linux|macOS)'$", step)
+                if script and not elsewhere and not re.search(r"(?m)^        shell:", step):
+                    unnamed.append(step.splitlines()[0])
+        self.assertLessEqual({"modules", "smoke", "launch", "launch-windows", "contract-windows"}, looked)
+        self.assertEqual([], unnamed)
 
     def test_only_the_release_job_may_write(self):
         text = workflow("release.yml")

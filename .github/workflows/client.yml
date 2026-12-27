@@ -784,6 +784,7 @@ jobs:
 
       - name: Download the pinned Velocity proxy
         if: matrix.check == 'pairing'
+        shell: bash
         env:
           VELOCITY_FILE: velocity-3.5.1-615.jar
           VELOCITY_SHA256: b4e3164df5377346854dc6cb9e6a78022b1946ff69e89676313f5f6f1c6f0fb3
@@ -1022,6 +1023,7 @@ jobs:
 
       - name: Pack the npm package as it is published
         if: matrix.check == 'launch-ends' && (runner.os != 'Windows' || env.MEDIUM_WAY != '')
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/npm-package"
