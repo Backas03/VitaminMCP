@@ -149,6 +149,19 @@ jobs:
             21
             25
 
+      - name: Restore the libraries that most versions share
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/fabric-loom/*
+            !~/.gradle/caches/fabric-loom/assets
+            ~/.gradle/wrapper
+          key: game-mod-${{ runner.os }}-${{ runner.arch }}-1.21.8-${{ hashFiles('client/**/*.gradle.kts', 'client/**/gradle.properties', 'client/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            game-mod-${{ runner.os }}-${{ runner.arch }}-1.21.8-
+            game-${{ runner.os }}-${{ runner.arch }}-1.21.8-
+
       - name: Build the mod jars as the release does
         working-directory: client/client-mod
         run: |
@@ -523,6 +536,7 @@ jobs:
           restore-keys: |
             game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
 
       - name: Download everything the mod tests need and compile them
         working-directory: client/client-mod
@@ -675,6 +689,8 @@ jobs:
           restore-keys: |
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
+            game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
 
       - name: Download the game and its libraries
         shell: bash
