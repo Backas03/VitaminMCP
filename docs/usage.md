@@ -732,6 +732,7 @@ that ends in `ready` also takes the first screenshot, and can take up to 45 seco
 | `starting` | the game is loading | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `joining` | the game is on its way to the server | Call again. After 60 seconds `message` asks for a person to look at the game window |
 | `ready` | the server's agent sees the player. The first screenshot is in the answer | Go on with `client_inspect` |
+| `not_confirmed` | the game or the server's agent did not answer in time; that does not mean the game left | Call again |
 | `not_on_server` | the game is open, but not on that server: it was refused, kicked, or the person left, or for 60 seconds it was not on its way there | It does not join again by itself. `client_inspect` with `what: "diagnostics"` may say why. Ask the person, then call with `stop: true` and start again |
 | `stopped` | nothing is waited for any more | `message` says whether a game may still be open. Call again to start another one |
 
