@@ -540,24 +540,44 @@ and the screenshots in `~/.vitaminmcp/shots/` can be deleted as well.
 
 ## Installing from the jars instead
 
-`npx` is a convenience, not a requirement. **Two artifacts**, plus the optional platform runner
-assets,
-are attached to every
-[release](https://github.com/Backas03/VitaminMCP/releases/latest), and **each goes
-somewhere different:**
+`npx` is a convenience, not a requirement. The files are attached to every
+[release](https://github.com/Backas03/VitaminMCP/releases/latest), and **each goes somewhere
+different:**
 
 | File | Where | What |
 |---|---|---|
 | `VitaminMCP.jar` | the server's `plugins/` | the agent — an ordinary Bukkit/Paper plugin |
 | `mcp-server.jar` | anywhere (remember the path) | your MCP client launches it |
-| `runner.mjs` or a platform `bot-runner-*` asset | beside `mcp-server.jar` | `mcp-server` launches it as a child process |
+| the one `bot-runner-*` for your system | beside `mcp-server.jar` | `mcp-server` launches it as a child process, to run the bots |
 | `vitaminmcp-client-mod-<minecraft version>.jar` | the `mods/` folder of your game | optional: the mod from [step 5](#5-attach-to-your-own-minecraft-client-if-you-want-screenshots) |
 
-To build them yourself instead:
+You need only one runner. Keep its name, and put no second one there:
+
+| Your system | Runner |
+|---|---|
+| Windows x64 | `bot-runner-win-x64.exe` |
+| Linux x64 | `bot-runner-linux-x64` |
+| Linux arm64 | `bot-runner-linux-arm64` |
+| macOS, Intel | `bot-runner-darwin-x64` |
+| macOS, Apple Silicon | `bot-runner-darwin-arm64` |
+
+**On Linux and macOS, make the runner executable** after the download, in the folder it is in and with the
+name of yours. Without that, bots fail with `Permission denied`:
+
+```bash
+chmod +x bot-runner-linux-x64
+```
+
+To build the two jars yourself instead:
 
 ```bash
 ./gradlew dist
 ```
+
+They are in `build/dist/` then. This builds no runner. Put the one from the release beside
+`mcp-server.jar`, or use the Node runner of the source: run `npm ci` in `bot/bot-runner-node/`, and set
+`VITAMINMCP_RUNNER_JAR` to the full path of the `runner.mjs` there. It needs the other files in that folder,
+so do not copy it out.
 
 Either way, point the client at the jar rather than at the package — same registration as step 1,
 different command:
