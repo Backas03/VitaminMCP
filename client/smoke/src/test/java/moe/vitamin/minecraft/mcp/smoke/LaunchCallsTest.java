@@ -130,6 +130,24 @@ class LaunchCallsTest {
     }
 
     @Test
+    void knowsTheStallByTheNameThatHoldsInEvery121Version() {
+        String hidden = STALL.replace("ServerboundKeepAlivePacket", "net.minecraft.class_2827");
+        leftTheServer(hidden);
+        answers("stopped", "ready");
+
+        assertEquals("ready", stalling.until("ready", Duration.ofMinutes(1)).status());
+        assertEquals(List.of(hidden), started);
+    }
+
+    @Test
+    void anotherPacketInTheSameGapIsNotTheStall() {
+        leftTheServer(STALL.replace("ServerboundKeepAlivePacket", "net.minecraft.class_28271"));
+
+        assertThrows(SmokeException.class, () -> stalling.until("ready", Duration.ofMinutes(1)));
+        assertEquals(List.of(), started);
+    }
+
+    @Test
     void failsAtTheStallASecondTimeAlsoInAnotherSession() {
         leftTheServer(STALL);
         answers("stopped", "ready");

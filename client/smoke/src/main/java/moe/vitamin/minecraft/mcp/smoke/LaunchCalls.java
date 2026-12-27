@@ -28,6 +28,8 @@ final class LaunchCalls {
 
     static final class Stall {
 
+        private static final Set<String> KEEP_ALIVE = Set.of("ServerboundKeepAlivePacket", "class_2827@");
+
         private final Consumer<String> told;
         private boolean met;
 
@@ -37,7 +39,7 @@ final class LaunchCalls {
 
         boolean startsAgain(String reason) {
             if (met || !reason.contains("Pipeline has no outbound protocol configured")
-                    || !reason.contains("ServerboundKeepAlivePacket")) {
+                    || KEEP_ALIVE.stream().noneMatch(reason::contains)) {
                 return false;
             }
             met = true;
