@@ -174,9 +174,9 @@ public final class VitaminMcpServer {
                 });
             }
         } finally {
-            tools.closeLaunch();
             waiting.values().stream().filter(Accepted::controlsClient)
                     .forEach(accepted -> accepted.call().cancel());
+            tools.closeLaunch();
             worker.close();
             close();
         }
@@ -279,8 +279,9 @@ public final class VitaminMcpServer {
     }
 
     void letGo() {
+        CompletableFuture<Void> released = stopControl();
         tools.closeLaunch();
-        stopControl().join();
+        released.join();
     }
 
     void close() {

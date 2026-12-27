@@ -48,6 +48,7 @@ class LaunchToolsTest {
     private static final int PATIENCE = 30;
     private static final int PORT = 25565;
     private static final String TOKEN = "agent-token";
+    private static final String JUMP = "{\"steps\":[{\"action\":\"jump\"}]}";
     private static final LaunchTools.Limits QUICK = new LaunchTools.Limits(
             Duration.ofMillis(700), Duration.ofSeconds(20), Duration.ofMillis(20));
     private static final LaunchTools.Limits PATIENT = new LaunchTools.Limits(
@@ -506,20 +507,17 @@ class LaunchToolsTest {
         try (PipedOutputStream typed = new PipedOutputStream()) {
             PipedInputStream input = new PipedInputStream(typed);
             running = CompletableFuture.runAsync(() -> run(input, answers));
-            typed.write((call(7, "client_launch", "{}") + "\n").getBytes(StandardCharsets.UTF_8));
-            typed.flush();
+            type(typed, 7, "client_launch", "{}");
             game = game();
             game.introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
             until(() -> answers.toString(StandardCharsets.UTF_8).contains("starting"));
             game.join();
-            typed.write((call(8, "client_launch", "{}") + "\n").getBytes(StandardCharsets.UTF_8));
-            typed.flush();
+            type(typed, 8, "client_launch", "{}");
             until(() -> answers.toString(StandardCharsets.UTF_8).contains("joining"));
             StandInMod mod = mod();
             mod.hello.put("phase", "connecting");
             game.announce(StandInMod.FIRST);
-            typed.write((call(9, "client_launch", "{}") + "\n").getBytes(StandardCharsets.UTF_8));
-            typed.flush();
+            type(typed, 9, "client_launch", "{}");
             until(() -> !mod.asked(ClientWire.HELLO).isEmpty());
         }
 
@@ -531,30 +529,65 @@ class LaunchToolsTest {
     }
 
     @Test
-    void theGameIsClosedBeforeTheControlsAreGivenBack() throws Exception {
+    void theControlsAreGivenBackWhileAGameStillTakesItsTimeToClose() throws Exception {
+        StandInMultiMc.Game game = slowGame();
+        StandInMod mod = actingMod();
+        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(
+                () -> server.handle(call(9, "client_act", JUMP)));
+        until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+
+        assertControlsDoNotWaitFor(game, mod, CompletableFuture.runAsync(server::letGo));
+        act.get(PATIENCE, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void aClosedServerGivesTheControlsBackInTheSameWay() throws Exception {
+        StandInMultiMc.Game game = slowGame();
+        StandInMod mod = actingMod();
+        CompletableFuture<Void> running;
+        try (PipedOutputStream typed = new PipedOutputStream()) {
+            PipedInputStream input = new PipedInputStream(typed);
+            running = CompletableFuture.runAsync(() -> run(input, new ByteArrayOutputStream()));
+            type(typed, 9, "client_act", JUMP);
+            until(() -> !mod.asked(ClientWire.ACT).isEmpty());
+        }
+
+        assertControlsDoNotWaitFor(game, mod, running);
+    }
+
+    private StandInMultiMc.Game slowGame() throws Exception {
         launch();
         StandInMultiMc.Game game = game()
                 .introduce(StandInAgent.PLAYER_UUID, StandInAgent.PLAYER).start();
+        multimc.mayEnd = new CountDownLatch(1);
+        return game;
+    }
+
+    private StandInMod actingMod() throws IOException {
         agent.online = true;
         StandInMod mod = mod();
         mod.hello.put("control", true);
         mod.actsUntilStopped = true;
-        CountDownLatch acting = new CountDownLatch(1);
-        mod.during = path -> {
-            if (ClientWire.ACT.equals(path)) {
-                acting.countDown();
-            }
-        };
-        CompletableFuture<JsonNode> act = CompletableFuture.supplyAsync(() -> server.handle(
-                call(9, "client_act", "{\"steps\":[{\"action\":\"jump\"}]}")));
-        assertTrue(acting.await(PATIENCE, TimeUnit.SECONDS));
+        return mod;
+    }
 
-        CompletableFuture<Void> ending = CompletableFuture.runAsync(server::letGo);
-        assertTrue(mod.released.tryAcquire(PATIENCE, TimeUnit.SECONDS));
+    private void assertControlsDoNotWaitFor(StandInMultiMc.Game game, StandInMod mod,
+            CompletableFuture<Void> ending) throws Exception {
+        assertThrows(IOException.class, game::hear);
+        assertTrue(mod.released.tryAcquire(10, TimeUnit.SECONDS));
+        assertFalse(ending.isDone());
+        assertTrue(game.process.isAlive());
 
-        assertFalse(game.process.isAlive());
+        multimc.mayEnd.countDown();
+
         ending.get(PATIENCE, TimeUnit.SECONDS);
-        act.get(PATIENCE, TimeUnit.SECONDS);
+        assertFalse(game.process.isAlive());
+    }
+
+    private static void type(OutputStream typed, int id, String tool, String arguments)
+            throws IOException {
+        typed.write((call(id, tool, arguments) + "\n").getBytes(StandardCharsets.UTF_8));
+        typed.flush();
     }
 
     private static String status(CompletableFuture<JsonNode> answer) throws Exception {
