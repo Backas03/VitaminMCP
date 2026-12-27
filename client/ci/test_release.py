@@ -265,6 +265,13 @@ class Workflows(unittest.TestCase):
                       "${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}\n",
                       workflow("client.yml"))
 
+    def test_the_client_run_runs_the_system_tests_of_the_launcher_on_every_system(self):
+        modules = job(workflow("client.yml"), "modules")
+        self.assertEqual(3, modules.count(":orchestrator:test"))
+        self.assertEqual(2, modules.count("-Dvitaminmcp.systemTests=true"))
+        for name in ("DetachedStartTest", "NetworkDriveTest", "MultiMcTest\\$OnWindows"):
+            self.assertIn(name, modules)
+
     def test_only_the_release_job_may_write(self):
         text = workflow("release.yml")
         self.assertEqual(["contents: read"], permissions(text, ""))
@@ -280,7 +287,7 @@ class Workflows(unittest.TestCase):
         for text in (client, released):
             self.assertIn("retry-downloads.sh ./gradlew assemble --no-daemon", text)
             self.assertIn("release.py collect --version", text)
-        self.assertIn("needs: [changes, jars, unit, driver, modules, contract-windows, mod, client-mods, smoke]",
+        self.assertIn("needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke]",
                       job(workflow("client.yml"), "client"))
 
 

@@ -345,9 +345,9 @@ jobs:
           - os: ubuntu-24.04
             tasks: ':bot-core:test :orchestrator:test :agent-core:test :agent-mcp:test'
           - os: windows-2025
-            tasks: ':bot-core:test'
+            tasks: ':bot-core:test :orchestrator:test'
           - os: macos-15
-            tasks: ''
+            tasks: ':orchestrator:test'
     defaults:
       run:
         shell: bash
@@ -398,7 +398,7 @@ jobs:
           set -euo pipefail
           dry=()
           for task in $TASKS; do dry+=("$task" --test-dry-run); done
-          bash client/ci/retry-downloads.sh ./gradlew "${dry[@]}" --no-daemon
+          bash client/ci/retry-downloads.sh ./gradlew "${dry[@]}" -Dvitaminmcp.systemTests=true --no-daemon
 
       - name: Keep the downloads for the next run
         if: matrix.tasks != '' && runner.os != 'Linux' && steps.downloads.outputs.cache-hit != 'true'
@@ -417,9 +417,24 @@ jobs:
           set -euo pipefail
           run=()
           for task in $TASKS; do run+=("$task" --rerun); done
-          ./gradlew "${run[@]}" --no-daemon --no-build-cache
-          needs_a_server=orchestrator/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.orchestrator.ManagedServerLiveTest.xml
+          ./gradlew "${run[@]}" -Dvitaminmcp.systemTests=true --no-daemon --no-build-cache
+          reports=orchestrator/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.orchestrator
+          needs_a_server="${reports}.ManagedServerLiveTest.xml"
+          windows_only=("${reports}.client.MultiMcTest\$OnWindows.xml" "${reports}.client.NetworkDriveTest.xml")
+          needed=("${reports}.client.DetachedStartTest.xml")
+          excused=" ${needs_a_server} "
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            needed+=("${windows_only[@]}")
+          else
+            excused+="${windows_only[*]} "
+          fi
           failed=0
+          for result in "${needed[@]}"; do
+            if [ ! -f "$result" ]; then
+              echo "did not run: ${result}" >&2
+              failed=1
+            fi
+          done
           for task in $TASKS; do
             module=${task#:}
             module=${module%:test}
@@ -435,7 +450,7 @@ jobs:
               continue
             fi
             for result in "${results[@]}"; do
-              if [ "$result" != "$needs_a_server" ] && grep -q '<skipped' "$result"; then
+              if [[ "$excused" != *" ${result} "* ]] && grep -q '<skipped' "$result"; then
                 echo "a test was skipped: ${result}" >&2
                 failed=1
               fi
@@ -451,6 +466,37 @@ jobs:
             bot/bot-core/build/reports/tests
             orchestrator/build/reports/tests
             agent/*/build/reports/tests
+          if-no-files-found: warn
+
+  launch-windows:
+    name: Launch helper and rights on Windows
+    needs: [changes, jars]
+    if: needs.changes.outputs.client == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Fetch the MCP server
+        uses: actions/download-artifact@v5
+        with:
+          name: client-jars
+          path: jars
+
+      - name: Start a program out of the built jar and see the raised rights refused
+        shell: bash
+        run: python client/ci/launch/windows_start.py jars/mcp-server.jar start-and-leave-record.txt
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: start-and-leave-record
+          path: start-and-leave-record.txt
           if-no-files-found: warn
 
   contract-windows:
@@ -795,7 +841,7 @@ jobs:
 
   client:
     name: Client gate
-    needs: [changes, jars, unit, driver, modules, contract-windows, mod, client-mods, smoke]
+    needs: [changes, jars, unit, driver, modules, launch-windows, contract-windows, mod, client-mods, smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

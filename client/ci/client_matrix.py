@@ -24,6 +24,7 @@ FIXED_JOBS = [
     "Module and launcher tests on ubuntu-24.04",
     "Module and launcher tests on windows-2025",
     "Module and launcher tests on macos-15",
+    "Launch helper and rights on Windows",
     "Build the client mod jars",
     "Client gate",
 ]
