@@ -488,21 +488,29 @@ class LaunchToolsTest {
     }
 
     @Test
-    void whatHappenedBetweenTwoCallsBeginsTheTimeAgainToo() throws Exception {
+    void anotherPhaseAtTheNextCallBeginsTheTimeAgain() throws Exception {
+        assertTimeBeginsAgainAfter(hello -> hello.put("phase", "play"));
+    }
+
+    @Test
+    void anotherVisitAtTheNextCallBeginsTheTimeAgain() throws Exception {
+        assertTimeBeginsAgainAfter(
+                hello -> hello.put("visit", hello.path("visit").asLong() + 1));
+    }
+
+    private void assertTimeBeginsAgainAfter(Consumer<ObjectNode> change) throws Exception {
         Duration arrival = Duration.ofMillis(2_500);
         serve(arrivingWithin(arrival), true);
         onServer();
         agent.online = false;
         StandInMod mod = mod();
-        long visit = mod.hello.path("visit").asLong();
         mod.hello.put("phase", "title");
         assertEquals("joining", said(launch()).path("status").asText());
-        for (String phase : List.of("play", "title")) {
-            Thread.sleep(arrival.toMillis());
-            mod.hello.put("phase", phase).put("visit", ++visit);
-            assertEquals("joining", said(launch()).path("status").asText(), phase);
-        }
+        Thread.sleep(arrival.toMillis());
 
+        change.accept(mod.hello);
+
+        assertEquals("joining", said(launch()).path("status").asText());
         assertEquals("not_on_server", said(launchUntilItIsNotJoining()).path("status").asText());
     }
 
