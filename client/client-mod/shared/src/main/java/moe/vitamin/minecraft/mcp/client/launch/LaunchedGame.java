@@ -85,7 +85,7 @@ public final class LaunchedGame {
     }
 
     static InetAddress loopback() throws UnknownHostException {
-        return InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+        return InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1});
     }
 
     private void watch() {
