@@ -1,0 +1,125 @@
+name: Stage 5 lab
+
+on:
+  push:
+    branches:
+      - feat/real-client
+      - feat/real-client-launch-lab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stage5-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  jar:
+    name: Build the MCP server jar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build
+        run: bash client/ci/retry-downloads.sh ./gradlew dist --no-daemon
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: lab-mcp-server
+          path: build/dist/mcp-server.jar
+          retention-days: 3
+          if-no-files-found: error
+
+  integrity:
+    name: Find a way to medium integrity on Windows
+    needs: jar
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab-mcp-server
+          path: jars
+
+      - name: Try each way and say what it gave
+        shell: pwsh
+        run: ./client/ci/launch/medium.ps1 -Jar jars/mcp-server.jar
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: integrity
+          path: integrity.txt
+          if-no-files-found: warn
+
+  stand-in:
+    name: Stand-in launcher on ${{ matrix.os }}
+    needs: jar
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: lab-mcp-server
+          path: jars
+
+      - name: Install Xvfb, a window manager and llvmpipe
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox libgl1-mesa-dri libglx-mesa0 libgl1
+
+      - name: Widen the display
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./client/ci/set-display.ps1 -Width 1920 -Height 1080
+
+      - name: Fetch Mesa
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          curl -fsSL --retry 3 -o "$temp/mesa.7z" "$MESA_URL"
+          echo "$MESA_SHA256  $temp/mesa.7z" | sha256sum -c -
+          7z x -y -o"$(cygpath -w "$temp/mesa")" "$(cygpath -w "$temp/mesa.7z")" 'x64\*' > /dev/null
+          echo "MESA_DIR=$(cygpath -m "$temp/mesa/x64")" >> "$GITHUB_ENV"
+
+      - name: Join through the stand-in, then start it through the launcher of the product
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=(python3)
+          if [ "$RUNNER_OS" = "Windows" ]; then run=(python); fi
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            run=(xvfb-run -a -s "-screen 0 1920x1080x24" bash -c 'openbox & exec "$@"' openbox python3)
+          fi
+          "${run[@]}" client/ci/launch/trial.py "$RUNNER_TEMP/trial" jars/mcp-server.jar
