@@ -597,9 +597,10 @@ The server needs the VitaminMCP plugin of release 4.0.0 or later, with two setti
   account the default.
 - **The server learns the name and UUID of that account.** The server's plugins and log have them, and
   so do the answers the model reads.
-- **These limits bind a model that only uses the tools.** VitaminMCP does not open the file in which
-  MultiMC keeps your accounts. An assistant that may run commands or edit files on this computer can
-  read and change that file, the settings of this section and everything in `~/.vitaminmcp`.
+- **The limits in this section bind only a model that uses nothing but the tools.** VitaminMCP does not
+  open the file in which MultiMC keeps your accounts. An assistant that may run commands or edit files on
+  this computer can read and change that file, the settings of this section and everything in
+  `~/.vitaminmcp`.
 - **A started game accepts the server's resource pack without asking you.** Through the address of a
   pack, a server can make this computer send requests to addresses inside your network. The same is
   true in step 5 for any server you allow and whose pack you accept.
@@ -734,7 +735,8 @@ env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"]
 ```
 
 In another client that does not pass them on, write those of the four that you have into `env`, with their
-values. `echo "$DISPLAY"` in a terminal on your desktop shows the first one.
+values. `echo "$DISPLAY"` in a terminal on your desktop shows the first one. They can change when you log
+in again.
 
 ### Start the first game
 
