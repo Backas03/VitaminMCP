@@ -89,15 +89,6 @@ Invoke-Way 'local user with Start-Process' {
     Read-Probe 'credential' 'local user with Start-Process'
 }
 
-Invoke-Way 'local user with a scheduled task' {
-    $file = New-Probe 'task'
-    $said = & schtasks.exe /create /tn $name /tr $file /sc once /st 23:59 /ru "$env:COMPUTERNAME\$name" /rp $secret /rl limited /f 2>&1
-    Say "local user with a scheduled task: create exit=$LASTEXITCODE $said"
-    $said = & schtasks.exe /run /tn $name 2>&1
-    Say "local user with a scheduled task: run exit=$LASTEXITCODE $said"
-    Read-Probe 'task' 'local user with a scheduled task'
-}
-
 if ($working.Count -gt 0) {
     Say "medium integrity, and the launcher goes past its refusal: $($working -join ', ')"
 } else {

@@ -327,6 +327,21 @@ class Workflows(unittest.TestCase):
         for name in ("DetachedStartTest", "NetworkDriveTest", "MultiMcTest\\$OnWindows"):
             self.assertIn(name, modules)
 
+    def test_windows_runs_the_launcher_at_the_way_to_medium_integrity_that_the_script_knows(self):
+        client = workflow("client.yml")
+        way = client.split("\n  MEDIUM_WAY: ")[1].splitlines()[0]
+        script = (CI / "launch/as_medium.ps1").read_text(encoding="utf-8")
+        self.assertIn(f"$Way -ne '{way}'", script)
+        for name in ("modules", "launch"):
+            self.assertIn('as_medium.ps1 -Way "$MEDIUM_WAY"', job(client, name), name)
+
+    def test_the_secret_of_the_local_user_is_never_on_a_command_line_or_in_a_file(self):
+        for name in ("as_medium.ps1", "medium.ps1"):
+            script = (CI / "launch" / name).read_text(encoding="utf-8")
+            for line in script.splitlines():
+                if "$secret" in line:
+                    self.assertRegex(line, r"^\s*\$secret = |-Password |\[pscredential\]::new|::add-mask::|ConvertTo-SecureString \$secret", name)
+
     def test_only_the_release_job_may_write(self):
         text = workflow("release.yml")
         self.assertEqual(["contents: read"], permissions(text, ""))

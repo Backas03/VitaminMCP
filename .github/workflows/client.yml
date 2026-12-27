@@ -44,6 +44,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  MEDIUM_WAY: local user with Start-Process
   REPEAT: ${{ inputs.repeat || '1' }}
   CURL: curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 --max-time 600 --retry 5 --retry-all-errors
 
@@ -427,7 +428,14 @@ jobs:
           set -euo pipefail
           run=()
           for task in $TASKS; do run+=("$task" --rerun); done
-          ./gradlew "${run[@]}" -Dvitaminmcp.systemTests=true --no-daemon --no-build-cache
+          command=(./gradlew "${run[@]}" -Dvitaminmcp.systemTests=true --no-daemon --no-build-cache)
+          if [ "$RUNNER_OS" = "Windows" ] && [ -n "$MEDIUM_WAY" ]; then
+            printf '%s\n' "${command[@]}" > "$RUNNER_TEMP/command.txt"
+            command=(pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY"
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" -AdministrativeShare)
+          fi
+          status=0
+          "${command[@]}" || status=$?
           reports=orchestrator/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.orchestrator
           needs_a_server="${reports}.ManagedServerLiveTest.xml"
           windows_only=("${reports}.client.MultiMcTest\$OnWindows.xml" "${reports}.client.NetworkDriveTest.xml")
@@ -466,6 +474,7 @@ jobs:
               fi
             done
           done
+          if [ "$status" != 0 ]; then exit "$status"; fi
           exit "$failed"
 
       - uses: actions/upload-artifact@v5
@@ -937,9 +946,6 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.launch) }}
 
-    env:
-      MEDIUM_WAY: ''
-
     steps:
       - uses: actions/checkout@v5
 
@@ -1015,7 +1021,7 @@ jobs:
           JAVA_HOME="${!java21}" bash client/ci/retry-downloads.sh ./gradlew -p client/smoke classes pack --no-daemon
 
       - name: Pack the npm package as it is published
-        if: matrix.check == 'launch-ends' && runner.os != 'Windows'
+        if: matrix.check == 'launch-ends' && (runner.os != 'Windows' || env.MEDIUM_WAY != '')
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/npm-package"
@@ -1056,18 +1062,19 @@ jobs:
           out="$(path "$PWD")/smoke-out/run-1"
           program="MultiMC"
           more=()
+          task=smoke
           if [ "$RUNNER_OS" = "Windows" ]; then
             program="MultiMC.exe"
             if [ -n "$MEDIUM_WAY" ]; then
-              more+=("-Pwindows.medium=true")
-              wrap=(pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY")
+              task=smokeArguments
+              more+=("-Pwindows.medium=true" "-Parguments.file=$(path "$RUNNER_TEMP")/smoke-arguments.txt")
             fi
           fi
           if [ -d "$RUNNER_TEMP/npm-package" ]; then
             more+=("-Pnpm.package=$(path "$(ls "$RUNNER_TEMP"/npm-package/*.tgz)")")
           fi
           status=0
-          ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke smoke --no-daemon \
+          ${wrap[@]+"${wrap[@]}"} ./gradlew -p client/smoke "$task" --no-daemon \
             "-Pmc=${MC}" "-Pchecks=${CHECK}" -Pcommands=stdin -Peula=true \
             "-Pmarker.out=${out}" \
             "-Pserver.jar=$(path "$PWD/paper.jar")" \
@@ -1079,6 +1086,13 @@ jobs:
             "-Pmod.jars=$(path "$PWD/mods")" \
             "-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")" \
             ${more[@]+"${more[@]}"} || status=$?
+          if [ "$task" = smokeArguments ] && [ "$status" = 0 ]; then
+            printf '%s\n' "$(cygpath -w "$JAVA_HOME/bin/java.exe")" "@$(cygpath -w "$RUNNER_TEMP/smoke-arguments.txt")" \
+              > "$RUNNER_TEMP/command.txt"
+            pwsh -NoProfile -File client/ci/launch/as_medium.ps1 -Way "$MEDIUM_WAY" \
+              -ArgumentsFile "$(cygpath -w "$RUNNER_TEMP/command.txt")" \
+              -Directory "$(cygpath -w "$PWD/client/smoke")" || status=$?
+          fi
           if [ -f smoke-out/run-1/smoke.json ]; then
             {
               echo '```json'

@@ -1,60 +1,94 @@
+param(
+    [Parameter(Mandatory)][string]$Way,
+    [Parameter(Mandatory)][string]$ArgumentsFile,
+    [string]$Directory = $PWD.Path,
+    [switch]$AdministrativeShare
+)
+
 $ErrorActionPreference = 'Stop'
-if ($args.Count -lt 3 -or $args[0] -ne '-Way') {
-    throw 'usage: as_medium.ps1 -Way <way> <command> [argument ...]'
+if ($Way -ne 'local user with Start-Process') {
+    throw "unknown way to medium integrity: $Way"
 }
-$way = $args[1]
-$command = @($args[2..($args.Count - 1)])
+$command = @(Get-Content -Encoding utf8 $ArgumentsFile)
 $command[0] = $command[0] -replace '^\./gradlew$', "$PWD\gradlew.bat"
+
+$name = 'vitaminmcp-lab'
+$secret = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 20)) -AsPlainText -Force
+if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) {
+    Set-LocalUser -Name $name -Password $secret
+} else {
+    New-LocalUser -Name $name -Password $secret -AccountNeverExpires | Out-Null
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
+}
+$sid = (Get-LocalUser -Name $name).SID.Value
 
 $lab = 'C:\vitaminmcp-medium'
 New-Item -ItemType Directory -Force $lab | Out-Null
-foreach ($folder in $lab, "$PWD", $env:RUNNER_TEMP) {
-    icacls $folder /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+$gradle = "$env:USERPROFILE\.gradle"
+foreach ($folder in $lab, "$PWD", $env:RUNNER_TEMP, $gradle) {
+    if (Test-Path $folder) {
+        icacls $folder /grant "*${sid}:(OI)(CI)M" /Q | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "icacls could not give the local user $folder"
+        }
+    }
+}
+if ($AdministrativeShare) {
+    net share 'C$' /delete /y | Out-Host
+    net share 'C$=C:\' "/grant:$name,FULL" | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw 'could not share the drive with the local user'
+    }
+}
+
+$userFolder = "$env:SystemDrive\Users\$name"
+$system = "$env:SystemRoot\System32"
+$set = [ordered]@{
+    USERNAME     = $name
+    USERPROFILE  = $userFolder
+    HOMEDRIVE    = $env:SystemDrive
+    HOMEPATH     = "\Users\$name"
+    APPDATA      = "$userFolder\AppData\Roaming"
+    LOCALAPPDATA = "$userFolder\AppData\Local"
+    TEMP         = "$userFolder\AppData\Local\Temp"
+    TMP          = "$userFolder\AppData\Local\Temp"
+    GRADLE_USER_HOME = $gradle
+}
+foreach ($variable in Get-ChildItem env: | Where-Object { $_.Name -match '^(PATH|CI|JAVA_HOME.*|RUNNER_TEMP|RUNNER_OS|MESA_DIR)$' }) {
+    $set[$variable.Name] = $variable.Value
+}
+$lines = @('@echo off')
+foreach ($entry in $set.GetEnumerator()) {
+    $lines += "set `"$($entry.Key)=$($entry.Value)`""
 }
 $quoted = ($command | ForEach-Object { '"' + $_ + '"' }) -join ' '
-$lines = @('@echo off')
-foreach ($variable in Get-ChildItem env: | Where-Object { $_.Name -match '^(JAVA_HOME|RUNNER_|MESA_DIR|GALLIUM_)' }) {
-    $lines += "set `"$($variable.Name)=$($variable.Value)`""
-}
-$lines += "cd /d `"$PWD`""
-$lines += "call $quoted > `"$lab\output.log`" 2>&1"
-$lines += "echo %ERRORLEVEL% > `"$lab\done`""
+$lines += @(
+    "if not exist `"%APPDATA%`" mkdir `"%APPDATA%`""
+    "if not exist `"%TEMP%`" mkdir `"%TEMP%`""
+    "$system\whoami.exe /user > `"$lab\output.log`" 2>&1"
+    "$system\whoami.exe /user | $system\findstr.exe /c:`"$sid`" > nul || goto wrong"
+    "$system\whoami.exe /groups | $system\findstr.exe /c:`"S-1-16-8192`" > nul || goto wrong"
+    "cd /d `"$Directory`""
+    "call $quoted >> `"$lab\output.log`" 2>&1"
+    "echo %ERRORLEVEL% > `"$lab\done`""
+    'exit /b'
+    ':wrong'
+    "echo this is not the local user at medium integrity >> `"$lab\output.log`""
+    "echo 90 > `"$lab\done`""
+)
+Remove-Item "$lab\done", "$lab\output.log" -ErrorAction SilentlyContinue
 $file = "$lab\run.cmd"
 Set-Content -Encoding ascii $file $lines
 
-$name = 'vitaminmcp-lab'
-$secret = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 20)
-Write-Host "::add-mask::$secret"
-if ($way -like 'local user*') {
-    New-LocalUser -Name $name -Password (ConvertTo-SecureString $secret -AsPlainText -Force) -AccountNeverExpires | Out-Null
-    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
-}
-switch ($way) {
-    'runas trustlevel' {
-        & runas.exe /trustlevel:0x20000 $file | Out-Host
-    }
-    'local user with Start-Process' {
-        $who = [pscredential]::new("$env:COMPUTERNAME\$name", (ConvertTo-SecureString $secret -AsPlainText -Force))
-        Start-Process -FilePath $file -Credential $who -LoadUserProfile -WorkingDirectory $lab `
-            -RedirectStandardOutput "$lab\pipe.log" -RedirectStandardError "$lab\errors.log"
-    }
-    'local user with a scheduled task' {
-        & schtasks.exe /create /tn $name /tr $file /sc once /st 23:59 /ru "$env:COMPUTERNAME\$name" /rp $secret /rl limited /f | Out-Host
-        & schtasks.exe /run /tn $name | Out-Host
-    }
-    default {
-        throw "unknown way to medium integrity: $way"
-    }
-}
-
-$until = (Get-Date).AddMinutes(45)
-while (-not (Test-Path "$lab\done") -and (Get-Date) -lt $until) {
-    Start-Sleep -Seconds 2
-}
+$who = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
+$started = Start-Process -FilePath $file -Credential $who -LoadUserProfile -WorkingDirectory $lab -PassThru `
+    -RedirectStandardOutput "$lab\pipe.log" -RedirectStandardError "$lab\errors.log"
+$ended = $started.WaitForExit(50 * 60 * 1000)
 if (Test-Path "$lab\output.log") {
     Get-Content "$lab\output.log"
 }
-if (-not (Test-Path "$lab\done")) {
+if (-not $ended -or -not (Test-Path "$lab\done")) {
+    Get-Content "$lab\pipe.log", "$lab\errors.log" -ErrorAction SilentlyContinue
     Write-Host 'the command did not end at medium integrity'
     exit 1
 }
