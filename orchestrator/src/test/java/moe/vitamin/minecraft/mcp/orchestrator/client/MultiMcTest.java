@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -121,15 +122,19 @@ class MultiMcTest {
         assertFalse(Files.exists(stage.launcherFolder.resolve("gone")));
     }
 
-    @Test
+    @Nested
     @EnabledOnOs(OS.WINDOWS)
-    void aShareIsRefusedByItsName() throws Exception {
-        assertTrue(notFound("\\\\no-such-server\\share\\MultiMC.exe", null).getMessage().contains("network"));
-        assertTrue(notFound(stage.executable.toString(), "//no-such-server/share").getMessage().contains("network"));
-        settings("InstanceDir=//no-such-server/share/instances\n");
-        assertTrue(notFound(stage.executable.toString(), null).getMessage().contains("network"));
-        settings("InstanceDir=\\\\\\\\no-such-server\\\\share\\\\instances\n");
-        assertTrue(notFound(stage.executable.toString(), null).getMessage().contains("network"));
+    class OnWindows {
+
+        @Test
+        void aShareIsRefusedByItsName() throws Exception {
+            assertTrue(notFound("\\\\no-such-server\\share\\MultiMC.exe", null).getMessage().contains("network"));
+            assertTrue(notFound(stage.executable.toString(), "//no-such-server/share").getMessage().contains("network"));
+            settings("InstanceDir=//no-such-server/share/instances\n");
+            assertTrue(notFound(stage.executable.toString(), null).getMessage().contains("network"));
+            settings("InstanceDir=\\\\\\\\no-such-server\\\\share\\\\instances\n");
+            assertTrue(notFound(stage.executable.toString(), null).getMessage().contains("network"));
+        }
     }
 
     @Test
