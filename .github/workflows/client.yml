@@ -523,6 +523,7 @@ jobs:
           restore-keys: |
             game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
 
       - name: Download everything the mod tests need and compile them
         working-directory: client/client-mod
@@ -675,6 +676,7 @@ jobs:
           restore-keys: |
             game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
             game-mod-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-
+            game-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cache && matrix.mc || '1.21.8' }}-
 
       - name: Download the game and its libraries
         shell: bash
