@@ -570,14 +570,23 @@ For everything else, start the game yourself and attach as in step 5.
 
 VitaminMCP never signs you in and installs no Java. Do this once:
 
-1. **Start MultiMC and sign in** with an account that owns Minecraft. The accounts menu is at the top
+1. **On Linux, install Qt 5.** MultiMC ends at once without it. On Debian and Ubuntu:
+
+   ```bash
+   sudo apt install libqt5core5a libqt5gui5 libqt5widgets5 libqt5network5 libqt5xml5 libqt5svg5 libqt5dbus5
+   ```
+
+   [MultiMC's page](https://multimc.org/) names the packages of other distributions.
+2. **Start MultiMC and sign in** with an account that owns Minecraft. The accounts menu is at the top
    right, and **Manage Accounts** in it adds one.
-2. **Choose the default account**: click it in the same menu, so that it is ticked. Every game starts
+3. **Choose the default account**: click it in the same menu, so that it is ticked. Every game starts
    with this account.
-3. **Install Java**: 21 for Minecraft 1.21.x, 25 for 26.1.x. Choose it in MultiMC under **Settings**,
+4. **Install Java**: 21 for Minecraft 1.21.x, 25 for 26.1.x. Choose it in MultiMC under **Settings**,
    page **Java**, **Java path**. If your own instances need another Java, leave that setting alone. After
    the first attempt below, the new instance is there: choose the Java in that one only, as in the
    [table of step 5](#install-the-mod).
+5. **On macOS, quit MultiMC** with Cmd+Q before the first start, and again whenever the model asks you to.
+   A MultiMC that is open does not get the request there. On Windows and Linux it may stay open.
 
 The server needs the VitaminMCP plugin of release 4.0.0 or later, with two settings in
 `plugins/VitaminMCP/config.yml`:
@@ -746,14 +755,17 @@ in again.
 1. VitaminMCP downloads the client mod of its own release from GitHub, and checks it against the
    checksum in the npm package.
 2. It makes the instance `VitaminMCP <minecraft version>` in MultiMC, for the version of your server.
-3. MultiMC opens, unless it is open already. It downloads the game and starts it. The first start of
-   each version takes the longest.
+3. MultiMC opens. On Windows and Linux it may be open already. It downloads the game and starts it. The
+   first start of each version takes the longest.
 4. The window of the game opens, the game joins the server, and the model gets the first screenshot.
 
 **MultiMC may need a click from you**: a first setup window, a new sign-in, an update. The model is
 told to ask you for it and not to click there itself. If no game has started after 60 seconds, it is
 told to send you to the MultiMC window. After 15 minutes the start fails. If MultiMC is still
 downloading then, let it finish and ask again.
+
+**If MultiMC does not open**, start it by hand and do what it asks. On Linux, look whether
+[Qt 5](#get-multimc-ready) is installed. On macOS, quit it again before you ask for the next start.
 
 A game that appears after a failed start ends by itself, unless the mod in it is turned off. Such a game
 joins no server. Close it yourself.
@@ -804,7 +816,7 @@ The answer starts with one of these words, followed by the reason:
 | `download_failed` | Check that this computer reaches github.com. If the MCP server does not run through `npx`, set `VITAMINMCP_CLIENT_MOD_JARS` |
 | `checksum_mismatch` | The downloaded mod is not the released file, and was thrown away. Do not take the mod from anywhere else |
 | `game_exited` | You closed the game, or it crashed. The log in MultiMC says more |
-| `launch_failed` | The answer says why: administrator rights, on Linux [no display](#switch-it-on), no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes. In the last case, close that game yourself |
+| `launch_failed` | The answer says why: administrator rights, on Linux [no display](#switch-it-on), a MultiMC that ended before it started the game, no game from MultiMC within 15 minutes, or no answer from the mod in the game within 2 minutes. In the last case, close that game yourself |
 
 If `client_launch` is missing altogether, it is not switched on in the environment of this MCP server, the
 MCP server is a shared `--http` one, or it is older than 4.1.0.

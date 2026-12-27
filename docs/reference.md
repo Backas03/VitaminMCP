@@ -324,11 +324,15 @@ Any other version is refused with `version_not_supported`. 1.21.x needs Java 21,
 
 <!-- client-launch: begin. To be filled in for release 4.1.0, by hand with a real MultiMC. -->
 
-| System | `client_launch` with a real MultiMC | Version of MultiMC | Minecraft |
-|---|---|---|---|
-| Windows | not checked yet | | |
-| Linux | not checked yet | | |
-| macOS | not checked yet | | |
+| System | A real MultiMC starts the instance | Also when MultiMC is open already | A game with a signed-in account | Version of MultiMC | Minecraft |
+|---|---|---|---|---|---|
+| Windows | yes | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
+| Linux | yes, with Qt 5 installed | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
+| macOS (Apple silicon) | yes | no, quit MultiMC first | not checked yet | 5.0.4344 | 1.21.8 |
+
+MultiMC had no account in these checks, and asked for one when it started the instance. The game itself was
+checked on every system with a stand-in for MultiMC. **Still open on every system: a game that a real
+MultiMC starts with a signed-in account.**
 
 <!-- client-launch: end -->
 
