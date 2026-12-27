@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.common.net.InetAddresses;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -32,6 +33,11 @@ import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.AddressCheck;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.client.multiplayer.resolver.ServerAddressResolver;
+import net.minecraft.client.multiplayer.resolver.ServerNameResolver;
+import net.minecraft.client.multiplayer.resolver.ServerRedirectHandler;
 import net.minecraft.client.quickplay.QuickPlay;
 import net.minecraft.client.resources.server.DownloadedPackSource;
 import net.minecraft.client.resources.server.PackDownloader;
@@ -108,6 +114,45 @@ class LaunchedJoinTest {
         Method join = QuickPlay.class.getDeclaredMethod("joinMultiplayerWorld", Minecraft.class, String.class);
         join.setAccessible(true);
         join.invoke(null, fake.game, address);
+    }
+
+    @Test
+    void asksNoNameServerAboutTheServerOfTheTicket() throws Exception {
+        List<String> asked = new ArrayList<>();
+        ServerNameResolver names = names(asked);
+        ServerAddress ours = ServerAddress.parseString("127.0.0.1:" + FakeTool.SERVER_PORT);
+        assertEquals(Optional.empty(), names.resolveAddress(ours));
+        assertEquals(1, asked.size());
+        try (FakeTool tool = new FakeTool(folder)) {
+            tool.launch();
+            assertEquals(SERVER, names.resolveAddress(ours).orElseThrow().asInetSocketAddress());
+            assertEquals(1, asked.size());
+            for (String other : List.of("127.0.0.1:25565", "192.0.2.7:" + FakeTool.SERVER_PORT)) {
+                assertEquals(Optional.empty(), names.resolveAddress(ServerAddress.parseString(other)));
+            }
+            assertEquals(3, asked.size());
+        }
+    }
+
+    private static ServerNameResolver names(List<String> asked) throws ReflectiveOperationException {
+        Constructor<ServerNameResolver> constructor = ServerNameResolver.class.getDeclaredConstructor(
+                ServerAddressResolver.class, ServerRedirectHandler.class, AddressCheck.class);
+        constructor.setAccessible(true);
+        ServerAddressResolver addresses = address -> Optional.empty();
+        ServerRedirectHandler redirects = address -> {
+            asked.add(address.toString());
+            return Optional.empty();
+        };
+        Object everything = Proxy.newProxyInstance(AddressCheck.class.getClassLoader(),
+                new Class<?>[] {AddressCheck.class}, (self, method, arguments) -> true);
+        Thread thread = Thread.currentThread();
+        ClassLoader loader = thread.getContextClassLoader();
+        thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+        try {
+            return constructor.newInstance(addresses, redirects, everything);
+        } finally {
+            thread.setContextClassLoader(loader);
+        }
     }
 
     @Test

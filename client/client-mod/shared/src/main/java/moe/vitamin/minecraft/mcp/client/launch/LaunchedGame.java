@@ -7,6 +7,7 @@ import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import moe.vitamin.minecraft.mcp.client.access.AllowedServers;
@@ -75,6 +76,12 @@ public final class LaunchedGame {
     public static boolean acceptsPacksOf(InetSocketAddress dialed) {
         LaunchedGame game = current;
         return game != null && game.server.equals(dialed);
+    }
+
+    public static Optional<InetSocketAddress> serverAt(String host, int port) {
+        return Optional.ofNullable(current)
+                .map(game -> game.server)
+                .filter(server -> server.getPort() == port && server.getAddress().getHostAddress().equals(host));
     }
 
     static InetAddress loopback() throws UnknownHostException {

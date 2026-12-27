@@ -48,6 +48,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.multiplayer.prediction.BlockStatePredictionHandler;
+import net.minecraft.client.multiplayer.resolver.ServerNameResolver;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.quickplay.QuickPlay;
 import net.minecraft.client.renderer.GameRenderer;
@@ -69,7 +70,7 @@ class MixinsApplyTest {
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
                 MultiPlayerGameMode.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
-                Font.class, itemModels, KeyboardHandler.class, QuickPlay.class,
+                Font.class, itemModels, KeyboardHandler.class, QuickPlay.class, ServerNameResolver.class,
                 Class.forName(GameVersion.atLeast("1.21.11")
                         ? "net.minecraft.util.Util$OS" : "net.minecraft.Util$OS"))) {
             for (Method method : target.getDeclaredMethods()) {
@@ -83,10 +84,9 @@ class MixinsApplyTest {
                 "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
                 "keepTheLook", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
                 "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "joinOfTheTicket",
-                "markTitle",
-                "opened", "openNothingOutside",
+                "markTitle", "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
-                "staysActive", "takeOwnPong", "tick"));
+                "serverOfTheTicket", "staysActive", "takeOwnPong", "tick"));
         if (GameVersion.atLeast("1.21.3")) {
             expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
         }

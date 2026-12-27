@@ -43,6 +43,7 @@
     "RecipeSearchAccessor",
     "ReloadMixin",
     "SentLookAccessor",
+    "ServerNameMixin",
     "ServerPackMixin",
     "SignEditAccessor",
     "TitleMixin",
