@@ -77,6 +77,7 @@ final class ClientTools {
     private static final Duration EVIDENCE_WORK = Duration.ofMillis(4_300);
     private static final Duration HURRIED_LOOKUP = Duration.ofSeconds(1);
     private static final Duration HURRIED_LOG = Duration.ofMillis(2_300);
+    private static final Duration PICTURE_LOOKUPS = Duration.ofSeconds(3);
     private static final Duration PICTURE_MARGIN = Duration.ofMillis(400);
     private static final String NO_TIME_LEFT =
             ClientError.TIMEOUT.wire() + ": there was no time left for it";
@@ -636,6 +637,79 @@ final class ClientTools {
                         sinceEpochMillis);
             }
         };
+    }
+
+    record Own(ClientHello hello, String pairedBy, String why) {
+    }
+
+    String playingOn(String session, Map<String, Session> sessions) {
+        Asked asked = asked("", session, true, sessions);
+        for (ClientLink.Client client : discover().clients()) {
+            ClientPairing.Decision decision =
+                    pair(client.hello(), session, sessions, asked.failures());
+            if (session.equals(decision.session()) || decision.ambiguous().contains(session)) {
+                return client.hello().instanceId();
+            }
+        }
+        return null;
+    }
+
+    Own own(String client, String session, Map<String, Session> sessions) {
+        ClientHello hello;
+        try {
+            hello = link.hello(ClientHandshake.readAll().stream()
+                    .filter(handshake -> handshake.instanceId().equals(client))
+                    .findFirst()
+                    .orElseThrow(() -> new ClientLink.ClientException(ClientLink.NO_CLIENT,
+                            "it has not left its address yet")), INSPECT_WAIT);
+        } catch (ClientLink.ClientException e) {
+            return new Own(null, null, "it does not say where it is ("
+                    + ClientReport.printable(e.code(), MAX_CODE_CHARS) + ").");
+        }
+        if (disallowed(hello)) {
+            return new Own(hello, null, "it is on a server its mod does not allow.");
+        }
+        if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
+            return new Own(hello, null, "it is not in play on a server now (phase="
+                    + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").");
+        }
+        Map<String, String> failures = new LinkedHashMap<>();
+        Session joined = sessions.get(session);
+        String pairedBy = pair(hello, session, Map.of(session, joined), failures).pairedBy();
+        return new Own(hello, pairedBy, pairedBy != null ? null : "the agent of session '"
+                + session + "' does not see its player '" + ClientReport.printable(
+                        hello.player().name(), MAX_NAME_CHARS) + "'." + notAsked(failures));
+    }
+
+    ToolResult pictureWithin(String client, String session, Map<String, Session> sessions,
+            Duration limit) {
+        Duration settled = limit.minus(PICTURE_LOOKUPS);
+        if (!settled.isPositive()) {
+            throw new IllegalStateException(NO_TIME_LEFT);
+        }
+        ScreenshotRequest request = new ScreenshotRequest((int) Math.max(1, Math.min(
+                settled.toMillis(), ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS)),
+                ScreenshotRequest.ANNOTATE_NONE);
+        Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions));
+        ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
+                System.nanoTime() + limit.toNanos());
+        FutureTask<ToolResult> work = new FutureTask<>(
+                () -> said(() -> hurried.picture(asked, request, null)));
+        Thread thread = new Thread(work, "VitaminMCP-first-picture");
+        thread.setDaemon(true);
+        thread.start();
+        try {
+            return work.get(limit.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause().getMessage(), e);
+        } catch (TimeoutException e) {
+            throw new IllegalStateException(NO_TIME_LEFT, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for the client", e);
+        } finally {
+            work.cancel(true);
+        }
     }
 
     private record Asked(String client, String session, boolean onlyPaired,

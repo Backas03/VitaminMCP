@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /** The MCP server a client such as Claude Code launches. */
 public final class VitaminMcpServer {
@@ -71,6 +72,10 @@ public final class VitaminMcpServer {
         this(clientTools, new SessionTools(clientTools, configuredRunner));
     }
 
+    VitaminMcpServer(LaunchTools launches, Supplier<Path> configuredRunner) {
+        this(true, new SessionTools(true, launches, configuredRunner));
+    }
+
     private VitaminMcpServer(boolean clientTools, SessionTools tools) {
         this.clientTools = clientTools;
         this.prompts = new SetupPrompts(VERSION, clientTools);
@@ -83,6 +88,11 @@ public final class VitaminMcpServer {
         this.prompts = new SetupPrompts(VERSION, true);
         this.tools = new SessionTools();
         this.invoker = (name, arguments, call) -> invoker.apply(name, arguments);
+    }
+
+    static VitaminMcpServer stdio(UnaryOperator<String> environment) {
+        return new VitaminMcpServer(
+                LaunchTools.of(environment), SessionTools::runnerBesideThisJar);
     }
 
     static VitaminMcpServer shared(String clientToolsSetting) {
@@ -101,9 +111,9 @@ public final class VitaminMcpServer {
         ShotImage.headless();
         if (args.length == 0) {
             new ShotStore().cleanUpInBackground();
-            VitaminMcpServer server = new VitaminMcpServer();
+            VitaminMcpServer server = stdio(System::getenv);
             Runtime.getRuntime().addShutdownHook(new Thread(
-                    () -> server.stopControl().join(), "VitaminMCP-stdio-shutdown"));
+                    server::letGo, "VitaminMCP-stdio-shutdown"));
             server.run(System.in, System.out);
         } else
             runHttp(args);
@@ -164,6 +174,7 @@ public final class VitaminMcpServer {
                 });
             }
         } finally {
+            tools.closeLaunch();
             waiting.values().stream().filter(Accepted::controlsClient)
                     .forEach(accepted -> accepted.call().cancel());
             worker.close();
@@ -267,8 +278,13 @@ public final class VitaminMcpServer {
         return tools.stopControl();
     }
 
-    void close() {
+    void letGo() {
+        tools.closeLaunch();
         stopControl().join();
+    }
+
+    void close() {
+        letGo();
         tools.close();
     }
 

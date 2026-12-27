@@ -20,6 +20,8 @@ final class Session {
 
     private final String host;
     private final int port;
+    private final int mcpPort;
+    private final String token;
     private final AgentClient agent;
     private final java.nio.file.Path runnerJar;
     private final Integer minecraftProtocol;
@@ -62,6 +64,8 @@ final class Session {
             java.nio.file.Path runnerJar, Integer minecraftProtocol) {
         this.host = host;
         this.port = port;
+        this.mcpPort = mcpPort;
+        this.token = token;
         this.agent = new AgentClient(host, mcpPort, token, tls, tlsFingerprint);
         this.runnerJar = runnerJar;
         this.minecraftProtocol = minecraftProtocol;
@@ -75,6 +79,14 @@ final class Session {
 
     int port() {
         return port;
+    }
+
+    int mcpPort() {
+        return mcpPort;
+    }
+
+    String token() {
+        return token;
     }
 
     AgentClient agent() {

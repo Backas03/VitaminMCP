@@ -1,0 +1,10 @@
+[
+  {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+  {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+  {"jsonrpc": "2.0", "id": 3, "method": "prompts/list"},
+  {"jsonrpc": "2.0", "id": 4, "method": "prompts/get", "params": {"name": "setup"}},
+  {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "client_launch", "arguments": {}}},
+  {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "client_launch", "arguments": {"stop": true}}},
+  {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "client_inspect", "arguments": {}}},
+  {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "client_act", "arguments": {"steps": [{"action": "jump"}]}}}
+]

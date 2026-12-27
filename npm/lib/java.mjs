@@ -1,11 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+import { CHECKSUMS } from './jars.mjs';
 import { isUsableSetting, onPath } from './programs.mjs';
 
 /** The floor the jars are compiled against. Below it they will not load at all. */
 export const REQUIRED_JAVA = 21;
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const SHARED_SERVER_HEAP = '-Xmx128m';
 const SHARED_SERVER_HEAP_FOR_SCREENSHOTS = '-Xmx512m';
@@ -16,6 +20,18 @@ export function mcpServerArgs(server, args = [], env = process.env) {
     : SHARED_SERVER_HEAP;
   const flags = args.includes('--http') ? ['-Xms16m', heap, '-XX:+UseSerialGC'] : [];
   return [...flags, '-jar', server, ...args];
+}
+
+export function serverEnvironment({ runner, release, viewerAsset, node, env = process.env }) {
+  return {
+    ...env,
+    VITAMINMCP_RUNNER_JAR: runner,
+    VITAMINMCP_NODE: node,
+    VITAMINMCP_VERSION: release,
+    VITAMINMCP_VIEWER_ASSET: viewerAsset,
+    VITAMINMCP_VIEWER_PATH: env.VITAMINMCP_VIEWER_PATH || path.join(HERE, 'viewer-loader.mjs'),
+    VITAMINMCP_CHECKSUMS: CHECKSUMS,
+  };
 }
 
 export function javaHome(java, run = spawnSync) {

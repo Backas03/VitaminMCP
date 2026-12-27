@@ -30,6 +30,8 @@ final class StandInAgent implements AutoCloseable {
     volatile Set<String> broken = Set.of();
     final AtomicInteger drops = new AtomicInteger();
     volatile boolean online = true;
+    volatile boolean saysOnline = true;
+    volatile String version = "1.21.8 (MC: 1.21.8)";
     volatile boolean ticks = true;
     volatile boolean matches = true;
     volatile long stateQueryMillis;
@@ -102,7 +104,7 @@ final class StandInAgent implements AutoCloseable {
         ObjectNode payload = MAPPER.createObjectNode();
         switch (tool) {
             case "server_info" -> payload.put("readOnly", readOnly)
-                    .put("version", "1.21.8 (MC: 1.21.8)")
+                    .put("version", version)
                     .put("latestEventCursor", "events:41")
                     .put("latestLogCursor", "logs:7");
             case "state_query" -> stateQuery(payload, arguments);
@@ -135,7 +137,7 @@ final class StandInAgent implements AutoCloseable {
                 boolean here = online && PLAYER.equals(arguments.path("target").asText());
                 payload.put("name", arguments.path("target").asText())
                         .put("uuid", here ? PLAYER_UUID : null)
-                        .put("online", here);
+                        .put("online", saysOnline ? here : null);
             }
             case "block" -> payload.put("block", "STONE");
             default -> {
