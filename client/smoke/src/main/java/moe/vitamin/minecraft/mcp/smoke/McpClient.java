@@ -49,6 +49,11 @@ final class McpClient implements Mcp {
     }
 
     static McpClient start(List<String> command, Path home, Path log, Duration reply) {
+        return start(command, home, log, reply, Map.of());
+    }
+
+    static McpClient start(List<String> command, Path home, Path log, Duration reply,
+            Map<String, String> environment) {
         ProcessBuilder builder = new ProcessBuilder(command)
                 .redirectError(ProcessBuilder.Redirect.appendTo(new File(log.toString())));
         Path noRunner = log.resolveSibling("no-bot-runner");
@@ -57,6 +62,7 @@ final class McpClient implements Mcp {
         for (String inherited : List.of("VITAMINMCP_TOKEN", "VITAMINMCP_CLIENT_TOOLS")) {
             builder.environment().remove(inherited);
         }
+        builder.environment().putAll(environment);
         McpClient client;
         try {
             Files.write(noRunner, new byte[0]);
@@ -137,6 +143,18 @@ final class McpClient implements Mcp {
             }
         }
         return new Reply(Boolean.TRUE.equals(result.get("isError")), text.toString(), images);
+    }
+
+    void kill() {
+        process.destroyForcibly();
+        try {
+            process.waitFor(30, TimeUnit.SECONDS);
+            input.close();
+        } catch (IOException e) {
+            System.err.println("smoke: the input of the killed MCP server: " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

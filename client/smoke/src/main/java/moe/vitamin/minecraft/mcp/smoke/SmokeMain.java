@@ -57,6 +57,7 @@ final class SmokeMain {
             case PAIRING -> pairing(spec, settings);
             case DIAGNOSE -> diagnose(spec, settings);
             case ACT -> act(spec, settings);
+            case LAUNCH, LAUNCH_ENDS, LAUNCH_PERSON -> launch(spec, settings);
         };
     }
 
@@ -327,6 +328,42 @@ final class SmokeMain {
             summarize(settings, run.checks());
         }
         return run.checks().exitCode();
+    }
+
+    private static int launch(Spec spec, Settings settings) throws IOException {
+        int port = settings.serverPort();
+        int agent = agentPort(spec);
+        String system = System.getProperty("os.name");
+        StandInData standIn = new StandInData(settings.launching().standIn());
+        try (PackHost host = new PackHost(settings.pack());
+                Transport server = paper(spec, settings, settings.serverDirectory().resolve("a"), port, agent,
+                        "server-a.log", List.of("require-resource-pack=true", "resource-pack=" + host.url(),
+                                "accepts-transfers=true"), false)) {
+            LaunchRun run = new LaunchRun(spec, () -> launchingServer(settings), standIn,
+                    new LaunchRun.Site(server, port, agent, host), settings.home(), settings.out(),
+                    system.startsWith("Linux") ? new XdotoolHands() : null, system);
+            try {
+                switch (settings.check()) {
+                    case LAUNCH -> run.play();
+                    case LAUNCH_ENDS -> run.ends();
+                    default -> run.persons();
+                }
+            } finally {
+                summarize(settings, run.checks());
+            }
+            return run.checks().exitCode();
+        }
+    }
+
+    private static McpClient launchingServer(Settings settings) {
+        return McpClient.start(
+                List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
+                settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY,
+                Map.of("VITAMINMCP_CLIENT_LAUNCH", "true",
+                        "VITAMINMCP_CLIENT_LAUNCHER", settings.launching().standIn().toString(),
+                        "VITAMINMCP_CLIENT_CONTROL", "true",
+                        "VITAMINMCP_CLIENT_MOD_JARS", settings.launching().modJars().toString(),
+                        "VITAMINMCP_RUNNER_JAR", settings.launching().runner().toString()));
     }
 
     private static int judged(Settings settings, Judge.Verdict verdict) throws IOException {

@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 
 final class PackHost implements AutoCloseable {
 
@@ -16,6 +18,7 @@ final class PackHost implements AutoCloseable {
 
     private final HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>();
+    private volatile CountDownLatch gate = new CountDownLatch(0);
 
     PackHost(Path pack) throws IOException {
         this(Map.of(ONLY, Files.readAllBytes(pack)));
@@ -26,11 +29,30 @@ final class PackHost implements AutoCloseable {
         packs.forEach((path, bytes) -> server.createContext(path, exchange -> {
             try (exchange) {
                 requests.add(exchange.getRequestURI().toString());
+                pass();
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);
             }
         }));
+        server.setExecutor(Executors.newCachedThreadPool(Thread.ofPlatform().daemon().factory()));
         server.start();
+    }
+
+    void hold() {
+        gate = new CountDownLatch(1);
+    }
+
+    void release() {
+        gate.countDown();
+    }
+
+    private void pass() throws IOException {
+        try {
+            gate.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted while the pack was held back", e);
+        }
     }
 
     String url() {

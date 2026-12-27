@@ -1,0 +1,104 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.LongSupplier;
+
+final class LaunchCalls {
+
+    static final String TOOL = "client_launch";
+    static final Duration ONE_CALL = Duration.ofSeconds(45);
+    private static final Set<String> PASSING = Set.of("waiting_for_launcher", "starting", "joining");
+
+    record Answer(Map<String, Object> facts, Mcp.Reply reply) {
+
+        String status() {
+            return String.valueOf(facts.get("status"));
+        }
+    }
+
+    private final Mcp mcp;
+    private final String session;
+    private final LongSupplier nanos;
+    private long longestMillis;
+
+    LaunchCalls(Mcp mcp, String session) {
+        this(mcp, session, System::nanoTime);
+    }
+
+    LaunchCalls(Mcp mcp, String session, LongSupplier nanos) {
+        this.mcp = mcp;
+        this.session = session;
+        this.nanos = nanos;
+    }
+
+    long longestMillis() {
+        return longestMillis;
+    }
+
+    Mcp.Reply raw(boolean stop) {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("session", session);
+        if (stop) {
+            arguments.put("stop", true);
+        }
+        long from = nanos.getAsLong();
+        Mcp.Reply reply = mcp.call(TOOL, arguments);
+        Duration took = Duration.ofNanos(nanos.getAsLong() - from);
+        longestMillis = Math.max(longestMillis, took.toMillis());
+        require(took.compareTo(ONE_CALL) <= 0,
+                TOOL + " took " + took.toMillis() + " ms, the limit is " + ONE_CALL.toSeconds() + " s");
+        return reply;
+    }
+
+    Answer call() {
+        Mcp.Reply reply = raw(false);
+        require(!reply.error(), TOOL + " failed: " + reply.text());
+        return new Answer(Json.object(Json.parse(reply.text())), reply);
+    }
+
+    Answer stop() {
+        Mcp.Reply reply = raw(true);
+        require(!reply.error(), TOOL + " stop failed: " + reply.text());
+        Answer answer = new Answer(Json.object(Json.parse(reply.text())), reply);
+        require(answer.status().equals("stopped"), "stop answered " + reply.text());
+        return answer;
+    }
+
+    Answer until(String wanted, Duration within) {
+        List<String> seen = new java.util.ArrayList<>();
+        long deadline = nanos.getAsLong() + within.toNanos();
+        while (true) {
+            Answer answer = call();
+            if (seen.isEmpty() || !seen.getLast().equals(answer.status())) {
+                seen.add(answer.status());
+            }
+            if (answer.status().equals(wanted)) {
+                return answer;
+            }
+            require(PASSING.contains(answer.status()),
+                    "waiting for " + wanted + " the statuses were " + seen + ": " + answer.reply().text());
+            require(nanos.getAsLong() < deadline,
+                    "no " + wanted + " in " + within.toSeconds() + " s, the statuses were " + seen);
+        }
+    }
+
+    String refused(String code, Duration within) {
+        long deadline = nanos.getAsLong() + within.toNanos();
+        while (true) {
+            Mcp.Reply reply = raw(false);
+            if (reply.error()) {
+                require(reply.text().contains(code + ":"), "expected " + code + " but got " + reply.text());
+                return reply.text();
+            }
+            String status = String.valueOf(Json.object(Json.parse(reply.text())).get("status"));
+            require(PASSING.contains(status), "expected " + code + " but the status is " + status);
+            require(nanos.getAsLong() < deadline, "no " + code + " in " + within.toSeconds() + " s");
+        }
+    }
+}

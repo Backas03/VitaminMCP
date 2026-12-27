@@ -76,6 +76,7 @@ tasks.register<JavaExec>("smoke") {
         "mc", "shots", "checks", "commands", "eula",
         "marker.server", "marker.out", "marker.pack",
         "server.jar", "server.dir", "server.java", "client.dir", "client.java.home",
-        "mcp.jar", "agent.jar", "velocity.jar", "test.plugin.jar"
+        "mcp.jar", "agent.jar", "velocity.jar", "test.plugin.jar",
+        "launcher", "mod.jars", "runner.script"
     ).forEach { name -> forwarded(name)?.let { systemProperty(name, it) } }
 }

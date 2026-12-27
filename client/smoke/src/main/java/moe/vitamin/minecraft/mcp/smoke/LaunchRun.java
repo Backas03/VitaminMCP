@@ -1,0 +1,478 @@
+package moe.vitamin.minecraft.mcp.smoke;
+
+import static moe.vitamin.minecraft.mcp.smoke.Checks.require;
+
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
+import javax.imageio.ImageIO;
+
+final class LaunchRun {
+
+    private static final String SESSION = "marker";
+    private static final Duration READY = Duration.ofMinutes(10);
+    private static final Duration ENDS = Duration.ofSeconds(60);
+    private static final Duration ABSENT = Duration.ofSeconds(10);
+    private static final Duration SURVIVES = Duration.ofSeconds(30);
+    private static final Duration ANSWERS = Duration.ofSeconds(60);
+    private static final String WINDOW_LINE = "Backend library: LWJGL";
+    private static final String ENDS_LINE = "ends it now";
+
+    record Site(Transport server, int port, int agentPort, PackHost pack) {
+    }
+
+    private final Spec spec;
+    private final Supplier<McpClient> servers;
+    private final StandInData standIn;
+    private final Site site;
+    private final Path home;
+    private final Path out;
+    private final Hands hands;
+    private final String system;
+    private final Checks checks = new Checks();
+
+    LaunchRun(Spec spec, Supplier<McpClient> servers, StandInData standIn, Site site, Path home, Path out,
+            Hands hands, String system) {
+        this.spec = spec;
+        this.servers = servers;
+        this.standIn = standIn;
+        this.site = site;
+        this.home = home;
+        this.out = out;
+        this.hands = hands;
+        this.system = system;
+    }
+
+    Checks checks() {
+        return checks;
+    }
+
+    static List<Object> windowOptions(Spec spec) {
+        return List.copyOf(Json.object(spec.get("clientOptions", "values")).entrySet().stream()
+                .filter(option -> !option.getKey().equals("resourcePacks"))
+                .map(option -> (Object) (option.getKey() + ":" + option.getValue()))
+                .toList());
+    }
+
+    void play() {
+        if (system.startsWith("Windows")) {
+            refusesRaisedRights();
+            return;
+        }
+        standIn.set("options", windowOptions(spec));
+        play("quickPlay");
+        play("server");
+    }
+
+    private void refusesRaisedRights() {
+        checks.run("raisedRightsAreRefused", () -> {
+            try (McpClient mcp = session()) {
+                Mcp.Reply reply = new LaunchCalls(mcp, SESSION).raw(false);
+                require(reply.error() && reply.text().contains("launch_failed")
+                        && reply.text().contains("administrator rights"), "expected a refusal of the rights, got "
+                                + reply.text());
+            }
+        });
+        for (String name : List.of("ready", "picture", "playerOnline", "notOnServer", "serversDat", "noTicket",
+                "transfer", "escape", "ends", "personsGame")) {
+            checks.skip(name, "Windows runners have high integrity, and the launcher refuses to start anything there");
+        }
+    }
+
+    private String player() {
+        return spec.text("server", "username");
+    }
+
+    private McpClient session() {
+        McpClient mcp = servers.get();
+        try {
+            Sessions.open(mcp, SESSION, site.agentPort());
+        } catch (RuntimeException e) {
+            mcp.close();
+            throw e;
+        }
+        return mcp;
+    }
+
+    private void play(String form) {
+        standIn.set("form", form);
+        try (McpClient mcp = session()) {
+            LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+            if (form.equals("quickPlay")) {
+                checks.run("playerOnlineWithABotOfTheSameName", () -> playerOnline(mcp, calls));
+            }
+            byte[] serversDat = serversDatIfMade();
+            LaunchCalls.Answer[] ready = new LaunchCalls.Answer[1];
+            checks.run(form + "Ready", () -> {
+                ready[0] = calls.until("ready", READY);
+                picture(ready[0]);
+                require(Boolean.TRUE.equals(ready[0].facts().get("control")),
+                        "control is off: " + ready[0].reply().text());
+                site.server().awaitPlayer(player());
+            });
+            if (ready[0] == null) {
+                checks.skip(form + "Rest", "the game did not get ready");
+                return;
+            }
+            checks.run(form + "PictureShowsBothMarkers", () -> markers(calls));
+            if (form.equals("quickPlay")) {
+                checks.run("notOnServerAfterAKick", () -> kicked(calls));
+                checks.run("stopEndsTheGame", () -> {
+                    calls.stop();
+                    ended();
+                });
+            } else {
+                escape(mcp, calls);
+                checks.run("transferToAServerOutsideTheTicketIsRefused", this::transfer);
+                checks.run("stopAfterTheTransfer", () -> {
+                    calls.stop();
+                    ended();
+                });
+            }
+            checks.run(form + "LeavesServersDatUnchanged", () -> {
+                byte[] after = serversDat();
+                require(java.util.Arrays.equals(serversDat, after), "servers.dat changed: "
+                        + length(serversDat) + " bytes before, " + length(after) + " after");
+            });
+            checks.note(form + "LongestCallMillis", calls.longestMillis());
+        }
+    }
+
+    private static int length(byte[] bytes) {
+        return bytes == null ? 0 : bytes.length;
+    }
+
+    private byte[] serversDatIfMade() {
+        return hasInstance() ? serversDat() : null;
+    }
+
+    private byte[] serversDat() {
+        Path file = standIn.instance().resolve("minecraft").resolve("servers.dat");
+        try {
+            return Files.exists(file) ? Files.readAllBytes(file) : null;
+        } catch (IOException e) {
+            throw new SmokeException("cannot read " + file + ": " + e);
+        }
+    }
+
+    private void picture(LaunchCalls.Answer answer) throws IOException {
+        require(answer.reply().images().size() == 1, "ready came without one picture: " + answer.reply().text());
+        BufferedImage image = ImageIO.read(new java.io.ByteArrayInputStream(answer.reply().images().getFirst().data()));
+        require(image != null, "the picture of ready is not an image");
+    }
+
+    private void markers(LaunchCalls calls) throws IOException {
+        site.server().run(spec.texts("server", "setup"));
+        site.server().awaitPlayerAt(player(), 0.0, 198.38, 0.0);
+        site.server().run(spec.texts("server", "show", "a"));
+        Judge judge = new Judge(spec);
+        Path kept = out.resolve("launch-picture.png");
+        List<String> last = new ArrayList<>();
+        try {
+            Await.until("the picture of client_launch to show set a", ANSWERS, () -> {
+                LaunchCalls.Answer answer = calls.call();
+                require("ready".equals(answer.status()), "no longer ready: " + answer.reply().text());
+                require(answer.facts().get("file") instanceof String, "no file: " + answer.reply().text());
+                try {
+                    Files.copy(Path.of((String) answer.facts().get("file")), kept,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    last.clear();
+                    last.addAll(judge.mismatches(ImageIO.read(kept.toFile()), "a"));
+                } catch (IOException e) {
+                    throw new SmokeException("cannot read the picture: " + e);
+                }
+                return last.isEmpty() ? true : null;
+            });
+        } catch (Await.TimedOut e) {
+            throw new SmokeException(e.getMessage() + ": " + last);
+        }
+    }
+
+    private void playerOnline(McpClient mcp, LaunchCalls calls) {
+        Mcp.Reply bot = mcp.call("bot_spawn", Map.of("session", SESSION, "name", player()));
+        require(!bot.error(), "the bot did not join: " + bot.text());
+        int before = standIn.games().size();
+        calls.refused("player_online", READY);
+        site.server().awaitPlayer(player());
+        if (standIn.games().size() > before) {
+            ended();
+        }
+        Mcp.Reply reset = mcp.call("session_reset", Map.of("session", SESSION));
+        require(!reset.error(), "session_reset failed: " + reset.text());
+        awaitAbsent();
+    }
+
+    private void kicked(LaunchCalls calls) {
+        long asked = System.nanoTime();
+        site.server().run(List.of("kick " + player()));
+        Await.until("not_on_server", ANSWERS, () -> "not_on_server".equals(calls.call().status()) ? true : null);
+        checks.note("secondsFromKickToNotOnServer", Duration.ofNanos(System.nanoTime() - asked).toMillis() / 1000.0);
+        require("not_on_server".equals(calls.call().status()), "it did not stay not_on_server");
+        require(!site.server().reaches("execute if entity @a[name=" + player() + "]", ABSENT),
+                "the game joined again by itself");
+    }
+
+    private void transfer() throws IOException {
+        try (ServerSocket elsewhere = new ServerSocket(0, 1, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}))) {
+            elsewhere.setSoTimeout((int) ABSENT.toMillis());
+            site.server().run(List.of("transfer 127.0.0.1 " + Guard.port(elsewhere.getLocalPort()) + " " + player()));
+            awaitAbsent();
+            try {
+                elsewhere.accept().close();
+                throw new SmokeException("the game connected to the server it was transferred to");
+            } catch (SocketTimeoutException refused) {
+                System.out.println("smoke: nothing connected to the other server");
+            }
+        }
+    }
+
+    private void escape(McpClient mcp, LaunchCalls calls) {
+        if (hands == null) {
+            checks.skip("escapeStopsControl", "this system has no way here to press a key as a person does");
+            return;
+        }
+        checks.run("escapeStopsControl", () -> {
+            Map<String, Object> wait = ActCalls.waitTicks(1);
+            Mcp.Reply first = mcp.call(ActCalls.TOOL, ActCalls.arguments(SESSION, List.of(wait)));
+            require(!first.error(), "client_act failed before Esc: " + first.text());
+            hands.focusGame();
+            hands.tap("Escape");
+            Await.until("client_act to be refused after Esc", ANSWERS, () -> {
+                Mcp.Reply reply = mcp.call(ActCalls.TOOL, ActCalls.arguments(SESSION, List.of(wait)));
+                return reply.error() && reply.text().contains(ActAnswers.CANCELLED) ? true : null;
+            });
+        });
+    }
+
+    private void awaitAbsent() {
+        Await.until("the player to be gone from the server", ENDS,
+                () -> site.server().reaches("execute unless entity @a[name=" + player() + "]", Duration.ofSeconds(1))
+                        ? true : null);
+    }
+
+    private StandInData.Game ended() {
+        return Await.until("every game the stand-in started to end", ENDS, () -> {
+            List<StandInData.Game> games = standIn.games();
+            require(!games.isEmpty(), "the stand-in started no game");
+            return games.stream().noneMatch(StandInData.Game::alive) && games.getLast().exit() != null
+                    ? games.getLast() : null;
+        });
+    }
+
+    private void endedWithZero() {
+        StandInData.Game game = ended();
+        require(game.exit() == 0, "the game ended with " + game.exit());
+    }
+
+    void ends() {
+        standIn.set("options", windowOptions(spec));
+        for (boolean killed : List.of(false, true)) {
+            String how = killed ? "Killed" : "Closed";
+            checks.run("serverIs" + how + "WhileTheLauncherPrepares", () -> preparing(killed));
+            checks.run("serverIs" + how + "WhileTheGameLoads", () -> loading(killed));
+            checks.run("serverIs" + how + "WhileTheGameJoins", () -> joining(killed));
+            checks.run("serverIs" + how + "WhileTheGameIsPlayed", () -> playing(killed));
+        }
+    }
+
+    private static void end(McpClient mcp, boolean killed) {
+        if (killed) {
+            mcp.kill();
+        } else {
+            mcp.close();
+        }
+    }
+
+    private void preparing(boolean killed) {
+        int before = standIn.games().size();
+        standIn.hold(true);
+        McpClient mcp = session();
+        try {
+            String status = new LaunchCalls(mcp, SESSION).call().status();
+            require(status.equals("waiting_for_launcher"), "expected the launcher to be waited for, got " + status);
+        } finally {
+            end(mcp, killed);
+            standIn.hold(false);
+        }
+        Await.until("the launcher to start the late game", ENDS,
+                () -> standIn.games().size() > before ? true : null);
+        endedWithZero();
+        windowNeverOpened();
+    }
+
+    private void loading(boolean killed) {
+        int before = standIn.games().size();
+        McpClient mcp = session();
+        try {
+            LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+            calls.call();
+            Await.until("the game process", READY, () -> standIn.games().size() > before ? true : null);
+        } finally {
+            end(mcp, killed);
+        }
+        endedWithZero();
+        awaitAbsent();
+    }
+
+    private void joining(boolean killed) {
+        forgetDownloadedPacks();
+        int asked = site.pack().requests().size();
+        site.pack().hold();
+        try {
+            McpClient mcp = session();
+            try {
+                new LaunchCalls(mcp, SESSION).until("joining", READY);
+                Await.until("the game to ask for the pack while it joins", ANSWERS,
+                        () -> site.pack().requests().size() > asked ? true : null);
+            } finally {
+                end(mcp, killed);
+            }
+            endedWithZero();
+        } finally {
+            site.pack().release();
+        }
+        awaitAbsent();
+    }
+
+    private void playing(boolean killed) {
+        McpClient mcp = session();
+        try {
+            new LaunchCalls(mcp, SESSION).until("ready", READY);
+            site.server().awaitPlayer(player());
+        } finally {
+            end(mcp, killed);
+        }
+        endedWithZero();
+        awaitAbsent();
+    }
+
+    private void forgetDownloadedPacks() {
+        if (!hasInstance()) {
+            return;
+        }
+        Path downloads = standIn.instance().resolve("minecraft").resolve("downloads");
+        if (!Files.isDirectory(downloads)) {
+            return;
+        }
+        try (var all = Files.walk(downloads)) {
+            for (Path one : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.delete(one);
+            }
+        } catch (IOException e) {
+            throw new SmokeException("cannot delete " + downloads + ": " + e);
+        }
+    }
+
+    private boolean hasInstance() {
+        try (var listed = Files.list(standIn.folder().resolve("instances"))) {
+            return listed.findAny().isPresent();
+        } catch (IOException e) {
+            throw new SmokeException("cannot list the instances: " + e);
+        }
+    }
+
+    private Path gameLog() {
+        return standIn.instance().resolve("minecraft").resolve("logs").resolve("latest.log");
+    }
+
+    private void windowNeverOpened() {
+        try {
+            String log = Files.readString(gameLog(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            require(log.contains(ENDS_LINE), "the game log does not say the mod ended the game");
+            require(!log.contains(WINDOW_LINE), "the game had opened its window before it ended");
+        } catch (IOException e) {
+            throw new SmokeException("cannot read the game log: " + e);
+        }
+    }
+
+    void persons() {
+        standIn.set("options", windowOptions(spec));
+        checks.run("instanceIsMade", () -> {
+            try (McpClient mcp = session()) {
+                LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+                calls.until("ready", READY);
+                calls.stop();
+            }
+            ended();
+        });
+        checks.run("noWindowWithoutATicket", () -> {
+            int before = standIn.games().size();
+            Process launcher = byHand("--server", UUID.randomUUID() + ".vitaminmcp.invalid:1");
+            waitFor(launcher);
+            require(standIn.games().size() > before, "the stand-in started no game");
+            endedWithZero();
+            windowNeverOpened();
+            require(!site.server().reaches("execute if entity @a[name=" + player() + "]", ABSENT),
+                    "a game without a ticket joined the server");
+        });
+        checks.run("aGameAPersonStartedSurvives", this::survives);
+    }
+
+    private Process byHand(String... more) {
+        List<String> command = new ArrayList<>(List.of(standIn.program().toString(), "--launch",
+                standIn.instance().getFileName().toString()));
+        command.addAll(List.of(more));
+        ProcessBuilder builder = new ProcessBuilder(command)
+                .directory(standIn.folder().toFile())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().put("VITAMINMCP_HOME", home.toString());
+        try {
+            return builder.start();
+        } catch (IOException e) {
+            throw new SmokeException("cannot start the stand-in: " + e);
+        }
+    }
+
+    private static void waitFor(Process process) {
+        try {
+            process.onExit().get(READY.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {
+            process.destroyForcibly();
+            throw new SmokeException("the stand-in did not end: " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SmokeException("interrupted waiting for the stand-in");
+        }
+    }
+
+    private void survives() {
+        Process launcher = byHand();
+        RunningClient persons = null;
+        try {
+            persons = Handshakes.await(home, java.util.Set.of(), READY, launcher);
+            try (McpClient mcp = session()) {
+                LaunchCalls calls = new LaunchCalls(mcp, SESSION);
+                calls.until("ready", READY);
+                site.server().awaitPlayer(player());
+            }
+            awaitAbsent();
+            require(!launcher.waitFor(SURVIVES.toSeconds(), TimeUnit.SECONDS),
+                    "the game a person started ended with the MCP server");
+            require(persons.instanceId().equals(persons.control().hello().get("instanceId")),
+                    "the game a person started no longer answers hello");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SmokeException("interrupted");
+        } finally {
+            if (persons != null) {
+                persons.close();
+            }
+            launcher.descendants().forEach(ProcessHandle::destroyForcibly);
+            launcher.destroyForcibly();
+        }
+    }
+}

@@ -22,10 +22,14 @@ record Settings(
         Path mcpJar,
         Path agentJar,
         Path velocityJar,
-        Path testPluginJar) {
+        Path testPluginJar,
+        Launching launching) {
 
     enum Check {
-        CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING, DIAGNOSE, ACT
+        CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING, DIAGNOSE, ACT, LAUNCH, LAUNCH_ENDS, LAUNCH_PERSON
+    }
+
+    record Launching(Path standIn, Path modJars, Path runner) {
     }
 
     Path home() {
@@ -52,6 +56,8 @@ record Settings(
         Check check = check(or(property.apply("checks"), "capture"));
         boolean agent = check == Check.ATTACH || check == Check.PAIRING || check == Check.DIAGNOSE
                 || check == Check.ACT;
+        boolean tool = check == Check.LAUNCH || check == Check.LAUNCH_ENDS || check == Check.LAUNCH_PERSON;
+        agent = agent || tool;
         boolean launches = check == Check.REFUSALS || check == Check.PAIRING || check == Check.DIAGNOSE
                 || check == Check.ACT;
         if ((agent || launches) && !stdin) {
@@ -77,7 +83,9 @@ record Settings(
                 agent || check == Check.REFUSALS ? path(required(property, "mcp.jar")) : null,
                 agent ? path(required(property, "agent.jar")) : null,
                 check == Check.PAIRING ? path(required(property, "velocity.jar")) : null,
-                check == Check.DIAGNOSE || check == Check.ACT ? path(required(property, "test.plugin.jar")) : null);
+                check == Check.DIAGNOSE || check == Check.ACT ? path(required(property, "test.plugin.jar")) : null,
+                tool ? new Launching(path(required(property, "launcher")), path(required(property, "mod.jars")),
+                        path(required(property, "runner.script"))) : null);
     }
 
     private static Check check(String checks) {
@@ -86,11 +94,12 @@ record Settings(
                 return check;
             }
         }
-        throw new IllegalArgumentException("checks must be capture, control, attach, refusals, pairing, diagnose or act");
+        throw new IllegalArgumentException("checks must be capture, control, attach, refusals, pairing, diagnose, act, "
+                + "launch, launch-ends or launch-person");
     }
 
     private static String name(Check check) {
-        return check.name().toLowerCase(Locale.ROOT);
+        return check.name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
     private static String required(Function<String, String> property, String name) {
