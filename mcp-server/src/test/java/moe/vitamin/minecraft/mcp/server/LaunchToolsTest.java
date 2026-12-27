@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -562,6 +563,41 @@ class LaunchToolsTest {
     }
 
     @Test
+    void onLinuxNothingIsStartedWithoutADisplay() throws Exception {
+        for (Map<String, String> passed : List.of(Map.<String, String>of(),
+                Map.of("DISPLAY", "", "WAYLAND_DISPLAY", "", "XDG_RUNTIME_DIR", "/run"))) {
+            serve("Linux", passed);
+            assertRefused("launch_failed", launch(), "neither DISPLAY nor WAYLAND_DISPLAY",
+                    "Ask the person to add DISPLAY, WAYLAND_DISPLAY, XAUTHORITY and "
+                            + "XDG_RUNTIME_DIR");
+            assertNothingWasStarted();
+        }
+
+        serve(LaunchTools.of("Linux", Map.of("VITAMINMCP_CLIENT_LAUNCH", "true")::get));
+        assertRefused("launch_failed", launch(), "neither DISPLAY nor WAYLAND_DISPLAY");
+    }
+
+    @Test
+    void oneDisplayIsEnoughOnLinux() throws Exception {
+        assertStarts("Linux", Map.of("DISPLAY", ":0"));
+        assertStarts("Linux", Map.of("WAYLAND_DISPLAY", "wayland-0"));
+    }
+
+    @Test
+    void windowsAndMacOsAreNotAskedForADisplay() throws Exception {
+        assertStarts("Windows 11", Map.of());
+        assertStarts("Mac OS X", Map.of());
+    }
+
+    private void assertStarts(String system, Map<String, String> environment) throws Exception {
+        serve(system, environment);
+        assertEquals("waiting_for_launcher",
+                said(launchOnceItIsClosed()).path("status").asText());
+        game();
+        assertEquals("stopped", said(launch("{\"stop\":true}")).path("status").asText());
+    }
+
+    @Test
     void whatTheServerRunsHasToFitAMod() throws IOException {
         agent.version = "1.21.9 (MC: 1.21.9)";
         assertRefused("version_not_supported", launch(), "1.21.9", ": 1.21.8.");
@@ -757,13 +793,25 @@ class LaunchToolsTest {
         }
     }
 
-    private void serve(LaunchTools.Limits limits, boolean control) throws IOException {
+    private void serve(LaunchTools.Limits limits, boolean control) {
+        serve(tools(limits, control, true));
+    }
+
+    private void serve(String system, Map<String, String> environment) {
+        serve(tools(QUICK, true, LaunchTools.hasDisplay(system, environment::get)));
+    }
+
+    private LaunchTools tools(LaunchTools.Limits limits, boolean control, boolean display) {
+        return new LaunchTools(multimc.launcher,
+                new ModJars("4.1.0", jars.toString(), null, null, Duration.ofSeconds(5)),
+                control, display, limits);
+    }
+
+    private void serve(LaunchTools tools) {
         if (server != null) {
             server.stopControl().join();
         }
-        server = new VitaminMcpServer(new LaunchTools(multimc.launcher,
-                new ModJars("4.1.0", jars.toString(), null, null, Duration.ofSeconds(5)),
-                control, limits), () -> temporary.resolve("no-runner"));
+        server = new VitaminMcpServer(tools, () -> temporary.resolve("no-runner"));
         session("lobby");
     }
 

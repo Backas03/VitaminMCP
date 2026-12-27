@@ -29,6 +29,8 @@ final class LaunchTools implements AutoCloseable {
     private static final String LAUNCHER_DATA = "VITAMINMCP_CLIENT_LAUNCHER_DATA";
     private static final String CONTROL = "VITAMINMCP_CLIENT_CONTROL";
     private static final String ON = "true";
+    private static final String LINUX = "Linux";
+    private static final List<String> DISPLAYS = List.of("DISPLAY", "WAYLAND_DISPLAY");
 
     private static final String WAITING = "waiting_for_launcher";
     private static final String STARTING = "starting";
@@ -71,26 +73,34 @@ final class LaunchTools implements AutoCloseable {
     private final ClientLauncher launcher;
     private final ModJars jars;
     private final boolean control;
+    private final boolean display;
     private final Limits limits;
 
     private Game game;
     private String told = STOPPED;
 
-    LaunchTools(ClientLauncher launcher, ModJars jars, boolean control, Limits limits) {
+    LaunchTools(ClientLauncher launcher, ModJars jars, boolean control, boolean display,
+            Limits limits) {
         this.launcher = launcher;
         this.jars = jars;
         this.control = control;
+        this.display = display;
         this.limits = limits;
     }
 
-    static LaunchTools of(UnaryOperator<String> environment) {
+    static LaunchTools of(String system, UnaryOperator<String> environment) {
         return ON.equals(environment.apply(SWITCH))
                 ? new LaunchTools(
                         new ClientLauncher(
                                 environment.apply(LAUNCHER), environment.apply(LAUNCHER_DATA)),
                         ModJars.of(environment), ON.equals(environment.apply(CONTROL)),
-                        Limits.USUAL)
+                        hasDisplay(system, environment), Limits.USUAL)
                 : null;
+    }
+
+    static boolean hasDisplay(String system, UnaryOperator<String> environment) {
+        return !LINUX.equals(system) || DISPLAYS.stream().map(environment)
+                .anyMatch(display -> display != null && !display.isBlank());
     }
 
     static IllegalStateException refused(String code, String why) {
@@ -195,6 +205,14 @@ final class LaunchTools implements AutoCloseable {
 
     private void start(String name, Session session, Map<String, Session> sessions,
             ClientTools clients, Call call) {
+        if (!display) {
+            throw refused("launch_failed", "This MCP server was given neither DISPLAY nor "
+                    + "WAYLAND_DISPLAY, so MultiMC could open no window, and nothing was started. "
+                    + "Some MCP clients do not pass these variables on. Ask the person to add "
+                    + "DISPLAY, WAYLAND_DISPLAY, XAUTHORITY and XDG_RUNTIME_DIR to what their MCP "
+                    + "client passes on to this server, and to restart it. Do not do it for them."
+                    + THEIR_OWN_GAME);
+        }
         requireLocal(name, session.host(), session.port(), session.mcpPort(), session.token());
         String version = writableVersion(name, session);
         String playing = clients.playingOn(name, sessions);

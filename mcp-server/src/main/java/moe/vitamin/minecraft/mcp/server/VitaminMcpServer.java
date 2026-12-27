@@ -92,7 +92,8 @@ public final class VitaminMcpServer {
 
     static VitaminMcpServer stdio(UnaryOperator<String> environment) {
         return new VitaminMcpServer(
-                LaunchTools.of(environment), SessionTools::runnerBesideThisJar);
+                LaunchTools.of(System.getProperty("os.name"), environment),
+                SessionTools::runnerBesideThisJar);
     }
 
     static VitaminMcpServer shared(String clientToolsSetting) {
