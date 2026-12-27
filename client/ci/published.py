@@ -36,7 +36,7 @@ OPTIONS = {"onboardAccessibility": "false", "skipMultiplayerWarning": "true", "j
            "soundCategory_master": "0.0"}
 SYSTEM = {"linux": "linux", "win32": "windows", "darwin": "osx"}.get(sys.platform)
 QUOTED = ["Fabric API is not needed", "Install Fabric Loader 0.20.1 or later", "beside `mcp-server.jar`",
-          "`runner.mjs` or a platform `bot-runner-*` asset",
+          "the one `bot-runner-*` for your system",
           "set `read-only: false` in\n`plugins/VitaminMCP/config.yml` and restart the server",
           "`control=true` in the mod's `config/vitaminmcp-client.properties`"]
 OPTIONS = {"onboardAccessibility": "false", "skipMultiplayerWarning": "true", "joinedFirstServer": "true",
