@@ -139,10 +139,17 @@ class Matrix(unittest.TestCase):
     def test_a_check_that_does_not_exist_is_refused(self):
         tree(self.root, NINE)
         for wanted in ({"WANTED_CHECK": '["act", "lunch"]'}, {"WANTED_CHECK": '["launch", "lunch"]'},
-                       {"WANTED_CHECK": '["launch"]', "WANTED_MC": '["1.21.8", "9.9.9"]'},
-                       {"WANTED_CHECK": '["launch"]', "WANTED_OS": '["ubuntu-24.04", "beos"]'}):
+                       {"WANTED_CHECK": '["launch"]', "WANTED_MC": '["1.21.8", "9.9.9"]'}):
             with self.subTest(wanted):
                 self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", **wanted}, status=1)
+
+    def test_another_runner_is_taken_and_named_when_only_launch_checks_are_asked_for(self):
+        tree(self.root, NINE)
+        wanted = {"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_OS": '["ubuntu-24.04", "ubuntu-22.04"]'}
+        self.assertIn('"os":"ubuntu-22.04"', self.listed({**wanted, "WANTED_CHECK": '["capture"]'}))
+        said = io.StringIO()
+        self.listed({**wanted, "WANTED_CHECK": '["launch"]'}, said=said)
+        self.assertIn("ubuntu-22.04 does not run with these choices", said.getvalue())
 
     def test_a_check_that_these_choices_leave_out_is_named(self):
         tree(self.root, NINE)
