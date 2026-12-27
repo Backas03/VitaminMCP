@@ -95,11 +95,21 @@ public final class StandIn {
                     ("#!/bin/sh\nexec \"" + javaProgram() + "\" " + arguments + " \"$@\"\n").getBytes(StandardCharsets.UTF_8));
         }
         Files.writeString(files.resolve("java"), javaProgram() + "\n" + arguments);
-        Path source = files.resolve("stand-in.cs");
-        try (InputStream in = Objects.requireNonNull(StandIn.class.getResourceAsStream("stand-in.cs"))) {
+        return compiled("stand-in.cs", launcherFolder.resolve("StandIn.exe"));
+    }
+
+    static Path tellsWhatItWasGiven(Path folder) throws IOException {
+        return SystemTool.WINDOWS
+                ? compiled("tell.cs", folder.resolve("Tell.exe"))
+                : Stage.program(folder.resolve("Tell"),
+                        "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" > given\nexit 42\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Path compiled(String name, Path program) throws IOException {
+        Path source = program.resolveSibling(name);
+        try (InputStream in = Objects.requireNonNull(StandIn.class.getResourceAsStream(name))) {
             Files.copy(in, source);
         }
-        Path program = launcherFolder.resolve("StandIn.exe");
         SystemTool.Answer compiled = SystemTool.run(new ProcessBuilder(
                 Path.of(System.getenv("SystemRoot"), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe").toString(),
                 "/nologo", "/target:winexe", "/out:" + program, source.toString()), "", Duration.ofSeconds(60));

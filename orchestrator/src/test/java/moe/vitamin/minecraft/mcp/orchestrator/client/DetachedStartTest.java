@@ -86,11 +86,27 @@ class DetachedStartTest {
         assertTrue(asked.get(1).endsWith("data & 100%PATH% (1) ^x"), asked.toString());
         assertEquals(List.of("--launch", "one", "--server", "two"), asked.subList(2, 6));
         stage.ends("launcher.pid");
+        assertEnds(0, started);
+    }
+
+    @Test
+    void everyLetterOfThePathAndTheArgumentsArrivesAndTheCodeIsThatOfTheProgram() throws Exception {
+        String signs = "it's $HOME 실행기" + (SystemTool.WINDOWS ? "" : " \"$HOME\" \\n");
+        Path folder = Files.createDirectory(stage.stage.root.resolve(signs));
+        Path program = StandIn.tellsWhatItWasGiven(folder);
+
+        assertEnds(42, DetachedStart.start(program, List.of("--dir", folder.toString(), "--launch", signs)));
+
+        assertEquals(List.of(program.toString(), "--dir", folder.toString(), "--launch", signs),
+                Files.readAllLines(folder.resolve("given")));
+    }
+
+    private static void assertEnds(int code, ClientLauncher.Started started) throws InterruptedException {
         long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         while (started.exit().isEmpty() && System.nanoTime() < until) {
             Thread.sleep(20);
         }
-        assertEquals(OptionalInt.of(0), started.exit());
+        assertEquals(OptionalInt.of(code), started.exit());
         started.close();
     }
 
