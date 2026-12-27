@@ -50,6 +50,8 @@ final class Launch {
     private boolean settled;
     private boolean stillOpen;
     private boolean over;
+    private boolean endedByPerson;
+    private long personStopUntil;
     private Instant asked;
     private Socket lifeline;
     private ProcessHandle game;
@@ -96,6 +98,10 @@ final class Launch {
 
     synchronized boolean isStillOpen() {
         return stillOpen;
+    }
+
+    synchronized Duration personStopLeft() {
+        return Duration.ofNanos(endedByPerson ? Math.max(0, personStopUntil - System.nanoTime()) : 0);
     }
 
     synchronized Status answer() {
@@ -322,6 +328,10 @@ final class Launch {
         }
         if (finish(Phase.FAILED, new LaunchException(LaunchError.GAME_EXITED, "The game ended and VitaminMCP did not end it: "
                 + "the person closed it or it crashed. Do not start it again before you ask the person."))) {
+            synchronized (this) {
+                endedByPerson = true;
+                personStopUntil = System.nanoTime() + PersonStop.HOLDS.toNanos();
+            }
             try {
                 PersonStop.write(Instant.now());
             } catch (IOException | IllegalStateException unwritten) {

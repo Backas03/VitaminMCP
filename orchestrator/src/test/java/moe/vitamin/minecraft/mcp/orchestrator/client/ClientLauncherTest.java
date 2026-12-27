@@ -440,7 +440,41 @@ class ClientLauncherTest {
         assertTrue(again.getMessage().contains("Ask the person"), again.getMessage());
 
         PersonStop.write(Instant.now().minusSeconds(61));
-        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
+        refused(launcher, request("a", false, NOBODY), LaunchError.PERSON_STOPPED);
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher(QUICK).begin(request("a", false, NOBODY)).phase());
+    }
+
+    @Test
+    void aStopThatCannotBeWrittenHoldsAsWell() throws Exception {
+        ClientLauncher launcher = launcher(QUICK);
+        launcher.begin(request("a", false, NOBODY));
+        Game game = joined(asked(), javaProcess());
+
+        System.setProperty("user.home", stage.modJar.toString());
+        try {
+            game.close();
+            failure(launcher, LaunchError.GAME_EXITED);
+            launcher.stop();
+        } finally {
+            System.setProperty("user.home", stage.home.toString());
+        }
+
+        assertEquals(Optional.empty(), PersonStop.last());
+        refused(launcher, request("a", false, NOBODY), LaunchError.PERSON_STOPPED);
+    }
+
+    @Test
+    void aStopThatComesWhileTheStartIsPreparedHolds() throws Exception {
+        ClientLauncher launcher = launcher(() -> {
+            PersonStop.write(Instant.now());
+            return true;
+        }, QUICK);
+
+        refused(launcher, request("a", false, NOBODY), LaunchError.PERSON_STOPPED);
+
+        assertEquals(List.of("My World"), Stage.names(stage.instances));
+        PersonStop.write(Instant.EPOCH);
+        assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher(QUICK).begin(request("a", false, NOBODY)).phase());
     }
 
     @Test

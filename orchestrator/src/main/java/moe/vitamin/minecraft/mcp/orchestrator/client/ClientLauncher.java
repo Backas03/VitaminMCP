@@ -191,10 +191,11 @@ public final class ClientLauncher implements AutoCloseable {
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
-    private static void refuseAfterTheStopOfAPerson() throws LaunchException {
-        Duration left;
+    private void refuseAfterTheStopOfAPerson() throws LaunchException {
+        Duration left = launch == null ? Duration.ZERO : launch.personStopLeft();
         try {
-            left = PersonStop.left(Instant.now());
+            Duration written = PersonStop.left(Instant.now());
+            left = written.compareTo(left) > 0 ? written : left;
         } catch (IOException | IllegalStateException unreadable) {
             throw new LaunchException(LaunchError.PERSON_STOPPED, "Whether the person stopped the last game cannot be "
                     + "read, so none is started. Tell the person.", unreadable);
@@ -226,6 +227,7 @@ public final class ClientLauncher implements AutoCloseable {
         ServerSocket door = null;
         Launch prepared = null;
         try {
+            refuseAfterTheStopOfAPerson();
             LaunchTicket.removeAll();
             OwnInstance instance = OwnInstance.prepare(multimc.instances(), request.minecraftVersion());
             instance.place(request.modJar());
