@@ -11,6 +11,7 @@ import java.util.UUID;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class HandshakeKeeperTest {
 
@@ -35,6 +36,21 @@ class HandshakeKeeperTest {
         Files.writeString(file, "still here");
         keeper.restore();
         assertEquals("still here", Files.readString(file));
+    }
+
+    @Test
+    void keepsTheFileOnlyUnderTheHomeThatItIsGiven(@TempDir Path home) throws IOException {
+        HandshakeKeeper elsewhere = new HandshakeKeeper(handshake, home);
+        Path there = home.resolve("clients").resolve(file.getFileName());
+        elsewhere.write();
+        String written = Files.readString(there);
+        Files.delete(there);
+        elsewhere.restore();
+        assertEquals(written, Files.readString(there));
+        assertFalse(Files.exists(file));
+        elsewhere.remove();
+        elsewhere.restore();
+        assertFalse(Files.exists(there));
     }
 
     @Test
