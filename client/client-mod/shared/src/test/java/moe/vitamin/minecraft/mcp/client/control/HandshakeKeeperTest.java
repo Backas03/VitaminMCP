@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Properties;
 import java.util.UUID;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import org.junit.jupiter.api.AfterEach;
@@ -43,14 +45,23 @@ class HandshakeKeeperTest {
         HandshakeKeeper elsewhere = new HandshakeKeeper(handshake, home);
         Path there = home.resolve("clients").resolve(file.getFileName());
         elsewhere.write();
-        String written = Files.readString(there);
+        Properties written = read(there);
+        assertEquals(handshake.token(), written.getProperty("token"));
         Files.delete(there);
         elsewhere.restore();
-        assertEquals(written, Files.readString(there));
+        assertEquals(written, read(there));
         assertFalse(Files.exists(file));
         elsewhere.remove();
         elsewhere.restore();
         assertFalse(Files.exists(there));
+    }
+
+    private static Properties read(Path file) throws IOException {
+        Properties written = new Properties();
+        try (InputStream in = Files.newInputStream(file)) {
+            written.load(in);
+        }
+        return written;
     }
 
     @Test
