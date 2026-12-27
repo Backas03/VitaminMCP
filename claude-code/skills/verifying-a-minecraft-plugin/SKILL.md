@@ -305,6 +305,8 @@ screen, so use it for what only a real client shows, and a bot for everything el
 - **`waiting_for_launcher` may need the user.** MultiMC may be downloading, or wait for a sign-in, a
   setup window or an update. Pass on what `message` asks, and go on calling. Do not click in MultiMC,
   and do not read or change its files or its accounts
+- **`not_taken`**: on a Mac, MultiMC was open already and did not take the request. Ask the user to quit it
+  with Cmd+Q, and call again once they did
 - **`not_on_server`**: the game is open and does not join again by itself. Read `client_inspect` with
   `what="diagnostics"`, then ask the user before you call with `stop: true` and start again
 - **`person_stopped` or `game_exited`**: the user may have closed the game on purpose. Ask first
