@@ -92,7 +92,8 @@ public final class VitaminMcpServer {
 
     static VitaminMcpServer stdio(UnaryOperator<String> environment) {
         return new VitaminMcpServer(
-                LaunchTools.of(environment), SessionTools::runnerBesideThisJar);
+                LaunchTools.of(System.getProperty("os.name"), environment),
+                SessionTools::runnerBesideThisJar);
     }
 
     static VitaminMcpServer shared(String clientToolsSetting) {
@@ -174,9 +175,9 @@ public final class VitaminMcpServer {
                 });
             }
         } finally {
-            tools.closeLaunch();
             waiting.values().stream().filter(Accepted::controlsClient)
                     .forEach(accepted -> accepted.call().cancel());
+            tools.closeLaunch();
             worker.close();
             close();
         }
@@ -279,8 +280,9 @@ public final class VitaminMcpServer {
     }
 
     void letGo() {
+        CompletableFuture<Void> released = stopControl();
         tools.closeLaunch();
-        stopControl().join();
+        released.join();
     }
 
     void close() {

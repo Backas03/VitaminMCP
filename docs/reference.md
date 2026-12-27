@@ -287,20 +287,21 @@ The client mod is one jar for each Minecraft version, and a jar loads on that ve
 
 | Minecraft version | Linux | Windows | macOS |
 |---|:---:|:---:|:---:|
-| 1.21.1 | | | |
-| 1.21.3 | | | |
-| 1.21.4 | | | |
-| 1.21.5 | | | |
-| 1.21.6 | | | |
-| 1.21.7 | | | |
-| 1.21.8 | | | |
-| 1.21.11 | | | |
-| 26.1.2 | | | |
+| 1.21.1 | 🟢 | | |
+| 1.21.3 | 🟢 | | |
+| 1.21.4 | 🟢 | | |
+| 1.21.5 | 🟢 | | |
+| 1.21.6 | 🟢 | | |
+| 1.21.7 | 🟢 | | |
+| 1.21.8 | 🟢 | 🟢 | 🟢 |
+| 1.21.11 | 🟢 | | |
+| 26.1.2 | 🟢 | 🟢 | 🟢 |
 
 🟢 the checks passed in a real game with the mod of release 4.0.0. An empty cell means the jar is
 published but was not checked there. Which checks ran is in
-[the issue for 4.0.0](https://github.com/Backas03/VitaminMCP/issues/ISSUE-NUMBER). On macOS only the
-basic ones do.
+[the issue for 4.0.0](https://github.com/Backas03/VitaminMCP/issues/9). Linux runs the
+most checks. On Windows and macOS, `client_act` ran with 1.21.8 only, and on macOS only its basic
+steps.
 
 <!-- client-versions: end -->
 

@@ -29,6 +29,8 @@ final class LaunchTools implements AutoCloseable {
     private static final String LAUNCHER_DATA = "VITAMINMCP_CLIENT_LAUNCHER_DATA";
     private static final String CONTROL = "VITAMINMCP_CLIENT_CONTROL";
     private static final String ON = "true";
+    private static final String LINUX = "Linux";
+    private static final List<String> DISPLAYS = List.of("DISPLAY", "WAYLAND_DISPLAY");
 
     private static final String WAITING = "waiting_for_launcher";
     private static final String STARTING = "starting";
@@ -55,6 +57,10 @@ final class LaunchTools implements AutoCloseable {
 
     private record Game(String session, String host, int port, int mcpPort, boolean verified) {
 
+        private String address() {
+            return host + ":" + port;
+        }
+
         private boolean isOf(String name, Session wanted) {
             return session.equals(name) && host.equals(wanted.host()) && port == wanted.port()
                     && mcpPort == wanted.mcpPort();
@@ -67,26 +73,34 @@ final class LaunchTools implements AutoCloseable {
     private final ClientLauncher launcher;
     private final ModJars jars;
     private final boolean control;
+    private final boolean display;
     private final Limits limits;
 
     private Game game;
     private String told = STOPPED;
 
-    LaunchTools(ClientLauncher launcher, ModJars jars, boolean control, Limits limits) {
+    LaunchTools(ClientLauncher launcher, ModJars jars, boolean control, boolean display,
+            Limits limits) {
         this.launcher = launcher;
         this.jars = jars;
         this.control = control;
+        this.display = display;
         this.limits = limits;
     }
 
-    static LaunchTools of(UnaryOperator<String> environment) {
+    static LaunchTools of(String system, UnaryOperator<String> environment) {
         return ON.equals(environment.apply(SWITCH))
                 ? new LaunchTools(
                         new ClientLauncher(
                                 environment.apply(LAUNCHER), environment.apply(LAUNCHER_DATA)),
                         ModJars.of(environment), ON.equals(environment.apply(CONTROL)),
-                        Limits.USUAL)
+                        hasDisplay(system, environment), Limits.USUAL)
                 : null;
+    }
+
+    static boolean hasDisplay(String system, UnaryOperator<String> environment) {
+        return !LINUX.equals(system) || DISPLAYS.stream().map(environment)
+                .anyMatch(display -> display != null && !display.isBlank());
     }
 
     static IllegalStateException refused(String code, String why) {
@@ -149,13 +163,21 @@ final class LaunchTools implements AutoCloseable {
             default -> {
                 if (!game.isOf(name, session)) {
                     throw refused("busy", "The game that is open was started for session '"
-                            + game.session() + "'. Only one is started at a time. Call "
-                            + "client_launch with that session to go on with it, or with "
-                            + "stop:true to close it first.");
+                            + game.session() + "' at " + game.address() + ". Only one is started "
+                            + "at a time. " + goOnWith(sessions.get(game.session())));
                 }
             }
         }
         return answer(sessions, clients, call, from);
+    }
+
+    private String goOnWith(Session now) {
+        return now != null && game.isOf(game.session(), now)
+                ? "Call client_launch with that session to go on with it, or with stop:true to "
+                        + "close it first."
+                : "That name does not lead to that server any more. Call client_launch with "
+                        + "stop:true to close the game first, or call session_start with that "
+                        + "name for that server to go on with the game.";
     }
 
     private static boolean stops(JsonNode stop) {
@@ -174,13 +196,23 @@ final class LaunchTools implements AutoCloseable {
         if (now.phase() == ClientLauncher.Phase.FAILED) {
             throw refused(now.failure().orElseThrow());
         }
-        told = STOPPED;
+        if (launcher.status().phase() != ClientLauncher.Phase.FAILED) {
+            told = STOPPED;
+        }
         return ToolResult.of(MAPPER.createObjectNode()
                 .put("status", STOPPED).put("message", now.message()));
     }
 
     private void start(String name, Session session, Map<String, Session> sessions,
             ClientTools clients, Call call) {
+        if (!display) {
+            throw refused("launch_failed", "This MCP server was given neither DISPLAY nor "
+                    + "WAYLAND_DISPLAY, so MultiMC could open no window, and nothing was started. "
+                    + "Some MCP clients do not pass these variables on. Ask the person to add "
+                    + "DISPLAY, WAYLAND_DISPLAY, XAUTHORITY and XDG_RUNTIME_DIR to what their MCP "
+                    + "client passes on to this server, and to restart it. Do not do it for them."
+                    + THEIR_OWN_GAME);
+        }
         requireLocal(name, session.host(), session.port(), session.mcpPort(), session.token());
         String version = writableVersion(name, session);
         String playing = clients.playingOn(name, sessions);
@@ -249,7 +281,8 @@ final class LaunchTools implements AutoCloseable {
             throw refused("read_only", "A player who joins changes the server: join events, "
                     + "first-join rewards, saved player data. So the agent of session '" + name
                     + "' has to allow changes first: "
-                    + readOnly.substring(readOnly.indexOf(": ") + 2) + THEIR_OWN_GAME);
+                    + ClientReport.printable(readOnly.substring(readOnly.indexOf(": ") + 2), 500)
+                    + THEIR_OWN_GAME);
         }
         String version = Session.minecraftVersionOf(info);
         if (version == null) {
@@ -359,7 +392,7 @@ final class LaunchTools implements AutoCloseable {
         now.player().ifPresent(player ->
                 result.put("account", ClientReport.printable(player.name(), 64)));
         result.put("session", game.session());
-        result.put("server", game.host() + ":" + game.port());
+        result.put("server", game.address());
         now.instanceId().ifPresent(id -> result.put("client", id.toString()));
         if (!READY.equals(seen.status())) {
             return ToolResult.of(result);

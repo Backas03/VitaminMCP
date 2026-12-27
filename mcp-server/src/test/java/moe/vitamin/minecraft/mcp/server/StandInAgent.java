@@ -28,6 +28,7 @@ final class StandInAgent implements AutoCloseable {
     final List<String> calls = Collections.synchronizedList(new ArrayList<>());
     volatile Boolean readOnly = false;
     volatile Set<String> broken = Set.of();
+    volatile String serverInfoFailure;
     final AtomicInteger drops = new AtomicInteger();
     volatile boolean online = true;
     volatile boolean saysOnline = true;
@@ -74,6 +75,10 @@ final class StandInAgent implements AutoCloseable {
                 result.putArray("content").addObject().put("type", "text")
                         .put("text", answer(tool, params.path("arguments")).toString());
                 result.put("isError", false);
+                if (serverInfoFailure != null && "server_info".equals(tool)) {
+                    ((ObjectNode) result.path("content").path(0)).put("text", serverInfoFailure);
+                    result.put("isError", true);
+                }
             }
             byte[] body = response.toString().getBytes(StandardCharsets.UTF_8);
             try (exchange) {

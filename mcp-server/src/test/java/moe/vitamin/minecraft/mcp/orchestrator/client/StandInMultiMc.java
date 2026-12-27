@@ -18,7 +18,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.contract.client.LaunchAddress;
@@ -32,6 +34,10 @@ public final class StandInMultiMc {
 
     public final ClientLauncher launcher;
     public final Path instances;
+    public final Semaphore preparing = new Semaphore(0);
+    public volatile CountDownLatch mayPrepare = new CountDownLatch(0);
+    public volatile boolean endless;
+    public volatile CountDownLatch mayEnd = new CountDownLatch(0);
     private final BlockingQueue<UUID> asks = new LinkedBlockingQueue<>();
 
     public StandInMultiMc(Path folder) throws IOException {
@@ -46,13 +52,26 @@ public final class StandInMultiMc {
         if (!SystemTool.WINDOWS) {
             Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
         }
-        launcher = new ClientLauncher(program.toString(), null, () -> true,
+        launcher = new ClientLauncher(program.toString(), null, () -> {
+                    preparing.release();
+                    return isOpen(mayPrepare);
+                },
                 (executable, arguments) -> asks.add(
                         LaunchAddress.launchId(arguments.getLast()).orElseThrow()),
-                GameProcess::end,
+                (game, patience) -> isOpen(mayEnd) && !endless
+                        && GameProcess.end(game, patience),
                 new ClientLauncher.Limits(Duration.ofMillis(1), Duration.ofMillis(20),
                         Duration.ofSeconds(60), LONGEST, LONGEST, Duration.ofSeconds(5),
                         Duration.ofSeconds(5), Duration.ofMillis(300)));
+    }
+
+    private static boolean isOpen(CountDownLatch gate) {
+        try {
+            return gate.await(SOON.toSeconds(), TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     public static void main(String[] args) throws InterruptedException {
