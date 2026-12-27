@@ -188,6 +188,32 @@ class ModJarsTest {
     }
 
     @Test
+    void whatToDoWithoutAModIsSaid() throws Exception {
+        String inTheFolder = assertRefused("version_not_supported",
+                given("4.1.0", folder.toString()));
+        assertTrue(inTheFolder.contains("There is no client mod in " + folder), inTheFolder);
+        assertTrue(inTheFolder.contains("If release 4.1.0 has"), inTheFolder);
+        assertTrue(inTheFolder.contains("ask the person"), inTheFolder);
+
+        jar("1.21.1", "{\"version\":\"4.1.0\"}");
+        jar("1.21.11", "{\"version\":\"4.1.0\"}");
+        String others = assertRefused("version_not_supported", given("4.1.0", folder.toString()));
+        assertTrue(others.contains("only client mods for: 1.21.1, 1.21.11."), others);
+
+        String released = assertRefused("version_not_supported",
+                released("4.1.0", checksums("4.1.0", "1.21.1", "1.21.11")));
+        assertTrue(released.contains("only client mods for: 1.21.1, 1.21.11."), released);
+
+        String none = assertRefused("version_not_supported",
+                released("4.1.0", checksums("4.1.0")));
+        assertTrue(none.contains("There is no client mod in "), none);
+        for (String why : List.of(inTheFolder, others, released, none)) {
+            assertFalse(why.contains("["), why);
+            assertTrue(why.contains("bot_spawn"), why);
+        }
+    }
+
+    @Test
     void theChecksumsHaveToBeOfTheSameRelease() throws Exception {
         assertTrue(assertRefused("mod_jar_mismatch", released("4.1.0",
                 checksums("4.0.0", "1.21.8"))).contains("VITAMINMCP_SERVER_JAR"));
@@ -200,8 +226,9 @@ class ModJarsTest {
         assertTrue(assertRefused("download_failed", released("4.1.0", null))
                 .contains(ModJars.FOLDER));
         for (String unusable : List.of("not json", "{}", "[]", "")) {
-            assertRefused("download_failed", released("4.1.0", Files.writeString(
+            String why = assertRefused("download_failed", released("4.1.0", Files.writeString(
                     temporary.resolve("broken.json"), unusable).toString()));
+            assertTrue(why.contains("Ask the person to install VitaminMCP again"), why);
         }
         assertRefused("download_failed",
                 released("4.1.0", temporary.resolve("missing.json").toString()));

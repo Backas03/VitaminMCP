@@ -484,7 +484,7 @@ class LaunchToolsTest {
     @Test
     void whatTheServerRunsHasToFitAMod() throws IOException {
         agent.version = "1.21.9 (MC: 1.21.9)";
-        assertRefused("version_not_supported", launch(), "1.21.9", "[1.21.8]");
+        assertRefused("version_not_supported", launch(), "1.21.9", ": 1.21.8.");
         agent.version = "unknown";
         assertRefused("version_not_supported", launch(), "does not say");
         assertNothingWasStarted();

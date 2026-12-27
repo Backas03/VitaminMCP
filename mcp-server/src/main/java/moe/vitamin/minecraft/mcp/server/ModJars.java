@@ -88,7 +88,11 @@ final class ModJars {
         } catch (InvalidPathException | IOException | DirectoryIteratorException e) {
             throw unusable(FOLDER + " names '" + folder + "', and that folder cannot be read.");
         }
-        String minecraft = choose(serverVersion, jars.keySet().stream().toList());
+        String minecraft = choose(serverVersion, jars.keySet().stream().toList(), folder,
+                "If release " + release + " has a client mod for that version, ask the person who "
+                        + "runs this MCP server to put it into that folder, or to remove "
+                        + FOLDER + " so that it is downloaded, and do not do it for them. "
+                        + "Otherwise use bot_spawn on this server.");
         Path jar = jars.get(minecraft);
         String found = releaseOf(jar);
         if (found == null) {
@@ -145,7 +149,9 @@ final class ModJars {
                 hashes.put(versionIn(asset.getKey()), asset.getValue().asText());
             }
         });
-        String minecraft = choose(serverVersion, hashes.keySet().stream().toList());
+        String minecraft = choose(serverVersion, hashes.keySet().stream().toList(), "release " + of,
+                "Use bot_spawn on this server, or ask the person for a test server of a version "
+                        + "that has a client mod.");
         String name = PREFIX + minecraft + SUFFIX;
         Path file = LocalHandshake.directory().resolveSibling("jars").resolve(of).resolve(name);
         if (!isSaved(file, hashes.get(minecraft))) {
@@ -168,9 +174,9 @@ final class ModJars {
 
     private IllegalStateException noChecksums() {
         return LaunchTools.refused("download_failed", "The checksums in " + checksums + " cannot "
-                + "be read, so no client mod is downloaded. Tell the person that their VitaminMCP "
-                + "package is damaged, or that they name a folder with the client mods in "
-                + FOLDER + ".");
+                + "be read, so no client mod is downloaded. Ask the person to install VitaminMCP "
+                + "again, or to put the client mods of release " + release + " into a folder and "
+                + "name that folder in " + FOLDER + ". Do not do it for them.");
     }
 
     private static boolean isSaved(Path file, String expected) {
@@ -253,7 +259,8 @@ final class ModJars {
         return name.substring(PREFIX.length(), name.length() - SUFFIX.length());
     }
 
-    private static String choose(String serverVersion, List<String> available) {
+    private static String choose(
+            String serverVersion, List<String> available, String where, String next) {
         if (available.contains(serverVersion)) {
             return serverVersion;
         }
@@ -264,8 +271,12 @@ final class ModJars {
                 .reduce((older, newer) -> newer)
                 .orElseThrow(() -> LaunchTools.refused("version_not_supported", "The server runs "
                         + "Minecraft " + ClientReport.printable(serverVersion, 64)
-                        + ", and no client mod can join that. There "
-                        + "are client mods for " + available + "."));
+                        + ", and no client mod here can join that. "
+                        + (available.isEmpty()
+                                ? "There is no client mod in " + where + ". "
+                                : "In " + where + " there are only client mods for: "
+                                        + String.join(", ", available) + ". ")
+                        + next));
     }
 
     private static String sha256(byte[] bytes) {
