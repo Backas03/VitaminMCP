@@ -19,7 +19,7 @@ record Screenshot(
         long framesDrawn,
         long waitedMillis) {
 
-    private static final long SLOW_FRAME_MILLIS = 250;
+    private static final long SLOW_FRAME_MILLIS = 800;
 
     static Screenshot of(Map<String, Object> reply) {
         if (!(reply.get("png") instanceof String png)) {

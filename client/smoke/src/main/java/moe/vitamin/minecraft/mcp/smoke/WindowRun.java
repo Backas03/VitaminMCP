@@ -49,6 +49,7 @@ final class WindowRun implements SmokeRun.Stage {
     private static final int FROM_THE_CORNER = 100;
     private static final int BORDER_REACHES = 44;
     private static final int SAME_CHANNEL = 8;
+    private static final int SHADED_CHANNEL = 20;
     private static final double SAME_SHARE = 0.98;
     private static final double[] CONTROLLED = {0.55, 1};
     private static final double[] WATCHED = {0.3, 0.5};
@@ -87,7 +88,8 @@ final class WindowRun implements SmokeRun.Stage {
     public void afterCaptures() {
         try {
             camera.change(SET);
-            BufferedImage plain = normal("the normal screenshot");
+            BufferedImage first = normal("the normal screenshot");
+            BufferedImage plain = first;
             for (Size size : SIZES) {
                 int before = failures.size();
                 int tries = 1;
@@ -105,7 +107,7 @@ final class WindowRun implements SmokeRun.Stage {
             }
             watched(plain);
             controlled(plain);
-            goesAway(plain);
+            unchanged(first, goesAway(plain));
         } catch (SmokeException failure) {
             failures.add(failure.getMessage());
         }
@@ -149,7 +151,8 @@ final class WindowRun implements SmokeRun.Stage {
         report.put(name(size) + " millis", Duration.ofNanos(System.nanoTime() - asked).toMillis());
         BufferedImage image = decode(shot);
         save(image, name(size));
-        if (shot.drawnTooSlowlyToSettle()) {
+        boolean larger = width * height > plain.getWidth() * plain.getHeight();
+        if (larger && shot.drawnTooSlowlyToSettle()) {
             report.put(name(size) + " unsettled",
                     shot.framesDrawn() + " frames in " + shot.waitedMillis() + " millis");
         } else {
@@ -207,7 +210,7 @@ final class WindowRun implements SmokeRun.Stage {
         joined(acting);
     }
 
-    private void goesAway(BufferedImage plain) {
+    private BufferedImage goesAway(BufferedImage plain) {
         long left = System.nanoTime();
         BufferedImage window = Await.until("the border to go away", fades, () -> {
             BufferedImage shown = client.window().image();
@@ -215,7 +218,16 @@ final class WindowRun implements SmokeRun.Stage {
         });
         report.put("borderGoneAfterMillis", Duration.ofNanos(System.nanoTime() - left).toMillis());
         save(window, "window-left-alone");
-        same("the window left alone", window, normal("the screenshot after the border went away"), 0);
+        BufferedImage last = normal("the screenshot after the border went away");
+        same("the window left alone", window, last, 0);
+        return last;
+    }
+
+    private void unchanged(BufferedImage first, BufferedImage last) {
+        String difference = difference(last, first, 0, SHADED_CHANNEL);
+        if (difference != null) {
+            failures.add("the last screenshot against the first" + difference);
+        }
     }
 
     private void glows(String when, BufferedImage window, BufferedImage plain, double[] range) {
@@ -276,13 +288,17 @@ final class WindowRun implements SmokeRun.Stage {
     }
 
     private static String difference(BufferedImage image, BufferedImage plain, int margin) {
+        return difference(image, plain, margin, SAME_CHANNEL);
+    }
+
+    private static String difference(BufferedImage image, BufferedImage plain, int margin, int limit) {
         if (image.getWidth() != plain.getWidth() || image.getHeight() != plain.getHeight()) {
             return " is " + image.getWidth() + "x" + image.getHeight();
         }
         long same = 0;
         for (int y = margin; y < plain.getHeight() - margin; y++) {
             for (int x = margin; x < plain.getWidth() - margin; x++) {
-                if (close(image.getRGB(x, y), plain.getRGB(x, y))) {
+                if (close(image.getRGB(x, y), plain.getRGB(x, y), limit)) {
                     same++;
                 }
             }
@@ -292,9 +308,9 @@ final class WindowRun implements SmokeRun.Stage {
                 : String.format(" differs from the normal picture: only %.1f%% of it is the same", share * 100);
     }
 
-    private static boolean close(int one, int other) {
+    private static boolean close(int one, int other, int limit) {
         for (int shift = 0; shift <= 16; shift += 8) {
-            if (Math.abs((one >> shift & 255) - (other >> shift & 255)) > SAME_CHANNEL) {
+            if (Math.abs((one >> shift & 255) - (other >> shift & 255)) > limit) {
                 return false;
             }
         }

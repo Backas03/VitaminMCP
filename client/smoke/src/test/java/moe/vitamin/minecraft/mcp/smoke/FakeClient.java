@@ -65,13 +65,16 @@ final class FakeClient implements AutoCloseable {
     volatile boolean hidesTheOtherSize;
     volatile boolean everyBorderSideButTheLeft;
     volatile boolean brightensOnceLeftAlone;
-    volatile int framesOfALargePictureThatNeverSettles;
+    volatile int framesOfAPictureThatNeverSettles;
+    volatile int settlesUpToWidth = 1280;
+    volatile double darkerAfterEverySize;
     private final Object shownPictures = new Object();
     private int windowPictures;
     private int windowPicturesSinceUse = 1_000;
     private boolean controlled;
     private boolean acted;
     private boolean leftAlone;
+    private int sizesDrawn;
     private static final int[] WINDOW = {1280, 720, 2};
     private int[] drawn = WINDOW;
     volatile Runnable onInput = () -> {
@@ -234,6 +237,7 @@ final class FakeClient implements AutoCloseable {
                 } else if (!request.containsKey("width")) {
                     drawn = last;
                 }
+                sizesDrawn++;
             }
             windowPicturesSinceUse = 0;
         }
@@ -295,16 +299,18 @@ final class FakeClient implements AutoCloseable {
     }
 
     private BufferedImage shaded(BufferedImage image) {
+        double dark;
         synchronized (shownPictures) {
-            if (!brightensOnceLeftAlone || leftAlone) {
-                return image;
-            }
+            dark = darkerAfterEverySize * sizesDrawn + (brightensOnceLeftAlone && !leftAlone ? 0.05 : 0);
+        }
+        if (dark == 0) {
+            return image;
         }
         BufferedImage result = Screens.copy(image);
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {
                 int inside = Math.min(Math.min(x, image.getWidth() - 1 - x), Math.min(y, image.getHeight() - 1 - y));
-                double share = inside < 100 ? 0.05 : 0;
+                double share = inside < 100 ? dark : 0;
                 int before = image.getRGB(x, y);
                 result.setRGB(x, y, 0xFF000000 | mixed(before >> 16, 0, share) << 16
                         | mixed(before >> 8, 0, share) << 8 | mixed(before, 0, share));
@@ -363,10 +369,10 @@ final class FakeClient implements AutoCloseable {
             reply.put("screen", openScreen);
         }
         reply.put("settled", settled);
-        if (framesOfALargePictureThatNeverSettles > 0 && image.getWidth() > WINDOW[0]) {
+        if (framesOfAPictureThatNeverSettles > 0 && image.getWidth() > settlesUpToWidth) {
             reply.put("settled", false);
             reply.put("waitingFor", List.of("frames"));
-            reply.put("framesDrawn", framesOfALargePictureThatNeverSettles);
+            reply.put("framesDrawn", framesOfAPictureThatNeverSettles);
             reply.put("waitedMillis", 8_000);
         }
         return reply;
