@@ -264,6 +264,23 @@ class PairingRunTest {
     }
 
     private Checks pairing() {
+        PairingRun run = prepared(new Checks());
+        run.run(new PairingRun.Backend("a", transports.get("a"), 25565, 25595, "a"),
+                new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"),
+                packed(), 25577, () -> {
+                    if (proxyStops) {
+                        clients.get(PairingRun.BEHIND_PROXY).phase = "disconnected";
+                        clients.get(PairingRun.BEHIND_PROXY).visit += disconnectCountsAsAVisit ? 1 : 0;
+                    }
+                });
+        return run.checks();
+    }
+
+    private PairingRun.Backend packed() {
+        return new PairingRun.Backend("pack", transports.get("pack"), 25567, 25597, "a");
+    }
+
+    private PairingRun prepared(Checks checks) {
         PairingRun run = new PairingRun(Screens.spec(), this::start, () -> {
             FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), this::seen);
             mcp.settled = () -> unsettled-- <= 0;
@@ -281,7 +298,8 @@ class PairingRunTest {
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
                 Duration.ofSeconds(5), joining, patient), this::config, this::console,
-                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)), "1.21.8");
+                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)), "1.21.8",
+                checks);
         for (FakeTransport transport : transports.values()) {
             transport.whereabouts = () -> stands(transport);
             transport.onCommand = command -> {
@@ -300,15 +318,15 @@ class PairingRunTest {
                 }
             };
         }
-        run.run(new PairingRun.Backend("a", transports.get("a"), 25565, 25595, "a"),
-                new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"),
-                new PairingRun.Backend("pack", transports.get("pack"), 25567, 25597, "a"), 25577, () -> {
-                    if (proxyStops) {
-                        clients.get(PairingRun.BEHIND_PROXY).phase = "disconnected";
-                        clients.get(PairingRun.BEHIND_PROXY).visit += disconnectCountsAsAVisit ? 1 : 0;
-                    }
-                });
-        return run.checks();
+        return run;
+    }
+
+    @Test
+    void clicksThePromptOfTheFirstServerWithoutAProxyForTheRunOfAnotherCheck() {
+        Checks shared = new Checks();
+        prepared(shared).promptOfTheFirstServer(packed());
+        assertEquals(Map.of("packPromptOfTheFirstServerIsClickedOnceControlIsOn", "passed"), shared.results());
+        assertEquals(List.of(PairingRun.PACKED), List.copyOf(clients.keySet()));
     }
 
     @Test

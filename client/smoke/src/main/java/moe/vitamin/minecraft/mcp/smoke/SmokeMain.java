@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -305,25 +306,40 @@ final class SmokeMain {
         if (trap != null) {
             trap.install();
         }
-        ActRun run = new ActRun(spec, new GradleLauncher(settings, TIMEOUTS.start(),
-                        trap == null ? null : trap.directory()),
-                () -> mcpServer(settings), settings.out(), settings.pack(),
-                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
+        Launcher launcher = new GradleLauncher(settings, TIMEOUTS.start(), trap == null ? null : trap.directory());
+        Function<String, ModConfigFile> configs =
+                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched);
+        Scene.Patience patience = new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE);
+        ActRun run = new ActRun(spec, launcher, () -> mcpServer(settings), settings.out(), settings.pack(), configs,
                 client -> new RealDesktop(() -> client.process() == null
                         ? Stream.empty()
                         : client.process().toHandle().descendants()),
                 plan.linux() ? new XdotoolHands() : null, trap, plan, ActAnswers.SHORTEST_LOCKOUT_SECONDS, TIMEOUTS,
-                new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
-        try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
-                "server-a.log", List.of(), false)) {
-            run.run(new DiagnoseRun.Site("act", first, port, agent), settings.out().resolve("server-a.log"),
-                    visit -> {
-                        try (Transport readOnly = paper(spec, settings, directory.resolve("read-only"),
-                                readOnlyPort, readOnlyAgent, "server-read-only.log",
-                                List.of("accepts-transfers=true"), true)) {
-                            visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort, readOnlyAgent));
-                        }
-                    });
+                patience);
+        PairingRun prompts = new PairingRun(spec, launcher, () -> mcpServer(settings), settings.out(),
+                settings.pack(), TIMEOUTS, configs, command -> {
+                }, patience, settings.mc(), run.checks());
+        int packPort = Guard.port(port + PACK_PORT_OFFSET);
+        int packAgent = Guard.port(agent + PACK_PORT_OFFSET);
+        try {
+            try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
+                    "server-a.log", List.of(), false)) {
+                run.run(new DiagnoseRun.Site("act", first, port, agent), settings.out().resolve("server-a.log"),
+                        visit -> {
+                            try (Transport readOnly = paper(spec, settings, directory.resolve("read-only"),
+                                    readOnlyPort, readOnlyAgent, "server-read-only.log",
+                                    List.of("accepts-transfers=true"), true)) {
+                                visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort,
+                                        readOnlyAgent));
+                            }
+                        });
+            }
+            try (PackHost host = new PackHost(settings.pack());
+                    Transport packed = paper(spec, settings, directory.resolve("pack"), packPort, packAgent,
+                            "server-pack.log", List.of("require-resource-pack=true",
+                                    "resource-pack=" + host.url()), false)) {
+                prompts.promptOfTheFirstServer(new PairingRun.Backend("pack", packed, packPort, packAgent, "a"));
+            }
         } finally {
             summarize(settings, run.checks());
         }

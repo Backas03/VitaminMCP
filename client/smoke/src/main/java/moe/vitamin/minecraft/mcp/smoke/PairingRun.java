@@ -44,13 +44,20 @@ final class PairingRun {
     private final Consumer<String> proxyConsole;
     private final Scene.Patience patience;
     private final String mc;
-    private final Checks checks = new Checks();
+    private final Checks checks;
     private int unsettledRetries;
     private final List<Object> switchAnswers = new ArrayList<>();
 
     PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
             SmokeRun.Timeouts timeouts, Function<String, ModConfigFile> configs, Consumer<String> proxyConsole,
             Scene.Patience patience, String mc) {
+        this(spec, launcher, servers, out, pack, timeouts, configs, proxyConsole, patience, mc, new Checks());
+    }
+
+    PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
+            SmokeRun.Timeouts timeouts, Function<String, ModConfigFile> configs, Consumer<String> proxyConsole,
+            Scene.Patience patience, String mc, Checks checks) {
+        this.checks = checks;
         this.mc = mc;
         this.configs = configs;
         this.proxyConsole = proxyConsole;
@@ -179,8 +186,12 @@ final class PairingRun {
             }
             checks.run("packScreenOfAnotherAddressIsNotTheFirstServer",
                     () -> packAfterATransfer(first, packed));
-            checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed));
+            promptOfTheFirstServer(packed);
         });
+    }
+
+    void promptOfTheFirstServer(Backend packed) {
+        checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed));
     }
 
     private void switchStopsTheAction(RunningClient moving, Backend origin, Backend target) {
