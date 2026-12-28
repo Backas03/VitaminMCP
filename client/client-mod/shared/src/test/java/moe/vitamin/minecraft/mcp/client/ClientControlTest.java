@@ -110,7 +110,7 @@ class ClientControlTest {
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
                 handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait",
-                "act", "act_joining"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
+                "act", "act_joining", "resize"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
 
         for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},
                 {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"},
@@ -393,7 +393,7 @@ class ClientControlTest {
         ServerAccess access = new ServerAccess(file, name -> List.of(), Runnable::run);
         Place place = new Place(ClientPhase.PLAY, 2, "192.0.2.7", access.enter(server, server), null);
         Screenshot picture = new Screenshot(
-                "", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 2, null, true, "gpu", null);
+                "", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 2, null, true, "gpu", null, 3);
         Function<Place, Refusal> refusal = refused -> new Refusal(ClientError.SERVER_NOT_ALLOWED, "not here");
         assertSame(picture, ClientControl.whileAllowed(access, () -> place, refusal, () -> picture));
 

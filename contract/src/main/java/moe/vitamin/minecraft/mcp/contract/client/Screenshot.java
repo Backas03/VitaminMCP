@@ -20,7 +20,8 @@ public record Screenshot(
         String screen,
         boolean focused,
         String renderer,
-        List<SlotArea> slots) {
+        List<SlotArea> slots,
+        Integer guiScale) {
 
     public static final String SKIPPED_NOT_IN_PLAY = "not_in_play";
     public static final String SKIPPED_NO_REPLY = "no_reply";

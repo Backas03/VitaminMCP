@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.Window;
+import com.mojang.blaze3d.systems.RenderSystem;
 import io.netty.channel.ChannelFuture;
 import java.lang.reflect.Method;
 import java.net.InetAddress;
@@ -38,6 +39,7 @@ import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.client.gui.screens.inventory.BookEditScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
@@ -68,7 +70,7 @@ class MixinsApplyTest {
                 ? Class.forName("net.minecraft.client.renderer.ItemModelShaper") : ModelManager.class;
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
-                MultiPlayerGameMode.class,
+                MultiPlayerGameMode.class, RenderSystem.class, AnvilScreen.class,
                 ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
                 Font.class, itemModels, KeyboardHandler.class, QuickPlay.class, ServerNameResolver.class,
                 Class.forName(GameVersion.atLeast("1.21.11")
@@ -80,11 +82,11 @@ class MixinsApplyTest {
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("acceptPack", "blockBroken", "connecting", "copyOwn", "dropForeignButton",
-                "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
-                "keepTheLook", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
-                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "heldByControl", "joinOfTheTicket",
-                "markTitle", "opened", "openNothingOutside",
+        Set<String> expected = new TreeSet<>(Set.of("acceptPack", "beforeFlip", "blockBroken", "connecting", "copyOwn",
+                "dropForeignButton", "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
+                "keepTheLook", "keepTheName", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
+                "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "guiScaleAskedFor",
+                "heldByControl", "joinOfTheTicket", "markTitle", "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
                 "serverOfTheTicket", "staysActive", "takeOwnPong", "tick"));
         if (GameVersion.atLeast("1.21.3")) {
@@ -117,6 +119,7 @@ class MixinsApplyTest {
     void theInputHandlersCanBeCalled() {
         assertTrue(implementsInvoker(KeyboardHandler.class, "KeyboardHandlerInvoker"));
         assertTrue(implementsInvoker(MouseHandler.class, "MouseHandlerInvoker"));
+        assertTrue(implementsInvoker(Window.class, "WindowInvoker"));
     }
 
     @Test

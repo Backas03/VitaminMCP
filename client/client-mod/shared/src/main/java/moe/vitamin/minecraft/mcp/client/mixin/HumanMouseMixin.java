@@ -23,7 +23,7 @@ abstract class HumanMouseMixin {
     @Inject(method = "onScroll(JDD)V", at = @At("HEAD"), cancellable = true)
     private void vitaminmcp$dropForeignScroll(long window, double x, double y, CallbackInfo callback) {
         ClientControl control = ClientControl.active();
-        if (control != null && control.dropsHumanInput()) {
+        if (control != null && control.dropsScroll()) {
             callback.cancel();
         }
     }

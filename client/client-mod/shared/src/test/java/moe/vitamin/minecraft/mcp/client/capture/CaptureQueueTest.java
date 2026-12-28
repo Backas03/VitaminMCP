@@ -15,12 +15,14 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.access.FakeWire;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
@@ -33,11 +35,14 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
 import org.junit.jupiter.api.Test;
 
 class CaptureQueueTest implements CaptureQueue.Camera {
 
     private static final byte[] PNG = {1, 2, 3};
+    private static final View SMALL = new View(854, 480, null);
+    private static final View LARGE = new View(3840, 2160, 4);
     private static final List<SlotArea> SLOTS = List.of(new SlotArea(13, 624, 268, 32, 32));
     private static final Object SESSION = new Object();
     private static final Path CONFIG = Path.of("capture-queue", ModConfig.FILE_NAME);
@@ -51,9 +56,15 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     private final List<Long> pings = new ArrayList<>();
     private final List<Capture> grabbed = new ArrayList<>();
+    private final List<View> views = new ArrayList<>();
+    private final List<View> viewWhenGrabbed = new ArrayList<>();
     private final CaptureQueue queue = new CaptureQueue(this, () -> TimeUnit.MILLISECONDS.toNanos(this.now));
 
     private Supplier<List<SlotArea>> slots = () -> SLOTS;
+    private Throwable cannotShow;
+    private boolean encodes = true;
+    private boolean free = true;
+    private boolean shown = true;
     private Object currentSession;
     private long now;
     private long frame;
@@ -178,7 +189,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
 
     @Test
     void timesOutOnlyWhenNoFrameWasDrawn() {
-        Refusal refusal = assertThrows(Refusal.class, () -> queue.take(50, false));
+        Refusal refusal = assertThrows(Refusal.class, () -> queue.take(50, false, null));
         assertEquals(ClientError.TIMEOUT.wire(), refusal.code());
         assertEquals("The game drew no frame in 50 ms.", refusal.getMessage());
         frames(5, null, menu(), DISCONNECTED);
@@ -199,7 +210,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         });
         try {
             assertTrue(running.await(10, TimeUnit.SECONDS));
-            Screenshot screenshot = live.take(500, false);
+            Screenshot screenshot = live.take(500, false, null);
             assertFalse(screenshot.settled());
             assertEquals(Screenshot.SKIPPED_NO_REPLY, screenshot.syncSkipped());
             assertTrue(screenshot.waitedMillis() >= 500);
@@ -273,7 +284,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void addsTheSlotsOnlyWhenAskedFor() throws Exception {
         CompletableFuture<Screenshot> plain = request(10_000);
-        CompletableFuture<Screenshot> annotated = queue.picture(10_000, true).result;
+        CompletableFuture<Screenshot> annotated = queue.picture(10_000, true, null).result;
         frames(3, null, menu(), DISCONNECTED);
         assertNull(plain.get().slots());
         assertEquals(SLOTS, annotated.get().slots());
@@ -291,7 +302,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
                 }
                 throw (LinkageError) broken;
             };
-            CompletableFuture<Screenshot> annotated = queue.picture(10_000, true).result;
+            CompletableFuture<Screenshot> annotated = queue.picture(10_000, true, null).result;
             queue.frameStarted(null);
             assertTrue(queue.wantsSlots());
             queue.frameFinished(menu(), DISCONNECTED);
@@ -342,7 +353,7 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Test
     void waitsForAGameThatStoppedDrawingAndThenGivesUp() {
         CaptureQueue impatient = new CaptureQueue(this, () -> 0, 1);
-        CaptureQueue.Request<Screenshot> request = impatient.picture(1, false);
+        CaptureQueue.Request<Screenshot> request = impatient.picture(1, false, null);
         for (int i = 0; i < 5; i++) {
             impatient.frameStarted(SESSION);
             impatient.frameFinished(world(false), PLAY);
@@ -372,6 +383,199 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         assertFalse(queue.waiting());
     }
 
+    @Test
+    void drawsTheOtherSizeOnlyOnceTheGameHasSettledAndGoesBackRightAfter() throws Exception {
+        CompletableFuture<Screenshot> shot = queue.picture(10_000, false, SMALL).result;
+        startFrame(SESSION);
+        assertTrue(queue.wantsView());
+        queue.answered(pings.getFirst());
+        queue.frameFinished(world(false), PLAY);
+        frames(3, SESSION, world(true), PLAY);
+        assertEquals(List.of(), views);
+        frames(1, SESSION, world(false), PLAY);
+        assertEquals(List.of(SMALL), views);
+        frames(2, SESSION, world(true), PLAY);
+        assertFalse(shot.isDone());
+        frames(1, SESSION, world(true), PLAY);
+        assertTrue(shot.get().settled());
+        assertEquals(List.of(SMALL), views);
+        frames(3, SESSION, world(true), PLAY);
+        assertEquals(Arrays.asList(SMALL, null), views);
+        assertFalse(queue.wantsView());
+    }
+
+    @Test
+    void whatElseIsAskedForWaitsForTheWindowsOwnSize() throws Exception {
+        CompletableFuture<Screenshot> small = queue.picture(10_000, false, SMALL).result;
+        CompletableFuture<Screenshot> large = queue.picture(10_000, false, LARGE).result;
+        frames(3, null, menu(), DISCONNECTED);
+        CompletableFuture<Screenshot> plain = request(10_000);
+        CompletableFuture<Long> read = queue.reading(now -> frame).result;
+        frames(3, null, menu(), DISCONNECTED);
+        assertTrue(small.isDone());
+        frames(3, null, menu(), DISCONNECTED);
+        assertTrue(large.isDone());
+        assertFalse(read.isDone());
+        frames(1, null, menu(), DISCONNECTED);
+        assertEquals(10, read.get());
+        assertFalse(plain.isDone());
+        frames(2, null, menu(), DISCONNECTED);
+        assertTrue(plain.get().settled());
+        assertEquals(Arrays.asList(SMALL, LARGE, null), views);
+        assertEquals(Arrays.asList(SMALL, LARGE, null), viewWhenGrabbed);
+    }
+
+    @Test
+    void doesNotChangeTheSizeWhileStepsAreDone() {
+        free = false;
+        CompletableFuture<Screenshot> shot = queue.picture(10_000, false, SMALL).result;
+        frames(10, null, menu(), DISCONNECTED);
+        assertEquals(List.of(), views);
+        free = true;
+        frames(1, null, menu(), DISCONNECTED);
+        free = false;
+        frames(2, null, menu(), DISCONNECTED);
+        assertTrue(shot.isDone());
+        frames(1, null, menu(), DISCONNECTED);
+        assertEquals(Arrays.asList(SMALL, null), views);
+    }
+
+    @Test
+    void saysThatAnotherRequestKeptTheGameBusy() {
+        free = false;
+        CaptureQueue impatient = new CaptureQueue(this, () -> 0, 1);
+        CaptureQueue.Request<Screenshot> request = impatient.picture(1, false, SMALL);
+        for (int i = 0; i < 5; i++) {
+            impatient.frameStarted(null);
+            impatient.frameFinished(menu(), DISCONNECTED);
+        }
+        Refusal refusal = assertThrows(Refusal.class, () -> impatient.answer(request));
+        assertEquals("The game could not draw the size you asked for, because another request kept it busy or the "
+                + "person at the game held a mouse button in a menu. Try again when that is over.",
+                refusal.getMessage());
+    }
+
+    @Test
+    void givesTheOtherSizeFiveSecondsToSettle() throws Exception {
+        CompletableFuture<Screenshot> shot = queue.picture(500, false, SMALL).result;
+        frames(1, null, reloading(), DISCONNECTED);
+        now = 500;
+        frames(2, null, reloading(), DISCONNECTED);
+        assertEquals(List.of(SMALL), views);
+        now = 5_499;
+        frames(1, null, reloading(), DISCONNECTED);
+        assertFalse(shot.isDone());
+        now = 5_500;
+        frames(1, null, reloading(), DISCONNECTED);
+        assertFalse(shot.get().settled());
+        assertEquals(List.of(Screenshot.WAITING_RESOURCE_RELOAD, Screenshot.WAITING_FRAMES),
+                shot.get().waitingFor());
+        frames(1, null, reloading(), DISCONNECTED);
+        assertEquals(Arrays.asList(SMALL, null), views);
+    }
+
+    @Test
+    void doesNotCountAFrameOfAnotherSizeThanAskedFor() {
+        CompletableFuture<Screenshot> shot = queue.picture(10_000, false, SMALL).result;
+        frames(5, null, menu(), DISCONNECTED);
+        shown = false;
+        frames(5, null, menu(), DISCONNECTED);
+        shown = true;
+        frames(2, null, menu(), DISCONNECTED);
+        assertFalse(shot.isDone());
+        frames(1, null, menu(), DISCONNECTED);
+        assertTrue(shot.isDone());
+    }
+
+    @Test
+    void goesBackToTheWindowsSizeHoweverThePictureEnds() {
+        List<Consumer<CompletableFuture<Screenshot>>> ends = List.of(
+                shot -> shot.cancel(false),
+                shot -> frames(1, SESSION, world(true), ELSEWHERE),
+                shot -> frames(1, null, new GameState(false, null, false, true, false, false, null, null, 0, "gpu"),
+                        DISCONNECTED));
+        for (Consumer<CompletableFuture<Screenshot>> end : ends) {
+            views.clear();
+            CompletableFuture<Screenshot> shot = queue.picture(10_000, false, SMALL).result;
+            frames(4, null, menu(), DISCONNECTED);
+            assertEquals(List.of(SMALL), views);
+            end.accept(shot);
+            frames(1, null, menu(), DISCONNECTED);
+            assertEquals(Arrays.asList(SMALL, null), views);
+        }
+        assertEquals(List.of(), grabbed);
+    }
+
+    @Test
+    void aScreenThatCannotBeLaidOutAtThatSizeFailsOnlyThatPicture() {
+        for (Throwable failure : List.of(new IllegalStateException("a screen of a mod"), new OutOfMemoryError())) {
+            views.clear();
+            cannotShow = failure;
+            CompletableFuture<Screenshot> shot = queue.picture(10_000, false, LARGE).result;
+            frames(4, null, menu(), DISCONNECTED);
+            assertSame(failure, assertThrows(ExecutionException.class, shot::get).getCause());
+            assertEquals(Arrays.asList(LARGE, null), views);
+            CompletableFuture<Screenshot> plain = request(10_000);
+            frames(3, null, menu(), DISCONNECTED);
+            assertTrue(plain.isDone());
+            assertEquals(Arrays.asList(LARGE, null), views);
+        }
+    }
+
+    @Test
+    void theWindowComesBackOnceThePictureIsReadAndDoesNotWaitForItsFile() {
+        encodes = false;
+        CompletableFuture<Screenshot> shot = queue.picture(10_000, false, LARGE).result;
+        frames(6, null, menu(), DISCONNECTED);
+        assertEquals(1, grabbed.size());
+        assertEquals(List.of(LARGE), views);
+        frames(1, null, menu(), DISCONNECTED);
+        assertEquals(Arrays.asList(LARGE, null), views);
+        assertFalse(shot.isDone());
+    }
+
+    @Test
+    void waitsNoLongerForOtherSizesThanTheCallerWaitsForTheAnswer() throws Exception {
+        CompletableFuture<WaitReply> never =
+                queue.waitingFor(500, sighting -> new Check(List.of("a pack"), false)).result;
+        for (int i = 0; i < 3; i++) {
+            queue.picture(10_000, false, SMALL);
+        }
+        frames(4, null, menu(), DISCONNECTED);
+        for (int i = 0; i < 3; i++) {
+            now += 4_000;
+            frames(3, null, menu(), DISCONNECTED);
+        }
+        assertEquals(Arrays.asList(SMALL, SMALL, SMALL, null), views);
+        assertEquals(12_000, never.get().waitedMillis());
+    }
+
+    @Test
+    void theTimeAnotherSizeTakesIsNotTakenFromWhoWaitsForIt() throws Exception {
+        CompletableFuture<Screenshot> other = queue.picture(10_000, false, SMALL).result;
+        frames(4, null, menu(), DISCONNECTED);
+        assertEquals(List.of(SMALL), views);
+        now = 1_000;
+        CompletableFuture<Screenshot> plain = request(500);
+        CompletableFuture<WaitReply> never =
+                queue.waitingFor(500, sighting -> new Check(List.of("a pack"), false)).result;
+        frames(1, null, menu(), DISCONNECTED);
+        now = 4_000;
+        frames(1, null, menu(), DISCONNECTED);
+        assertTrue(other.isDone());
+        frames(2, null, menu(), DISCONNECTED);
+        assertFalse(plain.isDone());
+        frames(1, null, menu(), DISCONNECTED);
+        assertTrue(plain.get().settled());
+        now = 4_499;
+        frames(1, null, menu(), DISCONNECTED);
+        assertFalse(never.isDone());
+        now = 4_500;
+        frames(1, null, menu(), DISCONNECTED);
+        assertFalse(never.get().matched());
+        assertEquals(3_500, never.get().waitedMillis());
+    }
+
     @Override
     public void ping(long id) {
         pings.add(id);
@@ -380,7 +584,10 @@ class CaptureQueueTest implements CaptureQueue.Camera {
     @Override
     public void grab(Capture capture, CompletableFuture<Screenshot> result) {
         grabbed.add(capture);
-        result.complete(capture.screenshot(PNG, 1280, 720));
+        viewWhenGrabbed.add(views.isEmpty() ? null : views.getLast());
+        if (encodes) {
+            result.complete(capture.screenshot(PNG, 1280, 720, 3));
+        }
     }
 
     @Override
@@ -393,8 +600,29 @@ class CaptureQueueTest implements CaptureQueue.Camera {
         return slots.get();
     }
 
+    @Override
+    public boolean free() {
+        return free;
+    }
+
+    @Override
+    public void show(View view) {
+        views.add(view);
+        if (view != null && cannotShow instanceof RuntimeException failure) {
+            throw failure;
+        }
+        if (view != null && cannotShow instanceof Error failure) {
+            throw failure;
+        }
+    }
+
+    @Override
+    public boolean shown() {
+        return shown;
+    }
+
     private CompletableFuture<Screenshot> request(int timeoutMillis) {
-        return queue.picture(timeoutMillis, false).result;
+        return queue.picture(timeoutMillis, false, null).result;
     }
 
     private CompletableFuture<Screenshot> answeredRequest(int timeoutMillis) {

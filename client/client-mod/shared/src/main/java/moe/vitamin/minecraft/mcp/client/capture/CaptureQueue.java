@@ -33,12 +33,20 @@ public final class CaptureQueue {
         List<SlotArea> slots();
 
         Refusal refusal(Place place);
+
+        boolean free();
+
+        void show(View view);
+
+        boolean shown();
     }
 
     private static final int SETTLED_FRAMES = 3;
     private static final int READ_MILLIS = 10_000;
     private static final int SYNC_MILLIS = 2_000;
     private static final int MARK_BITS = 32;
+    private static final int VIEW_MILLIS = 5_000;
+    private static final int MOST_DELAY_MILLIS = 8_000;
 
     private final Queue<Request<?>> arrived = new ConcurrentLinkedQueue<>();
     private final List<Request<?>> started = new ArrayList<>();
@@ -49,6 +57,8 @@ public final class CaptureQueue {
 
     private long frame;
     private int sent;
+    private Picture posing;
+    private long posingSince;
 
     public CaptureQueue(Camera camera, LongSupplier nanos) {
         this(camera, nanos, READ_MILLIS);
@@ -60,8 +70,8 @@ public final class CaptureQueue {
         this.readMillis = readMillis;
     }
 
-    public Screenshot take(int timeoutMillis, boolean slots) {
-        return answer(picture(timeoutMillis, slots));
+    public Screenshot take(int timeoutMillis, boolean slots, View view) {
+        return answer(picture(timeoutMillis, slots, view));
     }
 
     public WaitReply settled(int timeoutMillis) {
@@ -80,8 +90,8 @@ public final class CaptureQueue {
         return reading(Sighting::synced).result;
     }
 
-    Request<Screenshot> picture(int timeoutMillis, boolean slots) {
-        return add(new Picture(timeoutMillis, slots));
+    Request<Screenshot> picture(int timeoutMillis, boolean slots, View view) {
+        return add(new Picture(timeoutMillis, slots, view));
     }
 
     Request<WaitReply> settling(int timeoutMillis) {
@@ -137,11 +147,16 @@ public final class CaptureQueue {
         return started.stream().anyMatch(Request::wantsSlots);
     }
 
+    public boolean wantsView() {
+        return started.stream().anyMatch(Request::wantsView);
+    }
+
     public long frameStarted(Object session) {
         frame++;
         for (Request<?> request = arrived.poll(); request != null; request = arrived.poll()) {
             started.add(request);
         }
+        changeView();
         for (Request<?> request : started) {
             if (request.session != session) {
                 request.session = session;
@@ -154,6 +169,54 @@ public final class CaptureQueue {
             }
         }
         return frame;
+    }
+
+    private void changeView() {
+        if (posing != null && !posing.over()) {
+            return;
+        }
+        Picture next = nextToPose();
+        if (next != null && !camera.free()) {
+            next = null;
+        }
+        if (next == posing) {
+            return;
+        }
+        if (next == null) {
+            showTheWindowsSize();
+            return;
+        }
+        if (posing == null) {
+            posingSince = nanos.getAsLong();
+        }
+        posing = next;
+        started.forEach(Request::viewChanged);
+        next.pose();
+        try {
+            camera.show(next.view);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
+            next.result.completeExceptionally(failure);
+            showTheWindowsSize();
+        }
+    }
+
+    private void showTheWindowsSize() {
+        posing = null;
+        long posed = TimeUnit.NANOSECONDS.toMillis(nanos.getAsLong() - posingSince);
+        for (Request<?> request : started) {
+            request.viewChanged();
+            request.delayed(posed);
+        }
+        camera.show(null);
+    }
+
+    private Picture nextToPose() {
+        for (Request<?> request : started) {
+            if (request instanceof Picture picture && picture.ready && !picture.result.isDone()) {
+                return picture;
+            }
+        }
+        return null;
     }
 
     public void frameFinished(GameState state, Place place) {
@@ -172,10 +235,13 @@ public final class CaptureQueue {
         if (!place.allowed()) {
             return request.refuse(camera.refusal(place));
         }
+        if (posing != null && posing != request) {
+            return false;
+        }
         boolean synced = place.phase() == ClientPhase.PLAY && request.countsFrom > 0;
         try {
             return request.finish(new Sighting(state, place, synced, request.waitedMillis()));
-        } catch (RuntimeException | LinkageError failure) {
+        } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
             request.result.completeExceptionally(failure);
             return true;
         }
@@ -190,6 +256,7 @@ public final class CaptureQueue {
         private Object session;
         private long ping;
         private long countsFrom;
+        private long delayedMillis;
 
         private Request(int timeoutMillis) {
             this.timeoutMillis = timeoutMillis;
@@ -199,6 +266,31 @@ public final class CaptureQueue {
 
         boolean wantsSlots() {
             return false;
+        }
+
+        boolean wantsView() {
+            return false;
+        }
+
+        void viewChanged() {
+        }
+
+        void delayed(long millis) {
+            long delay = Math.min(millis, waitedMillis() - delayedMillis);
+            delayedMillis = Math.min(delayedMillis + delay, MOST_DELAY_MILLIS);
+        }
+
+        void startsOver() {
+            delayedMillis = waitedMillis();
+        }
+
+        boolean past(Sighting now, long millis) {
+            return now.waitedMillis() - delayedMillis >= millis;
+        }
+
+        String stalled() {
+            return "The game drew " + framesSeen + " frames in " + timeoutMillis
+                    + " ms and then stopped before one could be read. Try again when it responds.";
         }
 
         String unseen() {
@@ -214,7 +306,7 @@ public final class CaptureQueue {
             return true;
         }
 
-        private long waitedMillis() {
+        long waitedMillis() {
             return TimeUnit.NANOSECONDS.toMillis(nanos.getAsLong() - arrivedAt);
         }
 
@@ -233,8 +325,7 @@ public final class CaptureQueue {
                 if (last != null) {
                     return last.apply(waitedMillis());
                 }
-                throw new Refusal(ClientError.TIMEOUT, "The game drew " + framesSeen + " frames in " + timeoutMillis
-                        + " ms and then stopped before one could be read. Try again when it responds.");
+                throw new Refusal(ClientError.TIMEOUT, stalled());
             }
         }
     }
@@ -242,14 +333,21 @@ public final class CaptureQueue {
     private abstract class Settling<T> extends Request<T> {
         private ClientPhase phase;
         private int settled;
+        int patience;
 
         private Settling(int timeoutMillis) {
             super(timeoutMillis);
+            patience = timeoutMillis;
         }
 
-        abstract void settled(Sighting now, boolean settled, List<String> waitingFor);
+        abstract boolean settled(Sighting now, boolean settled, List<String> waitingFor);
 
         void unsettled(Sighting now, List<String> waitingFor) {
+        }
+
+        @Override
+        void viewChanged() {
+            settled = 0;
         }
 
         @Override
@@ -274,33 +372,59 @@ public final class CaptureQueue {
             if ((play || now.state().inWorld()) && !now.state().terrainReady()) {
                 waitingFor.add(Screenshot.WAITING_TERRAIN);
             }
-            if (now.place().phase() != phase || !waitingFor.isEmpty()) {
+            boolean shown = posing == null || camera.shown();
+            if (now.place().phase() != phase || !waitingFor.isEmpty() || !shown) {
                 settled = 0;
             }
             phase = now.place().phase();
-            if (waitingFor.isEmpty() && (!play || frame >= super.countsFrom)) {
+            if (waitingFor.isEmpty() && shown && (!play || frame >= super.countsFrom)) {
                 settled++;
             }
             if (settled >= SETTLED_FRAMES) {
-                settled(now, true, List.of());
-                return true;
+                return settled(now, true, List.of());
             }
             waitingFor.add(Screenshot.WAITING_FRAMES);
-            if (now.waitedMillis() < timeoutMillis) {
+            if (!past(now, patience)) {
                 unsettled(now, List.copyOf(waitingFor));
                 return false;
             }
-            settled(now, false, List.copyOf(waitingFor));
-            return true;
+            return settled(now, false, List.copyOf(waitingFor));
         }
     }
 
     private final class Picture extends Settling<Screenshot> {
         private final boolean slots;
+        private final View view;
+        private boolean ready;
+        private volatile boolean posed;
+        private boolean grabbed;
 
-        private Picture(int timeoutMillis, boolean slots) {
+        private Picture(int timeoutMillis, boolean slots, View view) {
             super(timeoutMillis);
             this.slots = slots;
+            this.view = view;
+        }
+
+        private void pose() {
+            posed = true;
+            patience = VIEW_MILLIS;
+            startsOver();
+        }
+
+        private boolean over() {
+            return grabbed || result.isDone();
+        }
+
+        @Override
+        boolean wantsView() {
+            return view != null;
+        }
+
+        @Override
+        String stalled() {
+            return view == null || posed ? super.stalled() : "The game could not draw the size you asked for, "
+                    + "because another request kept it busy or the person at the game held a mouse button in a menu. "
+                    + "Try again when that is over.";
         }
 
         @Override
@@ -309,10 +433,16 @@ public final class CaptureQueue {
         }
 
         @Override
-        void settled(Sighting now, boolean settled, List<String> waitingFor) {
+        boolean settled(Sighting now, boolean settled, List<String> waitingFor) {
+            if (view != null && !posed) {
+                ready = true;
+                return false;
+            }
             camera.grab(new Capture(now.state(), now.place().phase(), now.place().visitNumber(), now.synced(),
                     now.syncSkipped(), settled, waitingFor, framesSeen(), now.waitedMillis(),
                     slots ? camera.slots() : null), result);
+            grabbed = true;
+            return true;
         }
     }
 
@@ -323,8 +453,9 @@ public final class CaptureQueue {
         }
 
         @Override
-        void settled(Sighting now, boolean settled, List<String> waitingFor) {
+        boolean settled(Sighting now, boolean settled, List<String> waitingFor) {
             result.complete(reply(now, settled, waitingFor, now.waitedMillis()));
+            return true;
         }
 
         @Override
@@ -347,7 +478,7 @@ public final class CaptureQueue {
                     ? new Check(List.of(Screenshot.WAITING_SERVER), false)
                     : condition.apply(now);
             boolean matched = check.waitingFor().isEmpty();
-            if (matched || check.hopeless() || now.waitedMillis() >= timeoutMillis) {
+            if (matched || check.hopeless() || past(now, timeoutMillis)) {
                 result.complete(reply(now, matched, check.waitingFor(), now.waitedMillis()));
                 return true;
             }
@@ -366,7 +497,7 @@ public final class CaptureQueue {
 
         @Override
         boolean finish(Sighting now) {
-            if (now.play() && !now.synced() && now.waitedMillis() < SYNC_MILLIS) {
+            if (now.play() && !now.synced() && !past(now, SYNC_MILLIS)) {
                 return false;
             }
             result.complete(reader.apply(now));

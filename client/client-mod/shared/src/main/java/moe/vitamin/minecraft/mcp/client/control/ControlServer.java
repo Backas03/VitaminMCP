@@ -177,6 +177,7 @@ public final class ControlServer {
         return switch (route) {
             case "GET /harness/state" -> game.state();
             case "POST /harness/input" -> input(body(exchange));
+            case "GET /harness/window" -> await(game.window(), limit, () -> "the game showed no frame");
             case QUIT -> new JsonObject();
             default -> throw new Refusal(ClientError.NOT_FOUND, "There is no " + route + ".");
         };
@@ -230,7 +231,8 @@ public final class ControlServer {
         byte[] json = JSON.toJson(answer).getBytes(StandardCharsets.UTF_8);
         if (json.length > ClientWire.MAX_RESPONSE_BYTES) {
             throw new Refusal(ClientError.IMAGE_TOO_LARGE, "The picture takes " + json.length + " bytes and at most "
-                    + ClientWire.MAX_RESPONSE_BYTES + " can be sent. Make the game window smaller and try again.");
+                    + ClientWire.MAX_RESPONSE_BYTES + " can be sent. Make the game window smaller, or ask for a "
+                    + "smaller width and height, and try again.");
         }
         return json;
     }

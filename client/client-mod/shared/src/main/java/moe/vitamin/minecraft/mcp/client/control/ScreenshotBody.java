@@ -20,15 +20,25 @@ final class ScreenshotBody {
     static ScreenshotRequest parse(String body) {
         int timeoutMillis = ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS;
         String annotate = ScreenshotRequest.ANNOTATE_NONE;
+        Integer width = null;
+        Integer height = null;
+        Integer guiScale = null;
         for (Map.Entry<String, JsonElement> field : fields(body).entrySet()) {
             switch (field.getKey()) {
                 case "timeoutMillis" -> timeoutMillis = timeout(field.getValue());
                 case "annotate" -> annotate = annotation(field.getValue());
+                case "width" -> width = whole("width", field.getValue());
+                case "height" -> height = whole("height", field.getValue());
+                case "guiScale" -> guiScale = whole("guiScale", field.getValue());
                 default -> throw Refusal.badRequest("Unknown field \"" + field.getKey()
-                        + "\". This mod knows timeoutMillis and annotate.");
+                        + "\". This mod knows timeoutMillis, annotate, width, height and guiScale.");
             }
         }
-        return new ScreenshotRequest(timeoutMillis, annotate);
+        try {
+            return new ScreenshotRequest(timeoutMillis, annotate, width, height, guiScale);
+        } catch (IllegalArgumentException impossible) {
+            throw Refusal.badRequest(impossible.getMessage() + ".");
+        }
     }
 
     static Map<String, JsonElement> fields(String body) {
@@ -54,6 +64,17 @@ final class ScreenshotBody {
         }
         throw Refusal.badRequest(
                 "timeoutMillis must be a whole number from 1 to " + ScreenshotRequest.MAX_TIMEOUT_MILLIS + ".");
+    }
+
+    private static Integer whole(String field, JsonElement value) {
+        if (value.isJsonNull()) {
+            return null;
+        }
+        if (value instanceof JsonPrimitive number && number.isNumber()
+                && number.getAsDouble() == (int) number.getAsDouble()) {
+            return (int) number.getAsDouble();
+        }
+        throw Refusal.badRequest(field + " must be a whole number.");
     }
 
     private static String annotation(JsonElement value) {

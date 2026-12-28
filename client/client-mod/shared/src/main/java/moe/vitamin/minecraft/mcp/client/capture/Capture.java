@@ -19,7 +19,7 @@ public record Capture(
         long waitedMillis,
         List<SlotArea> slots) {
 
-    public Screenshot screenshot(byte[] png, int width, int height) {
+    public Screenshot screenshot(byte[] png, int width, int height, int guiScale) {
         return new Screenshot(
                 Base64.getEncoder().encodeToString(png),
                 width,
@@ -36,6 +36,7 @@ public record Capture(
                 PlainText.line(state.screen()),
                 state.focused(),
                 state.renderer(),
-                slots);
+                slots,
+                guiScale);
     }
 }

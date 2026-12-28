@@ -55,6 +55,18 @@ class InputRunnerTest {
     }
 
     @Test
+    void isRunningFromTheRequestToTheLastStepAndNotWhileItOnlyHolds() {
+        assertFalse(runner.running());
+        CompletableFuture<RunReport> result = start(down(W), new ActStep.Wait(3), up(W));
+        assertTrue(runner.running());
+        ticks(3);
+        assertTrue(runner.running());
+        runner.tick();
+        done(result);
+        assertFalse(runner.running());
+    }
+
+    @Test
     void holdsModifiersAroundThePressedKey() {
         CompletableFuture<RunReport> result =
                 start(new ActStep.Press(CLICK, 2, List.of("shift", "control"), null, null));

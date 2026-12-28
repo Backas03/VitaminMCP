@@ -15,9 +15,11 @@ class HumanInputTest {
     private static final int REPEAT = 2;
 
     private boolean running;
+    private boolean unseenLayout;
+    private boolean unseenSlots;
     private boolean held;
     private int stops;
-    private final HumanInput human = new HumanInput(() -> running, () -> {
+    private final HumanInput human = new HumanInput(() -> running, () -> unseenLayout, () -> unseenSlots, () -> {
         stops++;
         boolean stopped = held;
         held = false;
@@ -27,6 +29,7 @@ class HumanInputTest {
     @Test
     void leavesThePlayerAloneWhenNobodyHoldsTheControls() {
         assertFalse(human.dropped());
+        assertFalse(human.dropsScroll());
         assertFalse(human.dropsKey(W, PRESS));
         assertFalse(human.dropsKey(ESCAPE, PRESS));
         assertFalse(human.dropsKey(ESCAPE, REPEAT));
@@ -39,6 +42,7 @@ class HumanInputTest {
     void dropsEverythingWhileItRuns() {
         running = true;
         assertTrue(human.dropped());
+        assertTrue(human.dropsScroll());
         assertTrue(human.dropsKey(W, PRESS));
         assertTrue(human.dropsKey(W, RELEASE));
         assertTrue(human.dropsButton(1, PRESS));
@@ -65,6 +69,35 @@ class HumanInputTest {
         assertTrue(human.dropsKey(ESCAPE, PRESS));
         assertTrue(human.dropsKey(ESCAPE, RELEASE));
         assertFalse(held);
+    }
+
+    @Test
+    void aClickOnALayoutThePlayerDoesNotSeeIsDroppedWholeAndNothingElseIs() {
+        assertFalse(human.dropsButton(1, PRESS));
+        unseenLayout = true;
+        assertFalse(human.dropsButton(1, RELEASE));
+        assertTrue(human.dropsButton(0, PRESS));
+        assertTrue(human.dropsScroll());
+        assertFalse(human.dropped());
+        assertFalse(human.dropsKey(W, PRESS));
+        assertFalse(human.dropsKey(W, RELEASE));
+        unseenLayout = false;
+        assertTrue(human.dropsButton(0, RELEASE));
+        assertFalse(human.dropsButton(0, PRESS));
+        assertFalse(human.dropsButton(0, RELEASE));
+    }
+
+    @Test
+    void aKeyThatActsOnASlotThePlayerDoesNotSeeIsDroppedButNotEscapeOrARelease() {
+        unseenSlots = true;
+        assertTrue(human.dropsKey(W, PRESS));
+        assertTrue(human.dropsKey(W, REPEAT));
+        assertFalse(human.dropsKey(W, RELEASE));
+        assertFalse(human.dropsKey(ESCAPE, PRESS));
+        assertFalse(human.dropsKey(ESCAPE, RELEASE));
+        assertFalse(human.dropped());
+        unseenSlots = false;
+        assertFalse(human.dropsKey(W, PRESS));
     }
 
     @Test

@@ -37,6 +37,8 @@ public interface GameControl {
 
     CompletableFuture<InputOutcome> input(InputScript script);
 
+    CompletableFuture<WindowPicture> window();
+
     String inOneLine(String text);
 
     void quit();

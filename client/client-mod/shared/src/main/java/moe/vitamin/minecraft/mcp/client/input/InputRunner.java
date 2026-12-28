@@ -65,6 +65,10 @@ public final class InputRunner {
         return lease.holder() != null;
     }
 
+    public synchronized boolean running() {
+        return current != null;
+    }
+
     private synchronized Run current() {
         return current;
     }
