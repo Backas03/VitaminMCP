@@ -91,6 +91,8 @@ final class ClientTools {
     private static final String NO_LOG = "client log could not be read: ";
     private static final String NO_PICTURE = "client screenshot could not be taken: ";
     private static final Duration BACK_IN_PLAY_POLL = Duration.ofMillis(100);
+    private static final Duration AGENT_POLL = Duration.ofMillis(250);
+    private static final Duration AGENT_LIMIT = Duration.ofSeconds(25);
     static final String CLIENT_MOVED = "client_moved";
     private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
             + "there is nothing to capture. Check that the server is running and reachable, then "
@@ -105,7 +107,8 @@ final class ClientTools {
     private static final Set<String> BEFORE_ANY_INPUT = Set.of(ClientLink.WIRE_MISMATCH,
             ClientError.BAD_REQUEST.wire(), ClientError.UNAUTHORIZED.wire(),
             ClientError.ORIGIN_NOT_ALLOWED.wire(), ClientError.HOST_NOT_ALLOWED.wire(),
-            ClientError.NOT_FOUND.wire(), ClientError.BUSY.wire());
+            ClientError.NOT_FOUND.wire(), ClientError.BUSY.wire(),
+            ClientError.COMMAND_NOT_LISTED.wire());
     private static final Set<String> STOPPED_BY_THE_GAME = Set.of(
             ClientError.CANCELLED.wire(), ClientError.NOT_RENDERING.wire(),
             ClientError.SERVER_NOT_ALLOWED.wire(), ClientError.CONTROL_DISABLED.wire());
@@ -114,6 +117,12 @@ final class ClientTools {
     private static final String ADD_THE_SERVER = "Usually the user has to add the server to "
             + "allowed-servers in the mod's config file, config/vitaminmcp-client.properties in "
             + "the game folder: ask them, and do not change that file for them.";
+    private static final String WHERE_COMMANDS_ARE_LISTED = " Commands are listed in the line "
+            + "proxy-commands= of config/vitaminmcp-client.properties in the folder of a game that "
+            + "the person started themselves. Only the person adds one: ask them, and do not "
+            + "change that file for them.";
+    private static final String A_LISTED_COMMAND_MAY_GO = " A command that the person listed in "
+            + "the mod's config can still be sent there, alone in its call.";
     private static final String LOADING = "The game is loading resources";
     private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
             + "client_pack_loaded when a pack was sent.";
@@ -124,29 +133,32 @@ final class ClientTools {
     private static final int MAX_NAME_CHARS = 64;
     private static final int MAX_CODE_CHARS = 64;
     private static final int MAX_MESSAGE_CHARS = 500;
+    private static final int MAX_LISTED_CHARS = 2_000;
 
     private final ClientLink link;
     private final ShotStore store;
     private final Map<String, ClientPairing.Remembered> remembered;
     private final Long deadline;
+    private final Duration agentLimit;
     private final ClientControl control;
 
     ClientTools() {
-        this(System::nanoTime);
+        this(AGENT_LIMIT, System::nanoTime);
     }
 
-    ClientTools(LongSupplier nanos) {
-        this(new ClientLink(), new ShotStore(), new HashMap<>(), null, nanos);
+    ClientTools(Duration agentLimit, LongSupplier nanos) {
+        this(new ClientLink(), new ShotStore(), new HashMap<>(), null, agentLimit, nanos);
     }
 
     private ClientTools(ClientLink link, ShotStore store,
             Map<String, ClientPairing.Remembered> remembered, Long deadline,
-            LongSupplier nanos) {
+            Duration agentLimit, LongSupplier nanos) {
         this.link = link;
         this.control = new ClientControl(link, nanos);
         this.store = store;
         this.remembered = remembered;
         this.deadline = deadline;
+        this.agentLimit = agentLimit;
     }
 
     static void describe(ObjectNode properties) {
@@ -199,7 +211,11 @@ final class ClientTools {
                 + "VitaminMCP mod — for what only a real player's input can test: resource pack "
                 + "GUIs, key binds, text fields. OFF BY DEFAULT: the person at the game has to "
                 + "allow it in the mod's config, and it works only while that client plays on an "
-                + "open session's server whose agent is not read-only. While the client is still "
+                + "open session's server whose agent is not read-only. While no agent sees the "
+                + "player, as on another server behind the session's proxy, only a command that "
+                + "the person listed in that config is sent, as the only step; the answer comes "
+                + "once the session's agent sees the player. You cannot list one for them. While "
+                + "the client is still "
                 + "joining, the window that is open then, such as the resource pack prompt, takes "
                 + "click_widget, click_at, press_key, type_text and scroll. The input goes through "
                 + "the game itself, so what the game would ignore fails instead of passing. The "
@@ -382,13 +398,28 @@ final class ClientTools {
         Asked asked = asked(
                 args.path("client").asText(""), session(args, sessions), false, sessions);
         try (ClientControl.Hold hold = control.open(call)) {
-            return ToolResult.of(said(() -> act(asked, plan, pictures, hold)));
+            return ToolResult.of(said(() -> act(
+                    asked, plan, args.path("steps").path(0), pictures, hold, call)));
         }
     }
 
-    private ObjectNode act(Asked asked, ClientActions.Plan plan, ShotPictures pictures,
-            ClientControl.Hold hold) {
-        Chosen first = controllable(asked, plan.parts().getFirst().pressing());
+    private ObjectNode act(Asked asked, ClientActions.Plan plan, JsonNode firstStep,
+            ShotPictures pictures, ClientControl.Hold hold, Call call) {
+        Chosen first;
+        try {
+            first = controllable(asked, plan.parts().getFirst().pressing());
+        } catch (IllegalStateException refused) {
+            if (plan.isOnly(ClientActions.COMMAND)) {
+                return sendListed(asked, firstStep, refused, hold, call);
+            }
+            throw takesListedCommands(asked, refused) ? new IllegalStateException(
+                    refused.getMessage() + A_LISTED_COMMAND_MAY_GO, refused) : refused;
+        }
+        return inParts(asked, plan, first, pictures, hold);
+    }
+
+    private ObjectNode inParts(Asked asked, ClientActions.Plan plan, Chosen first,
+            ShotPictures pictures, ClientControl.Hold hold) {
         Map<Integer, ClientReport.Waited> waits = new HashMap<>();
         Asked asking = asked;
         Taken<ActResult> all = null;
@@ -489,6 +520,183 @@ final class ClientTools {
             throw new IllegalStateException(ClientReport.printable(e.code(), MAX_CODE_CHARS)
                     + ": " + failure.apply(e), e);
         }
+    }
+
+    private boolean takesListedCommands(Asked asked, IllegalStateException refused) {
+        try {
+            unconfirmed(asked, refused);
+            return true;
+        } catch (IllegalStateException no) {
+            return false;
+        }
+    }
+
+    private Chosen unconfirmed(Asked asked, IllegalStateException refused) {
+        ClientLink.Discovery found = discover();
+        String wanted = asked.session();
+        List<ClientLink.Client> playing = given(asked, found).stream()
+                .filter(client -> client.hello().in(ClientPhase.PLAY)
+                        && client.hello().player() != null && client.hello().server() != null
+                        && !disallowed(client.hello()))
+                .toList();
+        List<Chosen> there = new ArrayList<>();
+        for (ClientLink.Client client : playing) {
+            ClientPairing.Decision decision =
+                    pair(client.hello(), wanted, asked.sessions(), asked.failures());
+            if (decision.session() != null || !decision.ambiguous().isEmpty()) {
+                throw refused;
+            }
+            asked.sessions().forEach((name, session) -> {
+                if ((wanted.isEmpty() || wanted.equals(name))
+                        && isAt(client.hello(), name, session)) {
+                    there.add(new Chosen(client, name, null));
+                }
+            });
+        }
+        if (playing.stream().noneMatch(ClientTools::sendsListedCommands)) {
+            throw refused;
+        }
+        if (there.size() > 1) {
+            throw refusal("ambiguous_client", "More than one client or session fits, so none was "
+                    + "touched. Pass 'client' (and 'session').", found, asked.failures());
+        }
+        if (there.isEmpty()) {
+            throw playing.size() > 1 ? refused : new IllegalStateException(refused.getMessage()
+                    + onlyThePortDiffers(asked, playing.getFirst().hello()), refused);
+        }
+        Chosen chosen = there.getFirst();
+        if (!sendsListedCommands(chosen.client())) {
+            throw refused;
+        }
+        List<String> reasons = whyNotSent(asked, chosen);
+        if (!reasons.isEmpty()) {
+            throw untouched(reasons, asked);
+        }
+        return chosen;
+    }
+
+    private static boolean sendsListedCommands(ClientLink.Client client) {
+        return client.hello().features().contains(ClientHello.FEATURE_PROXY_COMMAND);
+    }
+
+    private static String onlyThePortDiffers(Asked asked, ClientHello hello) {
+        String connected = hello.server().connected();
+        return asked.sessions().entrySet().stream()
+                .filter(each -> asked.session().isEmpty() || asked.session().equals(each.getKey()))
+                .map(each -> ClientPairing.otherPort(
+                        each.getValue().host(), each.getValue().port(), connected))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .map(port -> " A command that the person listed can be sent only while the game is "
+                        + "connected to the address of the session, and it is connected to "
+                        + ClientReport.printable(connected, MAX_NAME_CHARS) + ". If that is the "
+                        + "proxy in front of the session's server, call session_start for it again "
+                        + "with 'port' set to " + port + " and the same 'mcpPort'.")
+                .orElse("");
+    }
+
+    private List<String> whyNotSent(Asked asked, Chosen chosen) {
+        ClientHello hello = chosen.client().hello();
+        List<String> reasons = new ArrayList<>();
+        if (!hello.control()) {
+            reasons.add(ClientError.CONTROL_DISABLED.wire() + ": " + CONTROL_IS_OFF);
+        }
+        String bot = whyABotMayBeSeen(asked, hello.player());
+        if (bot != null) {
+            reasons.add(NOT_PAIRED + ": " + bot);
+        }
+        Map<String, Boolean> seen = new HashMap<>();
+        asked.sessions().forEach((name, session) -> {
+            ask(hello, name, session, seen, asked.failures());
+            if (asked.failures().containsKey(name)) {
+                reasons.add(READ_ONLY + ": the agent of session '" + name + "' did not say whether "
+                        + "the player is on its server, and it may not allow changes there. Check "
+                        + "that server, or call session_start for that session again.");
+                return;
+            }
+            String readOnly = name.equals(chosen.session()) || Boolean.TRUE.equals(seen.get(name))
+                    ? session.whyReadOnly() : null;
+            if (readOnly != null) {
+                reasons.add(readOnly(name, readOnly));
+            }
+        });
+        return reasons;
+    }
+
+    private ObjectNode sendListed(Asked asked, JsonNode step, IllegalStateException refused,
+            ClientControl.Hold hold, Call call) {
+        ActStep command;
+        try {
+            command = new ActStep.ProxyCommand(step.path("command").asText());
+        } catch (IllegalArgumentException neverListed) {
+            throw refused;
+        }
+        ClientActions.Plan plan = new ClientActions.Plan(List.of(command), null, null,
+                List.of(ClientActions.COMMAND), List.of(1), Map.of());
+        Chosen chosen = unconfirmed(asked, refused);
+        ActResult result;
+        try {
+            result = hold.act(chosen.client(), plan, 0);
+        } catch (ClientLink.ClientException e) {
+            throw new IllegalStateException(ClientError.COMMAND_NOT_LISTED.wire().equals(e.code())
+                    ? whyNotPaired(asked, chosen.client().hello(),
+                            ClientPairing.Decision.none(List.of()), null) + " " + withoutFullStop(
+                                    ClientReport.printable(e.getMessage(), MAX_LISTED_CHARS))
+                            + "." + WHERE_COMMANDS_ARE_LISTED + " Nothing was pressed."
+                    : ClientReport.printable(e.code(), MAX_CODE_CHARS) + ": "
+                            + failure(e, plan, 0, plan), e);
+        }
+        Chosen arrived = arrival(asked, chosen, call);
+        ClientHello hello = arrived.client().hello();
+        String skipped = catchUp(asked.sessions().get(arrived.session()));
+        return ClientReport.acted(about(new Taken<>(arrived, result, skipped), hello.phase(),
+                hello.visit(), true, null, Map.of()), plan, result, Map.of());
+    }
+
+    private Chosen arrival(Asked asked, Chosen sent, Call call) {
+        long end = System.nanoTime() + agentLimit.toNanos();
+        while (true) {
+            ClientHello now = helloOf(sent.client());
+            Chosen arrived = now != null && now.in(ClientPhase.PLAY)
+                    ? ifControllable(asked.forLaterSteps(sent)) : null;
+            if (arrived != null && arrived.client().hello().in(ClientPhase.PLAY)) {
+                return arrived;
+            }
+            if (call.cancelled() || System.nanoTime() >= end) {
+                throw new IllegalStateException(NOT_PAIRED + ": the command was sent, but after "
+                        + agentLimit.toSeconds() + " seconds it is not confirmed that the player "
+                        + "is on the server of session '" + sent.session() + "'. "
+                        + (now == null ? "The game does not answer now." : "The game is in phase="
+                                + ClientReport.printable(now.phase(), MAX_CODE_CHARS)
+                                + (now.server() == null || disallowed(now) ? "" : " at "
+                                        + ClientReport.printable(
+                                                now.server().connected(), MAX_NAME_CHARS))
+                                + " now.")
+                        + " Look at it with client_inspect before you send the command again.");
+            }
+            pause(AGENT_POLL);
+        }
+    }
+
+    private ClientHello helloOf(ClientLink.Client client) {
+        try {
+            return link.hello(client.handshake(), INSPECT_WAIT);
+        } catch (ClientLink.ClientException noAnswer) {
+            return null;
+        }
+    }
+
+    private Chosen ifControllable(Asked asked) {
+        try {
+            return controllable(asked, List.of());
+        } catch (IllegalStateException notConfirmed) {
+            return null;
+        }
+    }
+
+    private static List<ClientLink.Client> given(Asked asked, ClientLink.Discovery found) {
+        return asked.client().isEmpty()
+                ? found.clients() : List.of(named(asked.client(), found));
     }
 
     private Chosen stillThere(
@@ -896,7 +1104,7 @@ final class ClientTools {
         Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions))
                 .forAStartedGame();
         ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
-                System.nanoTime() + limit.toNanos(), System::nanoTime);
+                System.nanoTime() + limit.toNanos(), agentLimit, System::nanoTime);
         FutureTask<ToolResult> work = new FutureTask<>(
                 () -> said(() -> hurried.picture(asked, request, null)));
         Thread thread = new Thread(work, "VitaminMCP-first-picture");
@@ -1313,7 +1521,7 @@ final class ClientTools {
 
     private String evidenceOf(Asked asked, long since) {
         ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
-                System.nanoTime() + EVIDENCE_WORK.toNanos(), System::nanoTime);
+                System.nanoTime() + EVIDENCE_WORK.toNanos(), agentLimit, System::nanoTime);
         Evidence evidence = new Evidence();
         FutureTask<Void> work =
                 new FutureTask<>(() -> hurried.gather(asked, since, evidence), null);

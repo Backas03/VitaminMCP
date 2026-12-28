@@ -20,6 +20,7 @@ import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 public final class ClientActions {
 
     public static final String WAIT = "wait_ticks";
+    public static final String COMMAND = "command";
     public static final int MAX_WAITS = 5;
     public static final int MAX_WAITING_MILLIS = 50_000;
     public static final int MAX_CALL_MILLIS = 60_000;
@@ -65,7 +66,7 @@ public final class ClientActions {
 
     private static Map<String, List<String>> fields() {
         Map<String, List<String>> fields = new LinkedHashMap<>();
-        fields.put("command", List.of("command"));
+        fields.put(COMMAND, List.of("command"));
         fields.put("chat", List.of("message"));
         fields.put("click_slot", List.of("slot", "click?"));
         fields.put("close_menu", List.of());
@@ -122,6 +123,10 @@ public final class ClientActions {
             actions = List.copyOf(actions);
             ends = List.copyOf(ends);
             waits = Map.copyOf(waits);
+        }
+
+        public boolean isOnly(String action) {
+            return actions.equals(List.of(action));
         }
 
         public List<String> pressing() {
@@ -350,7 +355,7 @@ public final class ClientActions {
 
         private List<ActStep> inputsOf(String action, JsonNode step) {
             return switch (action) {
-                case "command" -> {
+                case COMMAND -> {
                     String command = text(step, "command");
                     yield said(command.startsWith("/") ? command : "/" + command);
                 }

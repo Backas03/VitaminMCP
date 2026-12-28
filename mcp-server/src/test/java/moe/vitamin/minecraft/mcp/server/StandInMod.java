@@ -98,6 +98,11 @@ final class StandInMod implements AutoCloseable {
                 .put("width", width).put("height", height);
     }
 
+    StandInMod knowingProxies() {
+        ((ArrayNode) hello.path("features")).add("proxy_command").add("rejoin");
+        return this;
+    }
+
     static ObjectNode fixture(String name) {
         try {
             return (ObjectNode) MAPPER.readTree(FIXTURES.resolve(name + ".json").toFile());

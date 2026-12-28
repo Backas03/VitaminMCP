@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,13 +18,15 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 
 final class StandIns {
 
+    static final Duration PATIENCE = Duration.ofSeconds(1);
     static final int PROXY = 25565;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     final Map<String, Session> sessions = new LinkedHashMap<>();
     final AtomicLong skippedNanos = new AtomicLong();
-    final ClientTools tools = new ClientTools(() -> System.nanoTime() + skippedNanos.get());
+    final ClientTools tools =
+            new ClientTools(PATIENCE, () -> System.nanoTime() + skippedNanos.get());
     private final Path home;
     private final String realHome;
     private final List<AutoCloseable> open = new ArrayList<>();
