@@ -626,7 +626,11 @@ final class ClientTools {
             if (asked.failures().containsKey(name)) {
                 reasons.add(READ_ONLY + ": the agent of session '" + name + "' did not say whether "
                         + "the player is on its server, and it may not allow changes there. Check "
-                        + "that server, or call session_start for that session again.");
+                        + "that server, " + (name.equals(chosen.session())
+                                ? "or call session_start for that session again."
+                                : "call session_start for that session again, or close it with "
+                                        + "session_reset (session '" + name + "', close:true) if "
+                                        + "it is not needed any more."));
                 return;
             }
             String readOnly = name.equals(chosen.session()) || Boolean.TRUE.equals(seen.get(name))

@@ -223,6 +223,9 @@ class ListedCommandTest {
         String silent = standIns.refusal(SWITCH, null, "survival");
         assertTrue(silent.startsWith("read_only: the agent of session 'skyblock' did not say "
                 + "whether the player is on its server"), silent);
+        assertTrue(silent.contains(". Check that server, call session_start for that session "
+                + "again, or close it with session_reset (session 'skyblock', close:true) if it is "
+                + "not needed any more."), silent);
         assertTrue(silent.contains("Could not ask: {skyblock="), silent);
         assertEquals(List.of(), StandIns.acts(mod));
 
