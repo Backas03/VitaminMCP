@@ -145,7 +145,7 @@ class DetachedStartTest {
             assertTrue(taskkill.waitFor(20, TimeUnit.SECONDS));
         } else {
             List<ProcessHandle> below = server.descendants().toList();
-            server.destroyForcibly();
+            server.toHandle().destroyForcibly();
             below.forEach(ProcessHandle::destroyForcibly);
         }
         assertTrue(server.waitFor(20, TimeUnit.SECONDS));
