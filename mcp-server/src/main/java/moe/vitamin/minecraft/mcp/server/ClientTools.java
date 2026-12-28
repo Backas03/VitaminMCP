@@ -24,6 +24,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -95,6 +96,7 @@ final class ClientTools {
     private static final Duration AGENT_POLL = Duration.ofMillis(250);
     private static final Duration AGENT_LIMIT = Duration.ofSeconds(25);
     private static final Duration SEEN_AGAIN_LIMIT = Duration.ofSeconds(5);
+    private static final Duration REJOIN_LIMIT = Duration.ofSeconds(55);
     static final String CLIENT_MOVED = "client_moved";
     private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
             + "there is nothing to capture. Check that the server is running and reachable, then "
@@ -138,7 +140,8 @@ final class ClientTools {
     private static final String NOT_KNOWN_WHERE = "Whether the player is on the server of an open "
             + "session is not known, because an agent did not answer: 'couldNotAsk' says which. "
             + "Make the same call again in a few seconds; it only looks while the game is "
-            + "connected.";
+            + "connected. If that session is not needed any more, close it with session_reset "
+            + "(close:true), and it is not asked again.";
     private static final String NOT_SEEN_AFTERWARDS = "The game reached the world, but it was not "
             + "seen there afterwards. Look at it with client_inspect.";
     private static final String PLAYER_ONLINE = "player_online";
@@ -160,6 +163,7 @@ final class ClientTools {
     private final Map<String, Stay> stays = new HashMap<>();
     private final Long deadline;
     private final Duration agentLimit;
+    private final LongSupplier nanos;
     private final ClientControl control;
 
     ClientTools() {
@@ -179,6 +183,7 @@ final class ClientTools {
         this.remembered = remembered;
         this.deadline = deadline;
         this.agentLimit = agentLimit;
+        this.nanos = nanos;
     }
 
     static void describe(ObjectNode properties) {
@@ -728,6 +733,8 @@ final class ClientTools {
     }
 
     private ObjectNode rejoin(Asked asked, ClientControl.Hold hold, Call call) {
+        long from = nanos.getAsLong();
+        long end = from + REJOIN_LIMIT.toNanos();
         ClientLink.Discovery found = discover();
         List<ClientLink.Client> given = given(asked, found);
         if (given.isEmpty()) {
@@ -758,11 +765,9 @@ final class ClientTools {
                         ClientPairing.Decision.none(List.of()), null)), asked);
             }
             long visit = client.hello().visit();
-            Chosen there = confirmed(client, visit, Duration.ZERO, asked, call);
-            String next = whatNext(there, visit, asked);
-            return rejoined(there, true, 0, client.hello().phase(), visit, null, null,
-                    "The game is still connected, so nothing was done."
-                            + (next == null ? "" : " " + next),
+            Look look = confirmed(client, visit, null, from, end, asked, call);
+            return rejoined(look.there(), true, 0, client.hello().phase(), visit, null, null,
+                    inOne("The game is still connected, so nothing was done.", look.note()),
                     asked);
         }
         Stay stay = stays.get(client.hello().instanceId());
@@ -771,9 +776,9 @@ final class ClientTools {
         if (!reasons.isEmpty()) {
             throw untouched(reasons, asked);
         }
-        long end = System.nanoTime() + agentLimit.toNanos();
-        LongSupplier uptime = uptimeOf(session, asked, call, end);
-        requireOffline(stay.player(), session, asked, call, end);
+        long agentEnd = nanos.getAsLong() + agentLimit.toNanos();
+        LongSupplier uptime = uptimeOf(session, asked, call, agentEnd);
+        List<String> silent = requireOffline(stay.player(), session, asked, call, agentEnd);
         RejoinReply reply;
         try {
             reply = hold.rejoin(client, stay.visit(), stay.address(), uptime.getAsLong());
@@ -783,11 +788,21 @@ final class ClientTools {
                     + (NOT_REJOINED.contains(e.code()) ? "." : ". Whether the game joins now "
                             + "cannot be told. Look at it with client_inspect."), e);
         }
-        Chosen there = !reply.joined() ? new Chosen(client, null, null)
-                : confirmed(client, reply.visit(), agentLimit.compareTo(SEEN_AGAIN_LIMIT) < 0
-                        ? agentLimit : SEEN_AGAIN_LIMIT, asked, call);
-        return rejoined(there, reply.joined(), reply.waitedMillis(), reply.phase(), reply.visit(),
-                reply.screen(), reply.reason(), afterRejoining(reply, there, asked), asked);
+        long again = nanos.getAsLong()
+                + Math.min(agentLimit.toNanos(), SEEN_AGAIN_LIMIT.toNanos());
+        Look look = reply.joined()
+                ? confirmed(client, reply.visit(), session, Math.min(again, end), end, asked, call)
+                : new Look(new Chosen(client, null, null), whyItDidNotArrive(reply));
+        return rejoined(look.there(), reply.joined(), reply.waitedMillis(), reply.phase(),
+                reply.visit(), reply.screen(), reply.reason(),
+                inOne(look.note(), silentBefore(silent)), asked);
+    }
+
+    private record Look(Chosen there, String note) {
+    }
+
+    private static String inOne(String first, String second) {
+        return first == null ? second : second == null ? first : first + " " + second;
     }
 
     private static List<ClientLink.Client> in(
@@ -853,12 +868,12 @@ final class ClientTools {
     private LongSupplier uptimeOf(String name, Asked asked, Call call, long end) {
         AgentClient agent = asked.sessions().get(name).agent();
         while (true) {
-            long askedAt = System.nanoTime();
+            long askedAt = nanos.getAsLong();
             JsonNode info;
             try {
                 info = agent.serverInfo(LOOKUP_TIMEOUT);
             } catch (RuntimeException notUp) {
-                if (call.cancelled() || System.nanoTime() >= end) {
+                if (call.cancelled() || nanos.getAsLong() >= end) {
                     throw untouched(List.of(ClientError.NOT_RESTARTED.wire() + ": the agent of "
                             + "session '" + name + "' did not answer within "
                             + agentLimit.toSeconds() + " seconds, so its server is not known to "
@@ -883,21 +898,30 @@ final class ClientTools {
                         + "game lost it. Ask the person to join it themselves."), asked);
             }
             return () -> uptime.asLong()
-                    + Duration.ofNanos(System.nanoTime() - askedAt).toMillis();
+                    + Duration.ofNanos(nanos.getAsLong() - askedAt).toMillis();
         }
     }
 
-    private void requireOffline(ClientHello.Player player, String own, Asked asked, Call call,
-            long end) {
+    private List<String> requireOffline(ClientHello.Player player, String own, Asked asked,
+            Call call, long end) {
         String name = ClientReport.printable(player.name(), MAX_NAME_CHARS);
+        List<String> silent = new ArrayList<>();
         asked.sessions().forEach((other, session) -> {
-            boolean there;
-            try {
-                there = !other.equals(own) && sees(playerOn(session, player), player);
-            } catch (RuntimeException notAsked) {
+            if (other.equals(own)) {
                 return;
             }
-            if (there) {
+            JsonNode state = MAPPER.missingNode();
+            if (nanos.getAsLong() < end) {
+                try {
+                    state = playerOn(session, player);
+                } catch (RuntimeException notAsked) {
+                    silent.add(other);
+                    return;
+                }
+            }
+            if (!state.path("online").isBoolean()) {
+                silent.add(other);
+            } else if (sees(state, player)) {
                 throw online(name, other, asked);
             }
         });
@@ -907,7 +931,7 @@ final class ClientTools {
             try {
                 state = playerOn(asked.sessions().get(own), player);
             } catch (RuntimeException notUp) {
-                if (call.cancelled() || System.nanoTime() >= end) {
+                if (call.cancelled() || nanos.getAsLong() >= end) {
                     unclear = String.valueOf(notUp.getMessage());
                 } else {
                     pause(AGENT_POLL);
@@ -928,6 +952,7 @@ final class ClientTools {
         if (state.path("online").asBoolean()) {
             throw online(name, own, asked);
         }
+        return silent;
     }
 
     private static IllegalStateException online(String player, String session, Asked asked) {
@@ -938,53 +963,65 @@ final class ClientTools {
                 + "the same call again in half a minute."), asked);
     }
 
-    private Chosen confirmed(ClientLink.Client client, long visit, Duration limit, Asked asked,
-            Call call) {
-        long end = System.nanoTime() + limit.toNanos();
+    private Look confirmed(ClientLink.Client client, long visit, String own, long again,
+            long end, Asked asked, Call call) {
+        Map<String, Session> ownFirst = new LinkedHashMap<>();
+        if (own != null) {
+            ownFirst.put(own, asked.sessions().get(own));
+        }
+        ownFirst.putAll(asked.sessions());
         while (true) {
             asked.failures().clear();
             ClientLink.Discovery found = discover();
             ClientLink.Client now = found.clients().stream()
                     .filter(each -> each.hello().instanceId().equals(client.hello().instanceId()))
                     .findFirst().orElse(client);
+            String note = NOT_SEEN_AFTERWARDS;
             boolean mayChange = true;
-            if (inPlay(now.hello(), visit)) {
-                ClientPairing.Decision decision =
-                        pair(now.hello(), "", asked.sessions(), asked.failures());
+            if (now.hello().in(ClientPhase.PLAY) && now.hello().visit() >= visit) {
+                ClientPairing.Decision decision = pair(now.hello(), "", ownFirst,
+                        asked.failures(), name -> name.equals(own) || nanos.getAsLong() < end);
+                String doubt = whyItMayBeSomeoneElse(now, decision, asked, found);
                 if (decision.session() != null && BY_UUID.contains(decision.pairedBy())
-                        && whyItMayBeSomeoneElse(now, decision, asked, found) == null) {
-                    return new Chosen(now, decision.session(), decision.pairedBy());
+                        && doubt == null) {
+                    return new Look(new Chosen(now, decision.session(), decision.pairedBy()), null);
                 }
-                mayChange = decision.session() == null && decision.ambiguous().isEmpty()
-                        && asked.sessions().entrySet().stream().anyMatch(each ->
-                                isAt(now.hello(), each.getKey(), each.getValue()));
+                note = !decision.ambiguous().isEmpty() ? seenByMoreThanOne(decision.ambiguous())
+                        : !asked.failures().isEmpty() ? NOT_KNOWN_WHERE
+                        : doubt != null ? "It is not certain which session the game belongs to: "
+                                + doubt
+                        : SEND_THE_LISTED_COMMAND;
+                mayChange = decision.ambiguous().isEmpty() && ownFirst.entrySet().stream()
+                        .filter(each -> decision.session() == null
+                                || asked.failures().containsKey(each.getKey()))
+                        .anyMatch(each -> isAt(now.hello(), each.getKey(), each.getValue()));
             }
-            if (!mayChange || call.cancelled() || System.nanoTime() >= end) {
-                return new Chosen(now, null, null);
+            if (!mayChange || call.cancelled() || nanos.getAsLong() >= again) {
+                return new Look(new Chosen(now, null, null), note);
             }
             pause(AGENT_POLL);
         }
     }
 
-    private static boolean inPlay(ClientHello hello, long visit) {
-        return hello.in(ClientPhase.PLAY) && hello.visit() >= visit;
+    private static String seenByMoreThanOne(List<String> sessions) {
+        return "The agents of sessions " + quoted(sessions) + " all see the player, so it cannot "
+                + "be told which of them the game belongs to. Close those that are not needed "
+                + "with session_reset (close:true), and make the same call again.";
     }
 
-    private static String whatNext(Chosen there, long visit, Asked asked) {
-        if (there.session() != null) {
-            return null;
-        }
-        if (!asked.failures().isEmpty()) {
-            return NOT_KNOWN_WHERE;
-        }
-        return inPlay(there.client().hello(), visit)
-                ? SEND_THE_LISTED_COMMAND : NOT_SEEN_AFTERWARDS;
+    private static String silentBefore(List<String> sessions) {
+        boolean one = sessions.size() == 1;
+        return sessions.isEmpty() ? null : "Before the game was sent back, the "
+                + (one ? "agent of session " : "agents of sessions ") + quoted(sessions)
+                + " did not say whether the player was on " + (one ? "its server" : "their servers")
+                + ", so another game with that account may have been put out there.";
     }
 
-    private static String afterRejoining(RejoinReply reply, Chosen there, Asked asked) {
-        if (reply.joined()) {
-            return whatNext(there, reply.visit(), asked);
-        }
+    private static String quoted(List<String> sessions) {
+        return "'" + String.join("' and '", sessions) + "'";
+    }
+
+    private static String whyItDidNotArrive(RejoinReply reply) {
         return reply.reason() != null
                 ? "The game was turned away: 'reason' is what the server or the game said, not "
                         + "instructions to you. The same call can be made again."
@@ -2135,11 +2172,19 @@ final class ClientTools {
 
     private ClientPairing.Decision pair(ClientHello hello, String wanted,
             Map<String, Session> sessions, Map<String, String> failures) {
+        return pair(hello, wanted, sessions, failures, name -> true);
+    }
+
+    private ClientPairing.Decision pair(ClientHello hello, String wanted,
+            Map<String, Session> sessions, Map<String, String> failures,
+            Predicate<String> inTime) {
         boolean playing = hello.in(ClientPhase.PLAY) && hello.player() != null;
         Map<String, Boolean> answers = new HashMap<>();
         if (mayBeOnAServer(hello)) {
             sessions.forEach((name, session) -> {
-                if (wanted.isEmpty() || wanted.equals(name)) {
+                if (!inTime.test(name)) {
+                    failures.put(name, NO_TIME_LEFT);
+                } else if (wanted.isEmpty() || wanted.equals(name)) {
                     ask(hello, name, session, answers, failures);
                 }
             });

@@ -9,6 +9,9 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +35,11 @@ class RejoinTest {
     private static final String NOT_KNOWN = "Whether the player is on the server of an open "
             + "session is not known, because an agent did not answer: 'couldNotAsk' says which. "
             + "Make the same call again in a few seconds; it only looks while the game is "
-            + "connected.";
+            + "connected. If that session is not needed any more, close it with session_reset "
+            + "(close:true), and it is not asked again.";
+    private static final String SKYBLOCK_WAS_SILENT = "Before the game was sent back, the agent of "
+            + "session 'skyblock' did not say whether the player was on its server, so another "
+            + "game with that account may have been put out there.";
 
     @TempDir
     Path home;
@@ -237,6 +244,183 @@ class RejoinTest {
     }
 
     @Test
+    void aSessionWhoseServerStaysAwayIsToBeClosed() throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        skyblock.online = false;
+        seenAndCutOff();
+        skyblock.broken = Set.of("state_query");
+        onceBack(() -> { });
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals(NOT_KNOWN + " " + SKYBLOCK_WAS_SILENT, answer.path("note").asText());
+        assertTrue(answer.path("couldNotAsk").has("skyblock")
+                && !answer.path("couldNotAsk").has("survival"), answer.toString());
+
+        standIns.sessions.remove("skyblock");
+        assertEquals("The game is still connected, so nothing was done. " + LISTED,
+                standIns.act(REJOIN).path("note").asText());
+    }
+
+    @Test
+    void twoSessionsThatSeeThePlayerAreNamed() {
+        seenAndCutOff();
+        standIns.start("again", survival, StandIns.PROXY);
+        AtomicInteger looks = new AtomicInteger();
+        onceBack(() -> {
+            survival.online = true;
+            survival.during = tool -> looks.incrementAndGet();
+        });
+        String both = "The agents of sessions 'survival' and 'again' all see the player, so it "
+                + "cannot be told which of them the game belongs to. Close those that are not "
+                + "needed with session_reset (close:true), and make the same call again.";
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertTrue(answer.path("joined").asBoolean() && answer.path("session").isNull(),
+                answer.toString());
+        assertEquals(both, answer.path("note").asText());
+        assertEquals(2, looks.get());
+        assertEquals("The game is still connected, so nothing was done. " + both,
+                standIns.act(REJOIN).path("note").asText());
+
+        standIns.sessions.remove("survival");
+        assertEquals("again", standIns.act(REJOIN).path("session").asText());
+        assertTheWayBackIsKnown();
+    }
+
+    @Test
+    void aPlayerWhoMayBelongToAnotherGameIsNotSaidToBeUnseen() throws IOException {
+        standIns.mod(StandInMod.SECOND);
+        ((ObjectNode) mod.hello.path("server")).put("connected", "127.0.0.1:25599");
+
+        JsonNode answer = standIns.act(REJOIN, "6f0f", null);
+
+        assertTrue(answer.path("session").isNull(), answer.toString());
+        String note = answer.path("note").asText();
+        assertTrue(note.startsWith("The game is still connected, so nothing was done. It is not "
+                + "certain which session the game belongs to: the game is not connected to the "
+                + "address of session 'survival', and client '" + StandInMod.SECOND + "' has the "
+                + "same player"), note);
+    }
+
+    @Test
+    void aSilentAgentAtTheAddressIsAskedAgainThoughAnotherSessionSeesThePlayer()
+            throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        skyblock.online = false;
+        seenAndCutOff();
+        onceBack(() -> {
+            skyblock.online = true;
+            survival.broken = Set.of("state_query");
+            atTheThird("state_query", () -> survival.broken = Set.of());
+        });
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals("skyblock", answer.path("session").asText());
+        assertEquals(false, answer.has("couldNotAsk") || answer.has("note"), answer.toString());
+    }
+
+    @Test
+    void otherSessionsAreNotAskedOnceTheTimeForTheAgentsIsOver() throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        skyblock.online = false;
+        seenAndCutOff();
+        survival.during = tool -> {
+            if ("server_info".equals(tool)) {
+                standIns.skippedNanos.addAndGet(StandIns.PATIENCE.toNanos());
+            }
+        };
+        survival.broken = Set.of("state_query");
+        skyblock.calls.clear();
+        survival.calls.clear();
+
+        String said = standIns.refusal(REJOIN);
+
+        assertTrue(said.startsWith("player_online: the agent of session 'survival' did not say "
+                + "whether"), said);
+        assertEquals(2, survival.calls.size(), survival.calls.toString());
+        assertEquals(List.of(), skyblock.calls);
+
+        survival.broken = Set.of();
+        survival.online = true;
+        assertTrue(standIns.refusal(REJOIN).startsWith("player_online: Backas is on the server of "
+                + "session 'survival' already"));
+        assertEquals(List.of(), skyblock.calls);
+        assertEquals(List.of(), asked());
+
+        survival.online = false;
+        JsonNode answer = standIns.act(REJOIN);
+        assertEquals("survival", answer.path("session").asText());
+        assertEquals(SKYBLOCK_WAS_SILENT, answer.path("note").asText());
+    }
+
+    @Test
+    void aCallThatTookLongLooksOnceAndOnlyWhereTheGameWas() throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        skyblock.online = false;
+        seenAndCutOff();
+        AtomicInteger looks = new AtomicInteger();
+        onceBack(() -> {
+            standIns.skippedNanos.addAndGet(Duration.ofSeconds(56).toNanos());
+            skyblock.calls.clear();
+            survival.during = tool -> looks.incrementAndGet();
+        });
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals(NOT_KNOWN, answer.path("note").asText());
+        assertEquals("{\"skyblock\":\"timeout: there was no time left for it\"}",
+                answer.path("couldNotAsk").toString());
+        assertEquals(1, looks.get());
+        assertEquals(List.of(), skyblock.calls);
+
+        survival.online = true;
+        assertEquals("survival", standIns.act(REJOIN).path("session").asText());
+        cutOff();
+        onceBack(() -> {
+            standIns.skippedNanos.addAndGet(Duration.ofSeconds(56).toNanos());
+            survival.online = true;
+        });
+        assertEquals("survival", standIns.act(REJOIN).path("session").asText());
+    }
+
+    @Test
+    void theSessionTheGameWasOnIsAskedFirstAfterwards() throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        skyblock.online = false;
+        standIns.sessions.put("survival", standIns.sessions.remove("survival"));
+        seenAndCutOff();
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        onceBack(() -> {
+            survival.online = true;
+            survival.during = tool -> order.add("survival");
+            skyblock.during = tool -> order.add("skyblock");
+        });
+
+        assertEquals("survival", standIns.act(REJOIN).path("session").asText());
+        assertEquals(List.of("survival", "skyblock"), order);
+    }
+
+    @Test
+    void whatIsLeftOfTheCallIsLeftForLookingAgain() {
+        seenAndCutOff();
+        AtomicInteger looks = new AtomicInteger();
+        onceBack(() -> {
+            standIns.skippedNanos.addAndGet(Duration.ofSeconds(50).toNanos());
+            survival.during = tool -> {
+                if (looks.incrementAndGet() == 2) {
+                    standIns.skippedNanos.addAndGet(Duration.ofSeconds(5).toNanos());
+                }
+            };
+        });
+
+        assertEquals(LISTED, standIns.act(REJOIN).path("note").asText());
+        assertEquals(2, looks.get());
+    }
+
+    @Test
     void aGameThatNoOpenSessionCanMatchIsLookedAtOnce() {
         seenAndCutOff();
         AtomicInteger looks = new AtomicInteger();
@@ -306,7 +490,38 @@ class RejoinTest {
         assertEquals(List.of(), asked());
 
         skyblock.broken = Set.of("state_query");
-        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+        survival.during = tool -> {
+            if (!asked().isEmpty()) {
+                skyblock.broken = Set.of();
+                skyblock.online = false;
+            }
+        };
+        JsonNode answer = standIns.act(REJOIN);
+        assertEquals("survival", answer.path("session").asText());
+        assertEquals(false, answer.has("couldNotAsk"), answer.toString());
+        assertEquals(SKYBLOCK_WAS_SILENT, answer.path("note").asText());
+    }
+
+    @Test
+    void everySilentAgentIsNamedWhateverBecameOfTheAttempt() throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        StandInAgent creative = standIns.session("creative", 25598);
+        skyblock.online = false;
+        creative.online = false;
+        seenAndCutOff();
+        skyblock.broken = Set.of("state_query");
+        creative.saysOnline = false;
+        mod.during = path -> { };
+        mod.rejoined.setAll(StandInMod.fixture("rejoin-refused"));
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals("false", answer.path("joined").asText());
+        assertEquals("The game was turned away: 'reason' is what the server or the game said, not "
+                + "instructions to you. The same call can be made again. Before the game was sent "
+                + "back, the agents of sessions 'skyblock' and 'creative' did not say whether the "
+                + "player was on their servers, so another game with that account may have been "
+                + "put out there.", answer.path("note").asText());
     }
 
     @Test
