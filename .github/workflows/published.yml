@@ -92,7 +92,15 @@ jobs:
           - os: ubuntu-24.04
             game: true
             fabric-api: false
+            old-mod: 4.1.0
+          - os: ubuntu-24.04
+            game: true
+            fabric-api: false
             old-plugin: 4.0.0
+          - os: ubuntu-24.04
+            game: true
+            fabric-api: false
+            old-plugin: 4.1.0
     env:
       GAME: ${{ matrix.game }}
       FABRIC_API: ${{ matrix.fabric-api }}
@@ -174,7 +182,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: ${{ matrix.os }}-${{ matrix.fabric-api && 'with' || 'without' }}-fabric-api${{ matrix.old-mod && '-old-mod' || '' }}${{ matrix.old-plugin && '-old-plugin' || '' }}
+          name: ${{ matrix.os }}-${{ matrix.fabric-api && 'with' || 'without' }}-fabric-api${{ matrix.old-mod && format('-mod-{0}', matrix.old-mod) || '' }}${{ matrix.old-plugin && format('-plugin-{0}', matrix.old-plugin) || '' }}
           path: published-out
           if-no-files-found: error
 

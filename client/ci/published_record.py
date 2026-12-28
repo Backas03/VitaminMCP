@@ -1,6 +1,6 @@
 import re
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 MINECRAFT = "1.21.8"
 MOD = f"vitaminmcp-client-mod-{MINECRAFT}.jar"
 MODS = ["1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.11", "26.1.2"]
