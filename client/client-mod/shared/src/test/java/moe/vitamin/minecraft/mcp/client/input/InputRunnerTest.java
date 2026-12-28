@@ -98,10 +98,40 @@ class InputRunnerTest {
     }
 
     @Test
-    void refusesAProxyCommandWithoutTouchingTheGame() {
-        assertEquals("bad_request", refusal(run(new ActStep.ProxyCommand("server survival"))).code());
-        assertEquals(List.of(), hands.pressed());
-        assertFalse(hands.taken);
+    void sendsAProxyCommandOnceAndTypesNothing() {
+        hands.field = new FakeHands.Field("");
+        hands.screen = "chat";
+        hands.overlay = true;
+        CompletableFuture<RunReport> result = submit(HOLDER, 0, new ActStep.ProxyCommand("/server survival"));
+        ticks(5);
+        assertEquals(List.of("send /server survival", "give back"), hands.events);
+        assertEquals("", hands.field.value);
+        assertEquals(new ActStepResult("proxy_command", null, null, null, null, null), done(result).results().getFirst());
+        assertEquals(1, done(result).results().size());
+    }
+
+    @Test
+    void doesNotSendAProxyCommandThatIsRefusedOnTheTickItWouldBeSent() {
+        CompletableFuture<RunReport> result = start(new ActStep.ProxyCommand("server survival"));
+        guard = new Refusal(ClientError.COMMAND_NOT_LISTED, "no longer listed");
+        ticks(3);
+        assertEquals("command_not_listed", refusal(result).code());
+        assertEquals(List.of("give back"), hands.events);
+    }
+
+    @Test
+    void doesNotSendAProxyCommandAfterEscOrALateRelease() {
+        CompletableFuture<RunReport> stopped = start(new ActStep.ProxyCommand("server survival"));
+        assertTrue(runner.escape(() -> { }));
+        ticks(3);
+        assertEquals("cancelled", refusal(stopped).code());
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
+        CompletableFuture<RunReport> released = submit(OTHER, 0, new ActStep.ProxyCommand("server survival"));
+        runner.tick();
+        runner.release(OTHER);
+        ticks(3);
+        assertEquals("cancelled", refusal(released).code());
+        assertEquals(List.of("give back", "give back"), hands.events);
     }
 
     @Test

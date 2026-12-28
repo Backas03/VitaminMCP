@@ -144,6 +144,11 @@ final class FakeHands implements Hands {
     }
 
     @Override
+    public void command(String command) {
+        record("send /" + command);
+    }
+
+    @Override
     public void requireInput() {
         if (overlay) {
             throw new Refusal(ClientError.INPUT_IGNORED, "overlay");

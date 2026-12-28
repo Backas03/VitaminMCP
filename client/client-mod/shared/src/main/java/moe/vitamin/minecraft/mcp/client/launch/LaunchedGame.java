@@ -7,6 +7,7 @@ import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -119,7 +120,7 @@ public final class LaunchedGame {
 
     public ModConfig config(Path file) throws IOException {
         return new ModConfig(ModConfig.load(file).allowedServers(),
-                ticket.control() && !ModConfigFile.refusesControl(file.getParent()));
+                ticket.control() && !ModConfigFile.refusesControl(file.getParent()), List.of());
     }
 
     public Path home() {

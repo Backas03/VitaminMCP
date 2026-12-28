@@ -107,7 +107,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             ClientHello.FEATURE_WAIT,
             ClientHello.FEATURE_ACT,
             ClientHello.FEATURE_ACT_JOINING,
-            ClientHello.FEATURE_RESIZE);
+            ClientHello.FEATURE_RESIZE,
+            ClientHello.FEATURE_PROXY_COMMAND);
     private static final String RECENTLY_USED = " [VitaminMCP]";
     private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
     private static final int RELEASE_SECONDS = 5;
@@ -123,7 +124,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final LaunchedGame launched = LaunchedGame.current();
     private final ServerLink link = new ServerLink(configFile, launched == null ? ModConfig::load : launched::config);
     private final GameHands hands = new GameHands(
-            GameHands::heldInWindow, button -> this.human.holding(button), System::nanoTime);
+            GameHands::heldInWindow, button -> this.human.holding(button), System::nanoTime,
+            command -> link.playing().sendCommand(command));
     private final InputRunner input = new InputRunner(hands, System::nanoTime);
     private final HumanInput human = new HumanInput(hands::taken,
             () -> this.view.changed() && Minecraft.getInstance().screen != null,
@@ -550,7 +552,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     Refusal interruption(Place now, ActRequest request) {
-        return barred(now, hasJoined(now, request) ? null : elsewhere(now, request));
+        return barred(now, hasJoined(now, request) ? null : elsewhere(now, request), request);
     }
 
     static Refusal timeIsOver(Place now, ActRequest request) {
@@ -558,14 +560,33 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     Refusal barred(Place now, ActRequest request) {
-        return barred(now, elsewhere(now, request));
+        return barred(now, elsewhere(now, request), request);
     }
 
-    private Refusal barred(Place now, Refusal elsewhere) {
+    private Refusal barred(Place now, Refusal elsewhere, ActRequest request) {
         if (!now.allowed()) {
             return refusal(now);
         }
-        return link.access().control() ? elsewhere : new Refusal(ClientError.CONTROL_DISABLED,
+        if (!link.access().control()) {
+            return controlOff();
+        }
+        return elsewhere == null ? unlisted(request) : elsewhere;
+    }
+
+    private Refusal unlisted(ActRequest request) {
+        List<String> listed = link.access().proxyCommands();
+        if (request.steps().stream().noneMatch(step ->
+                step instanceof ActStep.ProxyCommand command && !listed.contains(command.command()))) {
+            return null;
+        }
+        return new Refusal(ClientError.COMMAND_NOT_LISTED, launched == null
+                ? "This command is not in proxy-commands. Only the person at the game may add it, in " + configFile
+                        + ". Listed: " + (listed.isEmpty() ? "none" : String.join(", ", listed)) + "."
+                : "This command is not in proxy-commands, and a game that VitaminMCP started has none. Listed: none.");
+    }
+
+    private Refusal controlOff() {
+        return new Refusal(ClientError.CONTROL_DISABLED,
                 launched == null
                         ? "Control is off in this game. Only the person at the game may turn it on, with control=true in "
                                 + configFile + ". Ask them, and do not change it yourself."

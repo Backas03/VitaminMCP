@@ -23,6 +23,8 @@ public interface Hands {
 
     void scroll(double amount);
 
+    void command(String command);
+
     void requireInput();
 
     void requireNothingOpened();

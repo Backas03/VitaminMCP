@@ -34,7 +34,7 @@ public final class ServerAccess {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final int NAMES_MILLIS = 500;
-    private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false);
+    private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false, List.of());
 
     private final Object reading = new Object();
     private final Path file;
@@ -64,6 +64,10 @@ public final class ServerAccess {
 
     public boolean control() {
         return config.control();
+    }
+
+    public List<String> proxyCommands() {
+        return config.proxyCommands();
     }
 
     public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {

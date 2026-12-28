@@ -6,18 +6,22 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
 import java.util.Properties;
+import java.util.stream.Stream;
+import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public record ModConfig(AllowedServers allowedServers, boolean control) {
+public record ModConfig(AllowedServers allowedServers, boolean control, List<String> proxyCommands) {
 
     public static final String FILE_NAME = "vitaminmcp-client.properties";
-    public static final ModConfig CLOSED = new ModConfig(AllowedServers.NONE, false);
+    public static final ModConfig CLOSED = new ModConfig(AllowedServers.NONE, false, List.of());
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final String ALLOWED_SERVERS = "allowed-servers";
     private static final String CONTROL = "control";
+    private static final String PROXY_COMMANDS = "proxy-commands";
     private static final String DEFAULTS = """
             # Servers VitaminMCP may see, as host or host:port separated by commas.
             # Without a port every port of that host is allowed.
@@ -26,7 +30,14 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
             %s=%s
             # Add the line %s=true to let VitaminMCP press keys, click, type and turn the player there.
             # Press Esc in the game to stop it.
-            """.formatted(ALLOWED_SERVERS, AllowedServers.DEFAULT, CONTROL);
+            # Behind a proxy these are the only commands it may send while it cannot tell which server you
+            # are on, separated by commas, as in: server survival, server lobby
+            %s=
+            """.formatted(ALLOWED_SERVERS, AllowedServers.DEFAULT, CONTROL, PROXY_COMMANDS);
+
+    public ModConfig {
+        proxyCommands = List.copyOf(proxyCommands);
+    }
 
     public static void createIfMissing(Path file) {
         if (Files.exists(file)) {
@@ -52,7 +63,8 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
             }
             return new ModConfig(
                     AllowedServers.parse(servers),
-                    flag(properties.getProperty(CONTROL, "false").strip()));
+                    flag(properties.getProperty(CONTROL, "false").strip()),
+                    commands(properties.getProperty(PROXY_COMMANDS, "")));
         } catch (CharacterCodingException | IllegalArgumentException unusable) {
             LOGGER.error("No server is allowed because {} cannot be used: {}", file, unusable.toString());
             return CLOSED;
@@ -65,5 +77,16 @@ public record ModConfig(AllowedServers allowedServers, boolean control) {
             case "false" -> false;
             default -> throw new IllegalArgumentException(CONTROL + " must be true or false but was: " + value);
         };
+    }
+
+    private static List<String> commands(String list) {
+        try {
+            return list.isBlank() ? List.of() : Stream.of(list.split(",", -1))
+                    .map(entry -> new ActStep.ProxyCommand(entry.strip()).command())
+                    .toList();
+        } catch (IllegalArgumentException wrong) {
+            throw new IllegalArgumentException(PROXY_COMMANDS + " has an entry that is no command: "
+                    + wrong.getMessage());
+        }
     }
 }

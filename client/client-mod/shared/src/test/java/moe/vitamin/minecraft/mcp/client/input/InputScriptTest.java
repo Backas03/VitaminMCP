@@ -55,6 +55,7 @@ class InputScriptTest {
                 "{\"steps\":[{\"type\":\"press\",\"key\":\"key.keyboard.w\",\"modifiers\":[\"hyper\"]}]}",
                 "{\"steps\":[{\"type\":\"press\",\"key\":\"key.keyboard.w\",\"modifiers\":[null]}]}",
                 "{\"steps\":[{\"type\":\"move\",\"x\":1}]}",
+                "{\"steps\":[{\"type\":\"proxy_command\",\"command\":\"server survival\"}]}",
                 "{\"steps\":[{\"type\":\"up\",\"key\":\"key.keyboard.w\"}]}",
                 "{\"steps\":[{\"type\":\"down\",\"key\":\"key.keyboard.w\"},"
                         + "{\"type\":\"press\",\"key\":\"key.keyboard.w\"}]}",
