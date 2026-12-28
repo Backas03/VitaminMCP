@@ -360,6 +360,36 @@ class AgentToolsTest {
     }
 
     @Test
+    void waitForPassesOnHowMuchATimeoutCarriesApartFromTheCondition() {
+        Map<String, Integer> asked = Map.of("", 10, ",\"recentLimit\":0", 0,
+                ",\"recentLimit\":\"3\"", 3, ",\"recentLimit\":40", 40,
+                ",\"recentLimit\":4294967296", 40);
+
+        asked.forEach((argument, limit) -> {
+            tools().call("wait_for",
+                    args("{\"condition\":\"player_online\",\"name\":\"Backas\"" + argument + "}"));
+
+            assertEquals(limit, queries.lastRecentLimit, argument);
+            assertEquals(Map.of("name", "Backas"), queries.lastCondition.parameters());
+        });
+    }
+
+    @Test
+    void waitForRefusesANegativeLimitAndDescribesTheRest() {
+        AgentTools.ToolException refused = assertThrows(AgentTools.ToolException.class,
+                () -> tools().call("wait_for",
+                        args("{\"condition\":\"ticks\",\"recentLimit\":-1}")));
+        assertEquals("recentLimit must not be negative.", refused.getMessage());
+
+        JsonNode described = StreamSupport.stream(tools().listTools().spliterator(), false)
+                .filter(tool -> "wait_for".equals(tool.get("name").asText()))
+                .findFirst().orElseThrow()
+                .path("inputSchema").path("properties").path("recentLimit");
+        assertEquals("integer", described.path("type").asText());
+        assertTrue(described.path("description").asText().contains("Default 10, capped at 40"));
+    }
+
+    @Test
     void rejectsAnUnknownTool() {
         assertThrows(AgentTools.ToolException.class, () -> tools().call("drop_database", null));
     }
@@ -440,6 +470,8 @@ class AgentToolsTest {
 
         String lastCommand;
         String lastCommandAs;
+        moe.vitamin.minecraft.mcp.contract.WaitCondition lastCondition;
+        int lastRecentLimit;
 
         @Override
         public moe.vitamin.minecraft.mcp.contract.PlayerState playerState(
@@ -468,7 +500,9 @@ class AgentToolsTest {
         @Override
         public moe.vitamin.minecraft.mcp.contract.WaitResult waitFor(
                 moe.vitamin.minecraft.mcp.contract.WaitCondition condition,
-                java.time.Duration timeout) {
+                java.time.Duration timeout, int recentLimit) {
+            this.lastCondition = condition;
+            this.lastRecentLimit = recentLimit;
             return moe.vitamin.minecraft.mcp.contract.WaitResult.matched(
                     condition.describe(), 5L, 1);
         }

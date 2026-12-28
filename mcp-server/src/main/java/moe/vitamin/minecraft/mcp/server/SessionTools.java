@@ -13,6 +13,7 @@ import moe.vitamin.minecraft.mcp.bot.spi.ClientView;
 import moe.vitamin.minecraft.mcp.bot.spi.MenuItem;
 import moe.vitamin.minecraft.mcp.contract.Cursor;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
+import moe.vitamin.minecraft.mcp.contract.WaitCondition;
 import moe.vitamin.minecraft.mcp.testkit.AgentClient;
 import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 import moe.vitamin.minecraft.mcp.testkit.ClientSteps;
@@ -28,8 +29,16 @@ final class SessionTools {
             "server_info", "events_summary", "events_query", "logs_query",
             "exceptions_recent", "state_query", "wait_for", "command_exec");
 
+    private static final int DEFAULT_RECENT_LIMIT = 10;
+
+    private static final String RECENT_LIMIT = " On timeout it carries the last "
+            + DEFAULT_RECENT_LIMIT + " events and log lines; 'recentLimit' (0 to 40) changes how "
+            + "many of each.";
+
     /** Every open session, by name, in the order they were started. */
     private final java.util.Map<String, Session> sessions = new java.util.LinkedHashMap<>();
+
+    private final java.util.Map<String, JsonNode> agentToolsGiven = new java.util.HashMap<>();
 
     private final ClientTools clients;
     private final LaunchTools launches;
@@ -107,6 +116,13 @@ final class SessionTools {
                             "SHA-256 of the agent's certificate, printed in its startup log. "
                                     + "Pins a self-signed certificate; omit for one signed by a "
                                     + "public authority.");
+                    properties.putObject("brief")
+                            .put("type", "boolean")
+                            .put("description", "true leaves out the plugin list ('pluginCount' "
+                                    + "stays) and agentTools, for a session started again after a "
+                                    + "restart. With or without it, 'agentToolsChanged': true in "
+                                    + "the response means that agentTools are not the ones last "
+                                    + "given for this session name.");
                 }));
 
         tools.add(tool("session_reset",
@@ -247,7 +263,8 @@ final class SessionTools {
             tools.add(passthroughTool(name,
                     "Forwarded to the agent on the connected server. Call session_start first — "
                             + "its response lists this tool's parameters. Pass them as top-level "
-                            + "properties, plus 'session' when more than one is open."));
+                            + "properties, plus 'session' when more than one is open."
+                            + ("wait_for".equals(name) ? RECENT_LIMIT : "")));
         }
         return tools;
     }
@@ -298,19 +315,52 @@ final class SessionTools {
             case "bot_inspect" -> botInspect(args);
             case "bot_view" -> botView(args);
             case "bot_run_scenario" -> runScenario(args, call);
+            case "wait_for" -> waitFor(args);
             default -> {
                 if (PROXIED.contains(name)) {
-                    Session target = require(args);
-
-                    ObjectNode forwarded = args instanceof ObjectNode object
-                            ? object.deepCopy()
-                            : MAPPER.createObjectNode();
-                    forwarded.remove("session");
-                    yield target.agent().call(name, forwarded);
+                    yield forward(name, args);
                 }
                 throw new IllegalArgumentException("Unknown tool: " + name);
             }
         };
+    }
+
+    private JsonNode forward(String name, JsonNode args) {
+        Session target = require(args);
+
+        ObjectNode forwarded = args instanceof ObjectNode object
+                ? object.deepCopy()
+                : MAPPER.createObjectNode();
+        forwarded.remove("session");
+        return target.agent().call(name, forwarded);
+    }
+
+    private JsonNode waitFor(JsonNode args) {
+        long recentLimit = args.path("recentLimit").asLong(DEFAULT_RECENT_LIMIT);
+        if (recentLimit < 0) {
+            throw new IllegalArgumentException("recentLimit must not be negative.");
+        }
+
+        JsonNode answer = forward("wait_for", args);
+        if (!(answer instanceof ObjectNode timedOut) || answer.path("matched").asBoolean(true)) {
+            return answer;
+        }
+        for (String recent : List.of("recentEvents", "recentLogs")) {
+            if (timedOut.get(recent) instanceof ArrayNode oldestFirst) {
+                while (oldestFirst.size() > recentLimit) {
+                    oldestFirst.remove(0);
+                }
+            }
+        }
+
+        String condition = args.path("condition").asText();
+        if (!WaitCondition.TICKS.equals(condition)) {
+            boolean startsOver = WaitCondition.LOG_MATCHES.equals(condition)
+                    || WaitCondition.EVENT.equals(condition) && !args.hasNonNull("sinceSequence");
+            timedOut.put("note", "Make the same call again to go on waiting"
+                    + (startsOver ? "; only what happens during that call counts." : "."));
+        }
+        return timedOut;
     }
 
     private ClientTools withClient(String name) {
@@ -384,14 +434,35 @@ final class SessionTools {
                     + "can join this server. bot_run_scenario still runs, and fails only at a "
                     + "step that needs a bot.");
         }
-        result.set("server", started.serverInfo());
+        boolean brief = args.path("brief").asBoolean(false);
+        result.set("server", brief ? withoutPlugins(started.serverInfo()) : started.serverInfo());
 
-        result.set("agentTools", started.agent().listTools());
+        JsonNode agentTools = started.agent().listTools();
+        if (!brief) {
+            result.set("agentTools", agentTools);
+        }
+        if (!agentTools.equals(agentToolsGiven.getOrDefault(name, agentTools))) {
+            result.put("agentToolsChanged", true);
+        }
+        if (brief) {
+            result.put("note", "Left out: the plugins, which server_info lists, and agentTools, "
+                    + "which session_start gives without 'brief'.");
+        }
         result.set("sessions", roster());
         if (clients != null) {
             clients.listInto(result, SERVER_VERSION);
         }
+        if (!brief) {
+            agentToolsGiven.put(name, agentTools);
+        }
         return result;
+    }
+
+    private static JsonNode withoutPlugins(JsonNode serverInfo) {
+        ObjectNode shorter = serverInfo.deepCopy();
+        shorter.put("pluginCount", shorter.path("plugins").size());
+        shorter.remove("plugins");
+        return shorter;
     }
 
     static final String SERVER_VERSION = java.util.Objects.requireNonNullElse(

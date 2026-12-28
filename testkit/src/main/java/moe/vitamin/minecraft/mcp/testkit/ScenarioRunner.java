@@ -28,6 +28,11 @@ public final class ScenarioRunner {
     /** Long enough for a short walk, but finite so an impossible route names its failure. */
     private static final long DEFAULT_MOVE_TIMEOUT_MILLIS = Duration.ofSeconds(30).toMillis();
 
+    private static final int EVIDENCE_LIMIT = 40;
+
+    private static final String LIMIT_REPEATED_BY_OLDER_PLUGINS = "recentLimit=" + EVIDENCE_LIMIT
+            + ", |, recentLimit=" + EVIDENCE_LIMIT + "| \\{recentLimit=" + EVIDENCE_LIMIT + "}";
+
     public static final String READ_ONLY = "Bot actions are unavailable: this agent is running "
             + "read-only. Only the person who runs the server can let players or scenarios change "
             + "it, with 'read-only: false' in the plugin's config.yml and a restart: ask them, "
@@ -360,7 +365,8 @@ public final class ScenarioRunner {
                         ? ScenarioResult.StepResult.ok(index, action,
                                 "matched after " + result.path("ticksObserved").asInt() + " ticks")
                         : ScenarioResult.StepResult.failed(index, action,
-                                "timed out waiting for " + result.path("condition").asText(),
+                                "timed out waiting for " + result.path("condition").asText()
+                                        .replaceFirst(LIMIT_REPEATED_BY_OLDER_PLUGINS, ""),
                                 "events=" + result.path("recentEvents")
                                         + " logs=" + result.path("recentLogs"));
             }
@@ -566,6 +572,7 @@ public final class ScenarioRunner {
         arguments.put("player", player);
         arguments.put("sinceSequence", Long.parseLong(before.events().substring(7)));
         arguments.put("timeoutMillis", step.path("timeoutMillis").asLong(DEFAULT_WAIT.toMillis()));
+        arguments.put("recentLimit", EVIDENCE_LIMIT);
         return agent.call("wait_for", arguments);
     }
 
@@ -719,6 +726,7 @@ public final class ScenarioRunner {
         if (!arguments.has("timeoutMillis")) {
             arguments.put("timeoutMillis", DEFAULT_WAIT.toMillis());
         }
+        arguments.put("recentLimit", EVIDENCE_LIMIT);
         return arguments;
     }
 

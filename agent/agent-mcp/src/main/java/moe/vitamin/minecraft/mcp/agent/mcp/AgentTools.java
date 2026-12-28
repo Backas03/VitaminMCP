@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import moe.vitamin.minecraft.mcp.agent.core.AgentQueries;
 import moe.vitamin.minecraft.mcp.agent.core.SequencedRingBuffer;
+import moe.vitamin.minecraft.mcp.agent.core.WaitForService;
 import moe.vitamin.minecraft.mcp.contract.Cursor;
 import moe.vitamin.minecraft.mcp.contract.EventRecord;
 import moe.vitamin.minecraft.mcp.contract.ExceptionGroup;
@@ -172,6 +173,9 @@ final class AgentTools {
                                     WaitCondition.LOG_MATCHES));
                     numberProperty(properties, "timeoutMillis",
                             "How long to wait before giving up. Default 10000, capped at 60000.");
+                    numberProperty(properties, "recentLimit",
+                            "How many events, and how many log lines, a timeout carries. 0 for "
+                                    + "none. Default 10, capped at 40.");
                     stringProperty(properties, "eventType", "For condition='event'.");
                     stringProperty(properties, "player", "Player name, where the condition takes one.");
                     stringProperty(properties, "name", "Player name, for player_* conditions.");
@@ -318,6 +322,8 @@ final class AgentTools {
     /** Longest a caller may block a request thread. */
     private static final long MAX_WAIT_MILLIS = 60_000;
 
+    private static final int DEFAULT_RECENT_LIMIT = 10;
+
     private JsonNode waitFor(JsonNode args) {
         String type = text(args.path("condition"));
         if (type == null) {
@@ -326,7 +332,8 @@ final class AgentTools {
 
         Map<String, Object> parameters = new LinkedHashMap<>();
         args.fields().forEachRemaining(field -> {
-            if (field.getKey().equals("condition") || field.getKey().equals("timeoutMillis")) {
+            if (field.getKey().equals("condition") || field.getKey().equals("timeoutMillis")
+                    || field.getKey().equals("recentLimit")) {
                 return;
             }
             JsonNode value = field.getValue();
@@ -346,9 +353,15 @@ final class AgentTools {
 
         millis = Math.min(millis, MAX_WAIT_MILLIS);
 
+        long recentLimit = args.path("recentLimit").asLong(DEFAULT_RECENT_LIMIT);
+        if (recentLimit < 0) {
+            throw new ToolException("recentLimit must not be negative.");
+        }
+
         try {
             return mapper.valueToTree(capture.waitFor(
-                    new WaitCondition(type, parameters), java.time.Duration.ofMillis(millis)));
+                    new WaitCondition(type, parameters), java.time.Duration.ofMillis(millis),
+                    (int) Math.min(recentLimit, WaitForService.SNAPSHOT_SIZE)));
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw new ToolException(String.valueOf(e.getMessage()));
         }

@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import moe.vitamin.minecraft.mcp.bot.core.BotRunner;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
@@ -46,6 +47,7 @@ class ScenarioRunnerTest {
     private volatile ObjectNode modeAfterAWait = mode;
     private final AtomicInteger infos = new AtomicInteger();
     private volatile Set<Integer> dropped = Set.of();
+    private volatile Function<JsonNode, ObjectNode> waited;
     private HttpServer server;
     private AgentClient agent;
 
@@ -79,6 +81,9 @@ class ScenarioRunnerTest {
                         .put("block", "STONE");
                 case "command_exec" -> value.put("dispatched", true);
                 default -> value.putArray("items");
+            }
+            if (tool.equals("wait_for") && waited != null) {
+                value.setAll(waited.apply(params.path("arguments")));
             }
             ObjectNode response = MAPPER.createObjectNode();
             response.put("jsonrpc", "2.0").put("id", 1);
@@ -244,6 +249,55 @@ class ScenarioRunnerTest {
         assertEquals(2, client.since.size());
         assertTrue(client.since.get(0) >= before
                 && client.since.get(1) <= System.currentTimeMillis(), client.since.toString());
+    }
+
+    @Test
+    void aFailedWaitKeepsFortyLinesAsEvidenceWhateverThePluginGivesByDefault() {
+        Map<String, Integer> logsPerStep = Map.of(
+                "{\"action\":\"wait_for\",\"condition\":\"player_online\"}", 40,
+                "{\"action\":\"wait_for\",\"condition\":\"player_online\",\"recentLimit\":3}", 40,
+                "{\"action\":\"assert_event\",\"eventType\":\"PlayerJoinEvent\"}", 0,
+                "{\"action\":\"chat\",\"client\":\"paired\",\"message\":\"hi\"}", 40);
+        Function<JsonNode, ObjectNode> current =
+                arguments -> timedOut("player_online", arguments.path("recentLimit").asInt(10));
+        Function<JsonNode, ObjectNode> older = arguments -> timedOut("player_online", 40);
+
+        for (Function<JsonNode, ObjectNode> plugin : List.of(current, older)) {
+            waited = plugin;
+            logsPerStep.forEach((step, logs) -> {
+                String evidence = runner(new RecordingClient(), false).run("[" + step + "]")
+                        .failure().evidence();
+
+                assertEquals(40, evidence.split("an event", -1).length - 1, step);
+                assertEquals(logs, evidence.split("a line", -1).length - 1, step);
+            });
+        }
+    }
+
+    @Test
+    void anOlderPluginThatRepeatsTheLimitDoesNotChangeWhatAFailedWaitSays() {
+        Map<String, String> said = Map.of(
+                "player_online {name=Backas}", "player_online {name=Backas}",
+                "player_online {name=Backas, recentLimit=40}", "player_online {name=Backas}",
+                "player_online {recentLimit=40, name=Backas}", "player_online {name=Backas}",
+                "inventory_open {recentLimit=40}", "inventory_open");
+
+        said.forEach((condition, expected) -> {
+            waited = arguments -> timedOut(condition, 40);
+
+            assertEquals("timed out waiting for " + expected, runner(new RecordingClient(), false)
+                    .run("[{\"action\":\"wait_for\"}]").failure().detail());
+        });
+    }
+
+    private static ObjectNode timedOut(String condition, int recent) {
+        ObjectNode answer = MAPPER.createObjectNode()
+                .put("matched", false).put("condition", condition);
+        answer.putArray("recentEvents").addAll(
+                Collections.nCopies(recent, MAPPER.getNodeFactory().textNode("an event")));
+        answer.putArray("recentLogs").addAll(
+                Collections.nCopies(recent, MAPPER.getNodeFactory().textNode("a line")));
+        return answer;
     }
 
     @Test
@@ -542,7 +596,8 @@ class ScenarioRunnerTest {
         assertEquals("server received player chat, done by the client",
                 arrived.steps().get(0).detail());
         assertEquals("wait_for {\"condition\":\"event\",\"eventType\":\"AsyncChatEvent\","
-                + "\"player\":\"Backas\",\"sinceSequence\":41,\"timeoutMillis\":100}",
+                + "\"player\":\"Backas\",\"sinceSequence\":41,\"timeoutMillis\":100,"
+                + "\"recentLimit\":40}",
                 only("wait_for"));
 
         matches = false;

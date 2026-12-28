@@ -54,6 +54,10 @@
           "tlsFingerprint" : {
             "type" : "string",
             "description" : "SHA-256 of the agent's certificate, printed in its startup log. Pins a self-signed certificate; omit for one signed by a public authority."
+          },
+          "brief" : {
+            "type" : "boolean",
+            "description" : "true leaves out the plugin list ('pluginCount' stays) and agentTools, for a session started again after a restart. With or without it, 'agentToolsChanged': true in the response means that agentTools are not the ones last given for this session name."
           }
         },
         "required" : [ ]
@@ -324,7 +328,7 @@
       }
     }, {
       "name" : "wait_for",
-      "description" : "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+      "description" : "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open. On timeout it carries the last 10 events and log lines; 'recentLimit' (0 to 40) changes how many of each.",
       "inputSchema" : {
         "type" : "object",
         "properties" : { },

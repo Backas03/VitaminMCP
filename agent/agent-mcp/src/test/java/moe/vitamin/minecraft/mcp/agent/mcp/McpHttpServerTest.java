@@ -525,7 +525,7 @@ class McpHttpServerTest {
         @Override
         public moe.vitamin.minecraft.mcp.contract.WaitResult waitFor(
                 moe.vitamin.minecraft.mcp.contract.WaitCondition condition,
-                java.time.Duration timeout) {
+                java.time.Duration timeout, int recentLimit) {
             return moe.vitamin.minecraft.mcp.contract.WaitResult.matched(
                     condition.describe(), 5L, 1);
         }
