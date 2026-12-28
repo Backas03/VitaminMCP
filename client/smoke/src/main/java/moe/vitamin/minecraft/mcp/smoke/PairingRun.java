@@ -23,6 +23,10 @@ final class PairingRun {
     record Backend(String session, Transport transport, int gamePort, int agentPort, String set) {
     }
 
+    interface Inside {
+        void run(Mcp mcp, RunningClient client) throws IOException;
+    }
+
     static final String BEHIND_PROXY = "PairingProxy";
     static final String DIRECT = "PairingDirect";
     static final String PACKED = "PairingPacked";
@@ -191,7 +195,12 @@ final class PairingRun {
     }
 
     void promptOfTheFirstServer(Backend packed) {
-        checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed));
+        promptOfTheFirstServer(packed, (mcp, client) -> {
+        });
+    }
+
+    void promptOfTheFirstServer(Backend packed, Inside then) {
+        checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed, then));
     }
 
     private void switchStopsTheAction(RunningClient moving, Backend origin, Backend target) {
@@ -258,7 +267,7 @@ final class PairingRun {
         }
     }
 
-    private void packOfTheFirstServer(Backend packed) throws IOException {
+    private void packOfTheFirstServer(Backend packed, Inside then) throws IOException {
         String run = fresh("pairing-packed");
         try (RunningClient client = launcher.start(new Launch(
                 run, PACKED, "localhost:" + packed.gamePort(), pack, null));
@@ -273,6 +282,7 @@ final class PairingRun {
             configs.apply(run).apply(true, client, patience);
             prompt.proceed(packed.session());
             entered(mcp, packed, client, PACKED);
+            then.run(mcp, client);
         }
     }
 

@@ -401,11 +401,21 @@ final class SmokeMain {
                             }
                         });
             }
-            try (PackHost host = new PackHost(settings.pack());
+            byte[] pack = Files.readAllBytes(settings.pack());
+            try (PackHost host = new PackHost(Map.of(PackHost.ONLY, pack, PackBetweenSteps.NEWER, pack));
                     Transport packed = paper(spec, settings, directory.resolve("pack"), packPort, packAgent,
                             "server-pack.log", List.of("require-resource-pack=true",
-                                    "resource-pack=" + host.url()), false)) {
-                prompts.promptOfTheFirstServer(new PairingRun.Backend("pack", packed, packPort, packAgent, "a"));
+                                    "resource-pack=" + host.url(), "enable-command-block=true"), false)) {
+                prompts.promptOfTheFirstServer(new PairingRun.Backend("pack", packed, packPort, packAgent, "a"),
+                        (mcp, client) -> {
+                            if (settings.mc().equals(PackBetweenSteps.VERSION)) {
+                                run.checks().run(PackBetweenSteps.CHECK, () -> new PackBetweenSteps(
+                                        mcp, "pack", PairingRun.PACKED, packed, host, patience).run());
+                            } else {
+                                run.checks().skip(PackBetweenSteps.CHECK, "it runs with "
+                                        + PackBetweenSteps.VERSION + " only");
+                            }
+                        });
             }
         } finally {
             summarize(settings, run.checks());

@@ -25,6 +25,7 @@
     "LaunchRunTest",
     "McpClientTest",
     "MenuChecksTest",
+    "PackBetweenStepsTest",
     "PackChecksTest",
     "PackTest",
     "ProxyRunTest",
