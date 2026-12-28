@@ -38,6 +38,8 @@ final class SessionTools {
     /** Every open session, by name, in the order they were started. */
     private final java.util.Map<String, Session> sessions = new java.util.LinkedHashMap<>();
 
+    private final java.util.Map<String, JsonNode> agentToolsGiven = new java.util.HashMap<>();
+
     private final ClientTools clients;
     private final LaunchTools launches;
     private final java.util.function.Supplier<java.nio.file.Path> configuredRunner;
@@ -114,6 +116,13 @@ final class SessionTools {
                             "SHA-256 of the agent's certificate, printed in its startup log. "
                                     + "Pins a self-signed certificate; omit for one signed by a "
                                     + "public authority.");
+                    properties.putObject("brief")
+                            .put("type", "boolean")
+                            .put("description", "true leaves out the plugin list ('pluginCount' "
+                                    + "stays) and agentTools, for a session started again after a "
+                                    + "restart. With or without it, 'agentToolsChanged': true in "
+                                    + "the response means that agentTools are not the ones last "
+                                    + "given for this session name.");
                 }));
 
         tools.add(tool("session_reset",
@@ -425,14 +434,35 @@ final class SessionTools {
                     + "can join this server. bot_run_scenario still runs, and fails only at a "
                     + "step that needs a bot.");
         }
-        result.set("server", started.serverInfo());
+        boolean brief = args.path("brief").asBoolean(false);
+        result.set("server", brief ? withoutPlugins(started.serverInfo()) : started.serverInfo());
 
-        result.set("agentTools", started.agent().listTools());
+        JsonNode agentTools = started.agent().listTools();
+        if (!brief) {
+            result.set("agentTools", agentTools);
+        }
+        if (!agentTools.equals(agentToolsGiven.getOrDefault(name, agentTools))) {
+            result.put("agentToolsChanged", true);
+        }
+        if (brief) {
+            result.put("note", "Left out: the plugins, which server_info lists, and agentTools, "
+                    + "which session_start gives without 'brief'.");
+        }
         result.set("sessions", roster());
         if (clients != null) {
             clients.listInto(result, SERVER_VERSION);
         }
+        if (!brief) {
+            agentToolsGiven.put(name, agentTools);
+        }
         return result;
+    }
+
+    private static JsonNode withoutPlugins(JsonNode serverInfo) {
+        ObjectNode shorter = serverInfo.deepCopy();
+        shorter.put("pluginCount", shorter.path("plugins").size());
+        shorter.remove("plugins");
+        return shorter;
     }
 
     static final String SERVER_VERSION = java.util.Objects.requireNonNullElse(

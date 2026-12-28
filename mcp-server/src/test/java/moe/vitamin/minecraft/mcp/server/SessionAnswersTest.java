@@ -40,6 +40,8 @@ class SessionAnswersTest {
     private final List<JsonNode> waits = Collections.synchronizedList(new ArrayList<>());
     private volatile ToIntFunction<JsonNode> recent = THIS_PLUGIN;
     private volatile boolean matched;
+    private volatile List<String> definitions = List.of();
+    private volatile List<String> plugins = List.of();
     private String realHome;
     private HttpServer agent;
     private SessionTools tools;
@@ -55,7 +57,7 @@ class SessionAnswersTest {
             ObjectNode response = MAPPER.createObjectNode().put("jsonrpc", "2.0").put("id", 1);
             ObjectNode result = response.putObject("result");
             if ("tools/list".equals(request.path("method").asText())) {
-                result.putArray("tools");
+                definitions.forEach(result.putArray("tools")::add);
             } else {
                 JsonNode params = request.path("params");
                 result.putArray("content").addObject().put("type", "text").put("text",
@@ -127,6 +129,65 @@ class SessionAnswersTest {
         assertFalse(answer.has("note"), answer.toString());
     }
 
+    @Test
+    void withoutBriefTheAnswerIsByteForByteAsBefore() throws IOException {
+        SessionTools shared = new SessionTools(false, () -> home.resolve("no-runner"));
+        try {
+            JsonNode before = MAPPER.readTree(
+                    getClass().getResourceAsStream("/pre-client/session-start.json"));
+
+            for (String more : List.of("", ",\"brief\":false")) {
+                ObjectNode started = (ObjectNode) startSession(shared, more);
+                ((ObjectNode) started.path("bots")).put("reason", "<reason>");
+
+                assertEquals(before.toString(), started.toString());
+            }
+        } finally {
+            shared.close();
+        }
+    }
+
+    @Test
+    void briefLeavesOutThePluginsAndTheDefinitionsAndSaysWhereTheyAre() {
+        definitions = List.of("server_info", "wait_for");
+        plugins = List.of("Essentials", "VitaminMCP");
+
+        for (String brief : List.of("true", "\"true\"")) {
+            JsonNode started = startSession(",\"brief\":" + brief);
+
+            assertEquals(List.of("session", "connected", "resolvedFrom", "bots",
+                    "minecraftProtocol", "server", "note", "sessions", "clients"),
+                    fields(started));
+            assertEquals(json("{\"readOnly\":true,\"version\":\"1.21.8 (MC: 1.21.8)\","
+                    + "\"onlinePlayers\":3,\"tps\":[19.9],\"pluginCount\":2}"),
+                    started.path("server"));
+            assertEquals("Left out: the plugins, which server_info lists, and agentTools, which "
+                    + "session_start gives without 'brief'.", started.path("note").asText());
+        }
+        assertEquals(2, startSession("").path("server").path("plugins").size());
+    }
+
+    @Test
+    void changedDefinitionsAreAnnouncedUntilTheyHaveBeenGiven() {
+        definitions = List.of("server_info");
+        assertFalse(startSession(",\"brief\":true").has("agentToolsChanged"));
+        assertFalse(startSession("").has("agentToolsChanged"));
+        assertFalse(startSession("").has("agentToolsChanged"));
+
+        definitions = List.of("server_info", "command_exec");
+        assertTrue(startSession(",\"brief\":true").path("agentToolsChanged").asBoolean());
+        assertTrue(startSession(",\"brief\":true").path("agentToolsChanged").asBoolean());
+        assertFalse(startSession(",\"session\":\"other\"").has("agentToolsChanged"));
+
+        JsonNode full = startSession("");
+        assertTrue(full.path("agentToolsChanged").asBoolean());
+        assertEquals(definitions, texts(full.path("agentTools")));
+
+        tools.call("session_reset", json("{\"session\":\"lobby\",\"close\":true}"));
+        assertFalse(startSession(",\"brief\":true").has("agentToolsChanged"));
+        assertFalse(startSession("").has("agentToolsChanged"));
+    }
+
     private String note(String arguments) {
         return waitFor(arguments).path("note").asText();
     }
@@ -136,7 +197,11 @@ class SessionAnswersTest {
     }
 
     private JsonNode startSession(String more) {
-        return tools.call("session_start", json("{\"session\":\"lobby\",\"host\":\"127.0.0.1\","
+        return startSession(tools, more);
+    }
+
+    private JsonNode startSession(SessionTools on, String more) {
+        return on.call("session_start", json("{\"session\":\"lobby\",\"host\":\"127.0.0.1\","
                 + "\"port\":25565,\"mcpPort\":" + agent.getAddress().getPort()
                 + ",\"token\":\"agent-token\"" + more + "}"));
     }
@@ -159,9 +224,21 @@ class SessionAnswersTest {
         return StreamSupport.stream(list.spliterator(), false).map(JsonNode::asText).toList();
     }
 
-    private static ObjectNode serverInfo() {
-        return MAPPER.createObjectNode().put("readOnly", true)
+    private ObjectNode serverInfo() {
+        ObjectNode info = MAPPER.createObjectNode().put("readOnly", true)
                 .put("version", "1.21.8 (MC: 1.21.8)");
+        if (!plugins.isEmpty()) {
+            info.put("onlinePlayers", 3);
+            info.putArray("tps").add(19.9);
+            plugins.forEach(info.putArray("plugins")::add);
+        }
+        return info;
+    }
+
+    private static List<String> fields(JsonNode answer) {
+        List<String> names = new ArrayList<>();
+        answer.fieldNames().forEachRemaining(names::add);
+        return names;
     }
 
     private static JsonNode json(String text) {
