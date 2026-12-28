@@ -735,6 +735,23 @@ class ClientActTest {
     }
 
     @Test
+    void aPictureOfAnotherSizeIsNotOneToClickOn() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+
+        for (String size : List.of("{\"guiScale\":1}", "{\"width\":1920,\"height\":1080}")) {
+            String file = text(call(server, "client_inspect", (ObjectNode) MAPPER.readTree(size)))
+                    .path("file").asText();
+            String said = refusal(act(server, click(file, 1, 1)));
+            assertTrue(said.startsWith("bad_request: step 1 ('click_at'): "), said);
+            assertTrue(said.contains("another resolution or GUI Scale"), said);
+        }
+        assertEquals(List.of(), mod.asked("/v1/act"));
+        text(act(server, click(picture(server, null), 1, 1)));
+    }
+
+    @Test
     void anAnswerWithManyStepsStaysWithinTheBudget() throws Exception {
         VitaminMcpServer server = server(true);
         StandInMod mod = mod(StandInMod.FIRST);

@@ -67,7 +67,8 @@ public final class ClientLink implements AutoCloseable {
             .build())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .addMixIn(ActStep.class, NamedStep.class)
-            .addMixIn(ActRequest.class, JoiningOnlyWhenItIs.class);
+            .addMixIn(ActRequest.class, JoiningOnlyWhenItIs.class)
+            .addMixIn(ScreenshotRequest.class, SizeOnlyWhenAskedFor.class);
 
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ANSWER_MARGIN = Duration.ofSeconds(15);
@@ -103,6 +104,10 @@ public final class ClientLink implements AutoCloseable {
 
         @JsonInclude(JsonInclude.Include.NON_DEFAULT)
         boolean joining();
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    interface SizeOnlyWhenAskedFor {
     }
 
     public record Client(ClientHandshake handshake, ClientHello hello) {
@@ -198,11 +203,15 @@ public final class ClientLink implements AutoCloseable {
         if (!ScreenshotRequest.ANNOTATE_NONE.equals(request.annotate())) {
             requireFeature(client, ClientHello.FEATURE_ANNOTATE);
         }
+        if (request.resized()) {
+            requireFeature(client, ClientHello.FEATURE_RESIZE);
+        }
         Object known = client.hello().features().contains(ClientHello.FEATURE_ANNOTATE)
                 ? request
                 : Map.of("timeoutMillis", request.timeoutMillis());
         return post(client, ClientWire.SCREENSHOT, known, within, ClientError.IMAGE_TOO_LARGE,
-                "Make the game window smaller.", Screenshot.class);
+                request.width() != null ? "Ask for a smaller width and height."
+                        : "Make the game window smaller.", Screenshot.class);
     }
 
     public ClientState state(Client client) {

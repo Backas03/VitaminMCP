@@ -132,6 +132,8 @@ class ClientReadingTest {
                 "{\"what\":\"state\",\"timeoutMillis\":1000}",
                 "{\"what\":\"state\",\"annotate\":\"slots\"}",
                 "{\"what\":\"state\",\"limit\":5}",
+                "{\"what\":\"state\",\"width\":1920,\"height\":1080}",
+                "{\"what\":\"diagnostics\",\"guiScale\":2}",
                 "{\"what\":\"diagnostics\",\"annotate\":\"none\"}",
                 "{\"what\":\"diagnostics\",\"region\":{\"x\":0,\"y\":0,\"width\":1,\"height\":1}}",
                 "{\"what\":\"screenshot\",\"cursor\":\"client-1:2\"}",
@@ -139,6 +141,11 @@ class ClientReadingTest {
             assertRefused(inspect(arguments), "bad_request", "belongs to what=");
         }
         assertRefused(inspect("{\"annotate\":\"all\"}"), "bad_request", "none or slots");
+        assertRefused(inspect("{\"width\":1920}"), "bad_request", "both or neither");
+        assertRefused(inspect("{\"width\":7680,\"height\":4320}"), "bad_request", "3840x2160");
+        assertRefused(inspect("{\"width\":1920.5,\"height\":1080}"), "bad_request", "'width'");
+        assertRefused(inspect("{\"guiScale\":25}"), "bad_request", "guiScale must be from 0");
+        assertRefused(inspect("{\"timeoutMillis\":60001}"), "bad_request", "timeoutMillis");
         for (String limit : List.of("0", "201", "\"5\"", "1.5")) {
             assertRefused(inspect("{\"what\":\"diagnostics\",\"limit\":" + limit + "}"),
                     "bad_request", "limit");
@@ -151,12 +158,29 @@ class ClientReadingTest {
     }
 
     @Test
+    void aPictureOfAnotherSizeIsAskedForAndSaysTheScaleTheGameUsed() throws IOException {
+        startSession();
+
+        JsonNode answer = text(inspect("{\"width\":3440,\"height\":1440,\"guiScale\":9}"));
+
+        assertEquals(List.of("POST /v1/screenshot {\"timeoutMillis\":10000,\"annotate\":\"none\","
+                + "\"width\":3440,\"height\":1440,\"guiScale\":9}"), mod.asked("/v1/screenshot"));
+        assertEquals(3, answer.path("guiScale").asInt());
+        assertTrue(answer.path("resized").asBoolean());
+        mod.screenshot.remove("guiScale");
+        JsonNode plain = text(inspect("{}"));
+        assertFalse(plain.has("guiScale"));
+        assertFalse(plain.has("resized"));
+    }
+
+    @Test
     void aModWithoutTheFeatureIsNotAskedAndTheUserIsToldToUpdateIt() throws IOException {
         startSession();
         mod.hello.putArray("features").add("screenshot");
 
         for (String arguments : List.of("{\"what\":\"state\"}", "{\"what\":\"diagnostics\"}",
-                "{\"annotate\":\"slots\"}")) {
+                "{\"annotate\":\"slots\"}", "{\"width\":1920,\"height\":1080}",
+                "{\"guiScale\":2}")) {
             assertRefused(inspect(arguments), "wire_mismatch", "update the client mod");
         }
 
@@ -270,7 +294,7 @@ class ClientReadingTest {
         assertEquals("[\"screenshot\",\"state\",\"diagnostics\"]",
                 properties.path("what").path("enum").toString());
         for (String argument : List.of("session", "client", "timeoutMillis", "region",
-                "annotate", "cursor", "limit")) {
+                "annotate", "width", "height", "guiScale", "cursor", "limit")) {
             assertFalse(properties.path(argument).path("description").asText().isEmpty(),
                     argument);
         }

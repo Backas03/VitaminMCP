@@ -65,6 +65,7 @@ final class ClientTools {
     private static final List<String> READINGS = List.of(SCREENSHOT, STATE, DIAGNOSTICS);
     private static final Map<String, String> BELONGS_TO = Map.of(
             "timeoutMillis", SCREENSHOT, "region", SCREENSHOT, "annotate", SCREENSHOT,
+            "width", SCREENSHOT, "height", SCREENSHOT, "guiScale", SCREENSHOT,
             "cursor", DIAGNOSTICS, "limit", DIAGNOSTICS);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -224,6 +225,21 @@ final class ClientTools {
                 + "'slots'. The file on disk is never drawn on. Default none.");
         annotate.putArray("enum").add(ScreenshotRequest.ANNOTATE_NONE)
                 .add(ScreenshotRequest.ANNOTATE_SLOTS);
+        properties.putObject("width")
+                .put("type", "integer")
+                .put("description", "For what='screenshot', with 'height': draw this picture at "
+                        + "another resolution, to see how a pack, HUD or GUI looks there. Up to "
+                        + "3840x2160, or as many pixels in another shape. The window keeps its "
+                        + "size.");
+        properties.putObject("height")
+                .put("type", "integer")
+                .put("description", "See 'width'.");
+        properties.putObject("guiScale")
+                .put("type", "integer")
+                .put("description", "For what='screenshot': draw this picture with another GUI "
+                        + "Scale; 0 is Auto. The game takes the largest that fits when it is too "
+                        + "large, so read 'guiScale' in the answer. Default: the person's "
+                        + "setting.");
         properties.putObject("cursor")
                 .put("type", "string")
                 .put("description", "For what='diagnostics': log.nextCursor from an earlier "
@@ -799,7 +815,8 @@ final class ClientTools {
                     + ": " + ClientReport.printable(e.getMessage(), MAX_MESSAGE_CHARS), e);
         } catch (OutOfMemoryError e) {
             throw new IllegalStateException("image_too_large: this MCP server ran out of memory "
-                    + "handling the screenshot. Make the game window smaller.", e);
+                    + "handling the screenshot. Make the game window smaller, or ask for a smaller "
+                    + "width and height.", e);
         }
     }
 
@@ -1003,6 +1020,12 @@ final class ClientTools {
         }
         result.put("width", original.getWidth());
         result.put("height", original.getHeight());
+        if (shot.guiScale() != null) {
+            result.put("guiScale", shot.guiScale());
+        }
+        if (request.resized()) {
+            result.put("resized", true);
+        }
         result.put("frame", shot.frame());
         result.put("settled", shot.settled());
         ArrayNode waiting = result.putArray("waitingFor");
@@ -1526,23 +1549,31 @@ final class ClientTools {
     }
 
     private static ScreenshotRequest request(JsonNode args) {
-        JsonNode timeout = args.get("timeoutMillis");
-        int millis = ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS;
-        if (timeout != null && !timeout.isNull()) {
-            if (!timeout.isIntegralNumber() || !timeout.canConvertToInt() || timeout.asInt() < 1
-                    || timeout.asInt() > ScreenshotRequest.MAX_TIMEOUT_MILLIS) {
-                throw new IllegalArgumentException("bad_request: 'timeoutMillis' must be an "
-                        + "integer from 1 to " + ScreenshotRequest.MAX_TIMEOUT_MILLIS + ".");
-            }
-            millis = timeout.asInt();
-        }
+        Integer timeout = whole(args, "timeoutMillis");
+        int millis = timeout == null ? ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS : timeout;
         String annotate = args.path("annotate").asText(ScreenshotRequest.ANNOTATE_NONE);
         if (!annotate.equals(ScreenshotRequest.ANNOTATE_NONE)
                 && !annotate.equals(ScreenshotRequest.ANNOTATE_SLOTS)) {
             throw new IllegalArgumentException(
                     "bad_request: 'annotate' must be none or slots but was '" + annotate + "'.");
         }
-        return new ScreenshotRequest(millis, annotate);
+        try {
+            return new ScreenshotRequest(millis, annotate, whole(args, "width"),
+                    whole(args, "height"), whole(args, "guiScale"));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("bad_request: " + e.getMessage(), e);
+        }
+    }
+
+    private static Integer whole(JsonNode args, String argument) {
+        if (!args.hasNonNull(argument)) {
+            return null;
+        }
+        JsonNode given = args.get(argument);
+        if (!given.isIntegralNumber() || !given.canConvertToInt()) {
+            throw new IllegalArgumentException("bad_request: '" + argument + "' must be an integer.");
+        }
+        return given.asInt();
     }
 
     private static DiagnosticsQuery query(JsonNode args) {

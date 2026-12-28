@@ -140,6 +140,7 @@ class ClientLinkTest {
         roundTrip("screenshot-unsettled.json", Screenshot.class);
         roundTrip("screenshot-slots.json", Screenshot.class);
         roundTrip("screenshot-slots-request.json", ScreenshotRequest.class);
+        roundTrip("screenshot-resized-request.json", ScreenshotRequest.class);
         roundTrip("state-container.json", ClientState.class);
         roundTrip("state-disconnected.json", ClientState.class);
         roundTrip("diagnostics-broken-packs.json", ClientDiagnostics.class);
@@ -286,6 +287,8 @@ class ClientLinkTest {
 
         refusedAsTooOld("annotate", () -> link.screenshot(old,
                 new ScreenshotRequest(1_000, "slots")));
+        refusedAsTooOld("resize", () -> link.screenshot(old,
+                new ScreenshotRequest(1_000, "none", 1920, 1080, null)));
         refusedAsTooOld("state", () -> link.state(old));
         refusedAsTooOld("diagnostics", () -> link.diagnostics(old, DiagnosticsQuery.latest()));
         refusedAsTooOld("wait", () -> link.waitFor(old,
@@ -296,6 +299,23 @@ class ClientLinkTest {
         assertEquals(18342, link.screenshot(old, new ScreenshotRequest(1_000, "none")).frame());
         assertEquals(List.of("POST /v1/screenshot Bearer secret null {\"timeoutMillis\":1000}"),
                 seen);
+    }
+
+    @Test
+    void sendsTheSizeToDrawExactlyAsAgreed() throws IOException {
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+        ObjectNode hello = (ObjectNode) MAPPER.readTree(fixture("hello-play.json"));
+        hello.putArray("features").add("screenshot").add("annotate").add("resize");
+        ClientLink.Client client = new ClientLink.Client(handshake,
+                MAPPER.treeToValue(hello, ClientHello.class));
+
+        assertEquals(3, link.screenshot(client,
+                new ScreenshotRequest(10_000, "none", 1920, 1080, 2)).guiScale());
+        link.screenshot(client, new ScreenshotRequest(10_000, "none", null, null, 0));
+        assertEquals(List.of("POST /v1/screenshot Bearer secret null "
+                        + MAPPER.readTree(fixture("screenshot-resized-request.json")),
+                "POST /v1/screenshot Bearer secret null "
+                        + "{\"timeoutMillis\":10000,\"annotate\":\"none\",\"guiScale\":0}"), seen);
     }
 
     @Test
@@ -602,12 +622,33 @@ class ClientLinkTest {
                 () -> link.screenshot(client(handshake), new ScreenshotRequest(1_000, "none")));
 
         assertEquals(ClientError.IMAGE_TOO_LARGE.wire(), refused.code());
+        assertTrue(refused.getMessage().contains("Make the game window smaller."), refused.getMessage());
+    }
+
+    @Test
+    void anImageThatIsTooLargeSaysWhichSizeToChange() throws IOException {
+        screenshot = new byte[ClientWire.MAX_RESPONSE_BYTES + 1];
+        ObjectNode hello = (ObjectNode) MAPPER.readTree(fixture("hello-play.json"));
+        hello.putArray("features").add("screenshot").add("annotate").add("resize");
+        ClientLink.Client client = new ClientLink.Client(
+                handshake(ID, mod.getAddress().getPort(), 1),
+                MAPPER.treeToValue(hello, ClientHello.class));
+
+        String sized = assertThrows(ClientLink.ClientException.class, () -> link.screenshot(client,
+                new ScreenshotRequest(1_000, "none", 3840, 2160, null))).getMessage();
+        assertTrue(sized.contains("Ask for a smaller width and height."), sized);
+        String scaled = assertThrows(ClientLink.ClientException.class, () -> link.screenshot(client,
+                new ScreenshotRequest(1_000, "none", null, null, 1))).getMessage();
+        assertTrue(scaled.contains("Make the game window smaller."), scaled);
     }
 
     private static <T> void roundTrip(String name, Class<T> type) throws IOException {
         T value = MAPPER.readValue(fixture(name), type);
-        assertEquals(MAPPER.readTree(fixture(name)),
-                MAPPER.readTree(MAPPER.writeValueAsBytes(value)), name);
+        ObjectNode written = (ObjectNode) MAPPER.readTree(MAPPER.writeValueAsBytes(value));
+        if (value instanceof ScreenshotRequest) {
+            written.properties().removeIf(field -> field.getValue().isNull());
+        }
+        assertEquals(MAPPER.readTree(fixture(name)), written, name);
     }
 
     private static byte[] fixture(String name) throws IOException {
