@@ -222,8 +222,9 @@ final class ClientTools {
                 + ClientActions.MAX_WAITING_MILLIS / 1_000 + " seconds of waiting and "
                 + ClientActions.MAX_CALL_MILLIS / 1_000 + " seconds for the whole call; without "
                 + "timeoutMillis they share what is left. rejoin has to be the only step: on the "
-                + "disconnect screen it joins the server of the session that the game was on, "
-                + "once that server runs again, but not after a kick.");
+                + "disconnect screen it joins the server of the session that the game was on. "
+                + "After a lost connection that works as soon as the server answers, after a kick "
+                + "only once the server has been restarted, and never after the person left.");
         ObjectNode step = steps.putObject("items");
         step.put("type", "object");
         ObjectNode action = step.putObject("properties").putObject("action");
