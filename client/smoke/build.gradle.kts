@@ -73,7 +73,7 @@ fun smokeProperties(): Map<String, String> = buildMap {
         "mc", "shots", "checks", "commands", "eula",
         "marker.server", "marker.out", "marker.pack",
         "server.jar", "server.dir", "server.java", "client.dir", "client.java.home",
-        "mcp.jar", "agent.jar", "velocity.jar", "test.plugin.jar",
+        "mcp.jar", "agent.jar", "velocity.jar", "bungee.jar", "test.plugin.jar",
         "launcher", "mod.jars", "runner.script", "npm.package", "windows.medium"
     ).forEach { name -> forwarded(name)?.let { put(name, it) } }
 }

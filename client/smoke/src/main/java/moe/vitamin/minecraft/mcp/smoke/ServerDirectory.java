@@ -88,4 +88,26 @@ final class ServerDirectory {
                 "enabled = false"));
         Files.write(directory.resolve("velocity.toml"), lines);
     }
+
+    static void bungeecord(Path directory, int port, Map<String, Integer> backends, String start)
+            throws IOException {
+        Files.createDirectories(directory);
+        List<String> lines = new ArrayList<>(List.of(
+                "online_mode: false",
+                "ip_forward: false",
+                "connection_throttle: -1",
+                "listeners:",
+                "- host: 127.0.0.1:" + Guard.port(port),
+                "  force_default_server: true",
+                "  forced_hosts: {}",
+                "  query_enabled: false",
+                "  priorities:",
+                "  - " + start,
+                "servers:"));
+        backends.forEach((name, backend) -> lines.addAll(List.of(
+                "  " + name + ":",
+                "    address: 127.0.0.1:" + Guard.port(backend),
+                "    restricted: false")));
+        Files.write(directory.resolve("config.yml"), lines);
+    }
 }

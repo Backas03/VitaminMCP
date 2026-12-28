@@ -15,6 +15,9 @@ final class ActAnswers {
     static final String CONTROL_DISABLED = "control_disabled";
     static final String CONTROL_REASON = ModConfigFile.NAME;
     static final String NOT_PAIRED = "not_paired";
+    static final String NOT_RESTARTED = "not_restarted";
+    static final String STILL_CONNECTED = "still connected";
+    static final String WAS_SENT = "was sent";
     static final String STILL_JOINING = "still joining";
     static final String BAD_REQUEST = "bad_request";
     static final String NO_WORLD_YET = "no world for [jump]";

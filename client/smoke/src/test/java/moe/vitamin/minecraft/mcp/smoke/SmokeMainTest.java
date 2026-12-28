@@ -15,6 +15,8 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class SmokeMainTest {
 
@@ -101,6 +103,22 @@ class SmokeMainTest {
         assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
         properties.put("velocity.jar", "velocity.jar");
         assertEquals(Settings.Check.PAIRING, Settings.from(spec, properties::get).check());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"proxy,velocity.jar,bungee.jar", "proxy-bungee,bungee.jar,velocity.jar"})
+    void refusesTheProxyChecksWithoutTheirOwnProxy(String check, String own, String other) throws IOException {
+        Map<String, String> properties = properties(directory.resolve("out"));
+        properties.put("checks", check);
+        properties.put("client.dir", directory.toString());
+        properties.put("mcp.jar", "mcp.jar");
+        properties.put("agent.jar", "agent.jar");
+        properties.put(other, other);
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
+        properties.put(own, own);
+        Settings settings = Settings.from(spec, properties::get);
+        Path jar = check.equals("proxy") ? settings.velocityJar() : settings.bungeeJar();
+        assertEquals(own, jar.getFileName().toString());
     }
 
     @Test

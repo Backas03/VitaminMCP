@@ -164,6 +164,28 @@ class TransportTest {
     }
 
     @Test
+    void bungeecordListensOnLoopbackAndAlwaysStartsPlayersOnTheNamedBackend() throws IOException {
+        ServerDirectory.bungeecord(directory, 25577, Map.of("a", 25565, "b", 25566), "a");
+        String config = String.join("\n", Files.readAllLines(directory.resolve("config.yml"))) + "\n";
+        assertTrue(config.contains("- host: 127.0.0.1:25577\n"), config);
+        assertTrue(config.contains("  a:\n    address: 127.0.0.1:25565\n")
+                && config.contains("  b:\n    address: 127.0.0.1:25566\n"), config);
+        assertTrue(config.contains("  force_default_server: true\n") && config.contains("  priorities:\n  - a\n"),
+                config);
+        assertTrue(config.startsWith("online_mode: false\n"), config);
+    }
+
+    @Test
+    void waitsForTheReadyLineOfAnotherConsoleAndStopsItWithItsOwnCommand() throws IOException {
+        Path log = directory.resolve("bungeecord.log");
+        StdinTransport.start(List.of(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp", System.getProperty("java.class.path"), FakeServerProcess.class.getName(), "bungeecord"),
+                directory, log, Duration.ofSeconds(60), Map.of(), StdinTransport.Console.BUNGEECORD).close();
+        assertEquals("Listening on /127.0.0.1:25577\nClosing listener\n", Files.readString(log));
+    }
+
+    @Test
     void aPackServerCarriesItsExtraProperties() throws IOException {
         ServerDirectory.prepare(directory, "127.0.0.1:25565", true, List.of("require-resource-pack=true"));
         assertTrue(Files.readString(directory.resolve("server.properties")).contains("require-resource-pack=true"));

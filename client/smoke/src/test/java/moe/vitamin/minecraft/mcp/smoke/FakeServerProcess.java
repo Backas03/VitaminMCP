@@ -18,8 +18,15 @@ final class FakeServerProcess {
     }
 
     public static void main(String[] args) throws IOException {
-        System.out.println("[INFO]: Done (1.0s)! For help, type \"help\"");
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        if (args.length > 0 && args[0].equals("bungeecord")) {
+            System.out.println("Listening on /127.0.0.1:25577");
+            if ("end".equals(input.readLine())) {
+                System.out.println("Closing listener");
+            }
+            return;
+        }
+        System.out.println("[INFO]: Done (1.0s)! For help, type \"help\"");
         long time = 0;
         int blockTests = 0;
         for (String line = input.readLine(); line != null; line = input.readLine()) {

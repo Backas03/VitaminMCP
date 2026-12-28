@@ -27,6 +27,7 @@
     "MenuChecksTest",
     "PackChecksTest",
     "PackTest",
+    "ProxyRunTest",
     "RefusalsRunTest",
     "ScenarioChecksTest",
     "SmokeMainTest",
