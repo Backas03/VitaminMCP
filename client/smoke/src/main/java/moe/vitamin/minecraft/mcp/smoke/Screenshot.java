@@ -52,7 +52,8 @@ record Screenshot(
             problems.add("synced is false (" + syncSkipped + ")");
         }
         if (!settled) {
-            problems.add("settled is false, waiting for " + waitingFor);
+            problems.add("settled is false, waiting for " + waitingFor + " after " + framesDrawn + " frames in "
+                    + waitedMillis + " millis");
         }
         return problems;
     }

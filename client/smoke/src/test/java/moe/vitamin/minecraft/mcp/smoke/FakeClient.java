@@ -66,7 +66,6 @@ final class FakeClient implements AutoCloseable {
     volatile boolean everyBorderSideButTheLeft;
     volatile boolean brightensOnceLeftAlone;
     volatile int framesOfAPictureThatNeverSettles;
-    volatile int settlesUpToWidth = 1280;
     volatile double darkerAfterEverySize;
     private final Object shownPictures = new Object();
     private int windowPictures;
@@ -369,7 +368,7 @@ final class FakeClient implements AutoCloseable {
             reply.put("screen", openScreen);
         }
         reply.put("settled", settled);
-        if (framesOfAPictureThatNeverSettles > 0 && image.getWidth() > settlesUpToWidth) {
+        if (framesOfAPictureThatNeverSettles > 0) {
             reply.put("settled", false);
             reply.put("waitingFor", List.of("frames"));
             reply.put("framesDrawn", framesOfAPictureThatNeverSettles);

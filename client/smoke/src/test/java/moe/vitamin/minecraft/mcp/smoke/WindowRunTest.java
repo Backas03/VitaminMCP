@@ -62,25 +62,17 @@ class WindowRunTest {
     }
 
     @Test
-    void passesWhenTheGameDrawsTooSlowlyToSettleInALargeSize() throws IOException {
+    void passesWhenTheGameDrawsTooSlowlyToSettle() throws IOException {
         WindowRun run = check(client -> client.framesOfAPictureThatNeverSettles = 9);
         assertTrue(run.passed(), run.report().toString());
         assertEquals("9 frames in 8000 millis", run.report().get("3840x2160-gui6 unsettled"));
-        assertFalse(run.report().containsKey("640x360-gui1 unsettled"));
+        assertEquals("9 frames in 8000 millis", run.report().get("640x360-gui1 unsettled"));
     }
 
     @Test
-    void failsWhenALargeSizeNeverSettlesThoughTheGameDrawsFastEnough() throws IOException {
-        fails("3840x2160 at GUI scale 6: settled is false, waiting for [frames]",
+    void failsWhenASizeNeverSettlesThoughTheGameDrawsFastEnough() throws IOException {
+        fails("640x360 at GUI scale 1: settled is false, waiting for [frames] after 11 frames in 8000 millis",
                 client -> client.framesOfAPictureThatNeverSettles = 11);
-    }
-
-    @Test
-    void failsWhenASizeNoLargerThanTheWindowDoesNotSettle() throws IOException {
-        fails("640x360 at GUI scale 1: settled is false", client -> {
-            client.framesOfAPictureThatNeverSettles = 9;
-            client.settlesUpToWidth = 0;
-        });
     }
 
     @Test

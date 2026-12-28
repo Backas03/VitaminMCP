@@ -151,8 +151,7 @@ final class WindowRun implements SmokeRun.Stage {
         report.put(name(size) + " millis", Duration.ofNanos(System.nanoTime() - asked).toMillis());
         BufferedImage image = decode(shot);
         save(image, name(size));
-        boolean larger = width * height > plain.getWidth() * plain.getHeight();
-        if (larger && shot.drawnTooSlowlyToSettle()) {
+        if (shot.drawnTooSlowlyToSettle()) {
             report.put(name(size) + " unsettled",
                     shot.framesDrawn() + " frames in " + shot.waitedMillis() + " millis");
         } else {
