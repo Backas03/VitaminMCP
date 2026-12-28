@@ -184,8 +184,9 @@ public final class CaptureService implements AgentQueries {
 
     @Override
     public moe.vitamin.minecraft.mcp.contract.WaitResult waitFor(
-            moe.vitamin.minecraft.mcp.contract.WaitCondition condition, Duration timeout) {
-        return waitForService.await(condition, timeout);
+            moe.vitamin.minecraft.mcp.contract.WaitCondition condition, Duration timeout,
+            int recentLimit) {
+        return waitForService.await(condition, timeout, recentLimit);
     }
 
     @Override

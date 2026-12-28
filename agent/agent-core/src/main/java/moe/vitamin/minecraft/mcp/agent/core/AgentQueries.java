@@ -61,5 +61,6 @@ public interface AgentQueries {
 
     /** Blocks until a condition holds, or the timeout elapses. */
     moe.vitamin.minecraft.mcp.contract.WaitResult waitFor(
-            moe.vitamin.minecraft.mcp.contract.WaitCondition condition, java.time.Duration timeout);
+            moe.vitamin.minecraft.mcp.contract.WaitCondition condition, java.time.Duration timeout,
+            int recentLimit);
 }

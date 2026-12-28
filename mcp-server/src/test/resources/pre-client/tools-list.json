@@ -227,7 +227,7 @@
   },
   {
     "name": "wait_for",
-    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open.",
+    "description": "Forwarded to the agent on the connected server. Call session_start first — its response lists this tool's parameters. Pass them as top-level properties, plus 'session' when more than one is open. On timeout it carries the last 10 events and log lines; 'recentLimit' (0 to 40) changes how many of each.",
     "inputSchema": {
       "type": "object",
       "properties": {},

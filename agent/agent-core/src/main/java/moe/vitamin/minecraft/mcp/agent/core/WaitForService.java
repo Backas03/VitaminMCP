@@ -23,7 +23,7 @@ public final class WaitForService {
     private static final long TICK_PERIOD = 1L;
 
     /** Events and log lines attached to a timeout. */
-    private static final int SNAPSHOT_SIZE = 40;
+    public static final int SNAPSHOT_SIZE = 40;
 
     /**
      * How far back a timeout's event snapshot looks.
@@ -51,7 +51,7 @@ public final class WaitForService {
     }
 
     /** Blocks until {@code condition} holds, or {@code timeout} elapses. */
-    public WaitResult await(WaitCondition condition, Duration timeout) {
+    public WaitResult await(WaitCondition condition, Duration timeout, int recentLimit) {
         long startedAt = System.nanoTime();
 
         long eventsFrom = condition.integer("sinceSequence", -1) >= 0
@@ -117,6 +117,11 @@ public final class WaitForService {
         if (matched) {
             return WaitResult.matched(condition.describe(), elapsedMillis, ticks.get());
         }
+        return timedOut(condition, elapsedMillis, ticks.get(), recentLimit);
+    }
+
+    WaitResult timedOut(
+            WaitCondition condition, long elapsedMillis, int ticksObserved, int recentLimit) {
 
         // Scoped to whoever was being waited for, when the condition names one. The tail of
         // everything is bounded but not relevant: a round waiting on one bot got forty events of
@@ -127,12 +132,17 @@ public final class WaitForService {
                 false,
                 condition.describe(),
                 elapsedMillis,
-                ticks.get(),
-                events.read(Math.max(0, events.written() - SNAPSHOT_WINDOW), SNAPSHOT_SIZE,
+                ticksObserved,
+                newest(events.read(Math.max(0, events.written() - SNAPSHOT_WINDOW), SNAPSHOT_WINDOW,
                         record -> highFrequency.allowedInQuery(record.type(), null)
                                 && (subject == null || subject.equalsIgnoreCase(record.player())))
-                        .items(),
-                logs.read(Math.max(0, logs.written() - SNAPSHOT_SIZE), SNAPSHOT_SIZE, null).items());
+                        .items(), recentLimit),
+                newest(logs.read(Math.max(0, logs.written() - SNAPSHOT_SIZE), SNAPSHOT_SIZE, null)
+                        .items(), recentLimit));
+    }
+
+    private static <T> List<T> newest(List<T> records, int limit) {
+        return records.subList(Math.max(0, records.size() - limit), records.size());
     }
 
     /** The player a condition is about, or {@code null} when it is about the world. */
