@@ -115,6 +115,21 @@ test('a respawned bot starts a new stream and ignores late messages from the old
   assert.notEqual(otherView[16], replacementStreamId);
 });
 
+test('a bot between two servers can still be read', async () => {
+  const name = 'CrossingBot';
+  const bot = fakeBot();
+  bot.currentWindow = { id: 7, title: 'Shop', slots: [] };
+  collect(bot, name);
+  bot.emit('messagestr', 'before the change', 'chat');
+  bot._client.state = 'configuration';
+
+  const view = await inspectThroughDispatch(bot, name);
+  assert.equal(view[0], 'ok');
+  assert.equal(fields(records(view[5])[0])[2], 'before the change');
+  const menu = await new Dispatch({ require: () => bot }).handle(['menu', name].join(SEPARATOR));
+  assert.deepEqual(menu.split(SEPARATOR).slice(0, 3), ['ok', 'menu', '7']);
+});
+
 function fakeBot() {
   const bot = new EventEmitter();
   bot._client = new EventEmitter();

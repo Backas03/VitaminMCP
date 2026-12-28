@@ -43,6 +43,10 @@ function requireInWorld(bot, name) {
   if (!bot.entity || !bot._client?.socket?.writable) {
     throw new Error(`Bot ${name} is not in the world`);
   }
+}
+
+function requireAbleToAct(bot, name) {
+  requireInWorld(bot, name);
   requireNotBetweenServers(bot, name);
 }
 
@@ -86,7 +90,7 @@ const BLOCK_UPDATE_SETTLE_MILLIS = 50;
  * reached the world and was dealt with; the block then says whether it was allowed.
  */
 export async function breakBlock(bot, name, x, y, z) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   const location = { x, y, z };
   const at = new Vec3(x, y, z);
 
@@ -155,13 +159,13 @@ function delay(millis) {
 
 /** Runs a command as the bot. The leading slash is not part of the packet. */
 export function command(bot, name, line) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   bot.chat(line.startsWith('/') ? line : `/${line}`);
 }
 
 /** Sends player chat through the library's signing and acknowledgement implementation. */
 export function chat(bot, name, message) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   if (message.startsWith('/')) {
     throw new Error('Use the command action for slash commands; chat sends player chat.');
   }
@@ -170,7 +174,7 @@ export function chat(bot, name, message) {
 
 /** Right-clicks a block — which is how a container or a plugin menu gets opened. */
 export async function useBlock(bot, name, x, y, z, face) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
 
   const faceName = !face || !face.trim() ? 'up' : face.trim().toLowerCase();
   const direction = FACES[faceName];
@@ -228,7 +232,7 @@ async function blockKnown(bot, name, location) {
 
 /** Right-clicks the nearest entity to a point, and returns which one it was. */
 export async function useEntity(bot, name, x, y, z, radius, type) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
 
   const struck = await aimAt(bot, x, y, z, radius, type);
   const entityId = struck.entity.id;
@@ -276,7 +280,7 @@ function interactCarriesMouseButton(bot) {
 
 /** Left-clicks the nearest tracked entity. */
 export async function attackEntity(bot, name, x, y, z, radius, type) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   const struck = await aimAt(bot, x, y, z, radius, type);
   bot.attack(struck.entity);
   return { entityId: struck.entity.id, description: describeStrike(struck) };
@@ -430,7 +434,7 @@ function clip(from, to, box) {
 
 /** Selects a hotbar slot. */
 export function holdItem(bot, name, slot) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   if (!Number.isInteger(slot) || slot < 0 || slot > 8) {
     throw new Error(`Hotbar slot must be between 0 and 8, got '${slot}'.`);
   }
@@ -439,7 +443,7 @@ export function holdItem(bot, name, slot) {
 
 /** Drops the held item, either one item or the whole held stack. */
 export async function dropItem(bot, name, count) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   const held = bot.heldItem;
   if (!held) {
     throw new Error(`Bot ${name} is holding no item to drop.`);
@@ -500,7 +504,7 @@ function dropOutcome(bot, slot, before, what) {
 
 /** Places the held item against a block face. */
 export async function placeBlock(bot, name, x, y, z, face) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   if (!bot.heldItem) {
     throw new Error(`Bot ${name} is holding no item to place.`);
   }
@@ -514,7 +518,7 @@ export async function placeBlock(bot, name, x, y, z, face) {
 
 /** Performs one client jump, using a physics tick as the release barrier. */
 export async function jump(bot, name) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   bot.setControlState('jump', true);
   await new Promise((resolve) => bot.once('physicsTick', resolve));
   bot.setControlState('jump', false);
@@ -522,25 +526,25 @@ export async function jump(bot, name) {
 
 /** Sets sneaking on or off. */
 export function sneak(bot, name, state) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   bot.setControlState('sneak', booleanState(state));
 }
 
 /** Sets sprinting on or off. */
 export function sprint(bot, name, state) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   bot.setControlState('sprint', booleanState(state));
 }
 
 /** Turns the client toward a world point. */
 export async function lookAt(bot, name, x, y, z) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   await bot.lookAt(new Vec3(x, y, z), true);
 }
 
 /** Clicks a slot in the menu the server has open for this bot. */
 export async function clickSlot(bot, name, slot, click) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
 
   if (!bot.currentWindow) {
     throw new Error(
@@ -577,7 +581,7 @@ export async function clickSlot(bot, name, slot, click) {
 
 /** Closes the open menu. Doing it when nothing is open is not an error. */
 export function closeMenu(bot, name) {
-  requireInWorld(bot, name);
+  requireAbleToAct(bot, name);
   if (bot.currentWindow) {
     bot.closeWindow(bot.currentWindow);
   }
