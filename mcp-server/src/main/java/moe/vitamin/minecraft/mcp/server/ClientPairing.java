@@ -36,8 +36,9 @@ final class ClientPairing {
     static Decision decide(ClientHello hello, List<Candidate> candidates, Remembered remembered) {
         ClientHello.Server server = hello.server();
         String connected = server == null || !server.allowed() ? null : server.connected();
-        if (hello.in(ClientPhase.PLAY)) {
-            List<Candidate> players = candidates.stream().filter(Candidate::samePlayer).toList();
+        List<Candidate> players = candidates.stream().filter(Candidate::samePlayer).toList();
+        if (hello.in(ClientPhase.PLAY)
+                || hello.in(ClientPhase.CONFIGURATION) && !players.isEmpty()) {
             if (players.size() == 1) {
                 return paired(players.get(0), UUID, connected);
             }

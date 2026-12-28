@@ -27,6 +27,8 @@ public final class ClientActions {
 
     private static final Set<String> NOT_FOR_BOTS = Set.of(
             "press_key", "type_text", "click_widget", "click_at", "scroll", WAIT);
+    private static final Set<String> WITHOUT_A_WORLD = Set.of(
+            "press_key", "type_text", "click_widget", "click_at", "scroll", WAIT);
 
     private static final Map<String, String> INSTEAD = Map.of(
             "move_to", "A real client has no pathfinding. Teleport its player with a console "
@@ -128,6 +130,10 @@ public final class ClientActions {
 
     public static boolean needsClient(String action) {
         return NOT_FOR_BOTS.contains(action);
+    }
+
+    public static List<String> onAScreen() {
+        return FIELDS.keySet().stream().filter(WITHOUT_A_WORLD::contains).toList();
     }
 
     public static boolean controls(JsonNode scenario) {

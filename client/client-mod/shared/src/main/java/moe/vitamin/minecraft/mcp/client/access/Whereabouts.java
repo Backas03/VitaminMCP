@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.client.access;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
@@ -50,6 +51,13 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
         typed = null;
     }
 
+    public void configurationStarted() {
+        Link<W> link = current;
+        if (link != null && link.configuring.getAndSet(true)) {
+            visits.incrementAndGet();
+        }
+    }
+
     public W wire() {
         Link<W> link = current;
         return link == null ? null : link.wire;
@@ -84,6 +92,7 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
     private static final class Link<W extends Wire> {
         private final W wire;
         private final String typed;
+        private final AtomicBoolean configuring = new AtomicBoolean();
         private volatile Visit visit;
         private Object play;
 
@@ -98,6 +107,7 @@ public final class Whereabouts<W extends Whereabouts.Wire> {
                 return false;
             }
             play = now;
+            configuring.set(false);
             return true;
         }
 

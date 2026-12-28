@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.testkit;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonFactory;
@@ -65,7 +66,8 @@ public final class ClientLink implements AutoCloseable {
                     .build())
             .build())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-            .addMixIn(ActStep.class, NamedStep.class);
+            .addMixIn(ActStep.class, NamedStep.class)
+            .addMixIn(ActRequest.class, JoiningOnlyWhenItIs.class);
 
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ANSWER_MARGIN = Duration.ofSeconds(15);
@@ -95,6 +97,12 @@ public final class ClientLink implements AutoCloseable {
         @JsonSubTypes.Type(value = ActStep.LookBlock.class, name = ActStep.LookBlock.TYPE),
         @JsonSubTypes.Type(value = ActStep.LookEntity.class, name = ActStep.LookEntity.TYPE)})
     interface NamedStep {
+    }
+
+    interface JoiningOnlyWhenItIs {
+
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        boolean joining();
     }
 
     public record Client(ClientHandshake handshake, ClientHello hello) {
@@ -223,6 +231,9 @@ public final class ClientLink implements AutoCloseable {
 
     public ActResult act(Client client, ActRequest request, CompletableFuture<Void> stopped) {
         requireFeature(client, ClientHello.FEATURE_ACT);
+        if (request.joining()) {
+            requireFeature(client, ClientHello.FEATURE_ACT_JOINING);
+        }
         String json = json(request);
         if (json.getBytes(StandardCharsets.UTF_8).length > ClientWire.MAX_REQUEST_BYTES) {
             throw new ClientException(ClientError.BAD_REQUEST.wire(), "The steps are over "

@@ -21,6 +21,7 @@ public record ClientHello(
     public static final String FEATURE_DIAGNOSTICS = "diagnostics";
     public static final String FEATURE_WAIT = "wait";
     public static final String FEATURE_ACT = "act";
+    public static final String FEATURE_ACT_JOINING = "act_joining";
 
     public ClientHello {
         Objects.requireNonNull(instanceId, "instanceId");

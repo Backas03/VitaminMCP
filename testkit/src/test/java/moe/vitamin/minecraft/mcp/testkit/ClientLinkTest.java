@@ -62,7 +62,8 @@ import org.junit.jupiter.api.io.TempDir;
 class ClientLinkTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
-            .addMixIn(ActStep.class, ClientLink.NamedStep.class);
+            .addMixIn(ActStep.class, ClientLink.NamedStep.class)
+            .addMixIn(ActRequest.class, ClientLink.JoiningOnlyWhenItIs.class);
     private static final CompletableFuture<Void> NEVER = new CompletableFuture<>();
     private static final Path FIXTURES = Path.of("..", "contract", "src", "test", "resources",
             "client-wire");
@@ -176,6 +177,22 @@ class ClientLinkTest {
     }
 
     @Test
+    void stepsForAJoiningPlayerGoOnlyToAModThatKnowsThem() throws IOException {
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+        ClientLink.Client before = client(handshake);
+        refusedAsTooOld("act_joining",
+                () -> link.act(before, request("act-joining-request.json"), NEVER));
+        assertEquals(List.of(), seen);
+
+        ObjectNode hello = MAPPER.valueToTree(before.hello());
+        hello.withArray("features").add("act_joining");
+        link.act(new ClientLink.Client(handshake, MAPPER.treeToValue(hello, ClientHello.class)),
+                request("act-joining-request.json"), NEVER);
+        assertEquals(List.of("POST /v1/act Bearer secret null "
+                + MAPPER.readTree(fixture("act-joining-request.json"))), seen);
+    }
+
+    @Test
     void aFailedActKeepsWhatWasDoneBefore() throws IOException {
         ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
         status = 409;
@@ -225,7 +242,7 @@ class ClientLinkTest {
         ActStep text = new ActStep.Text("a".repeat(ActStep.MAX_TEXT));
 
         ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
-                () -> link.act(client, new ActRequest(UUID.randomUUID().toString(), 0, 3, null,
+                () -> link.act(client, new ActRequest(UUID.randomUUID().toString(), 0, 3, false, null,
                         null, Collections.nCopies(70, text)), NEVER));
 
         assertEquals(ClientError.BAD_REQUEST.wire(), refused.code());

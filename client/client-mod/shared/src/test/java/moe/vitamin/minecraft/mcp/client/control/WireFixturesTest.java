@@ -94,6 +94,9 @@ class WireFixturesTest {
         }
         JsonObject json = JSON.toJsonTree(request).getAsJsonObject();
         json.add("steps", steps);
+        if (!request.joining()) {
+            json.remove("joining");
+        }
         return json;
     }
 

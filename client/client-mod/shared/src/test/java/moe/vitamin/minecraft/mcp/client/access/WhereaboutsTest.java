@@ -206,6 +206,25 @@ class WhereaboutsTest {
     }
 
     @Test
+    void numbersAMoveBehindAProxyWhileThePlayerIsStillJoining() {
+        whereabouts.configurationStarted();
+        whereabouts.connecting("localhost", 25565);
+        FakeWire wire = join(HERE, HERE);
+        wire.phase = ClientPhase.CONFIGURATION;
+        assertVisit(1, ClientPhase.CONFIGURATION, look(ScreenKind.OTHER, false));
+        whereabouts.configurationStarted();
+        assertVisit(1, ClientPhase.CONFIGURATION, look(ScreenKind.OTHER, false));
+        whereabouts.configurationStarted();
+        assertVisit(2, ClientPhase.CONFIGURATION, look(ScreenKind.OTHER, false));
+
+        wire.phase = ClientPhase.PLAY;
+        assertVisit(3, ClientPhase.PLAY, look(ScreenKind.OTHER, true));
+        wire.phase = ClientPhase.CONFIGURATION;
+        whereabouts.configurationStarted();
+        assertVisit(3, ClientPhase.CONFIGURATION, look(ScreenKind.OTHER, true));
+    }
+
+    @Test
     void numbersAConnectionTheGameMadeWithoutTheConnectScreen() {
         whereabouts.opened(FakeWire.inMemory());
         assertVisit(2, ClientPhase.SINGLEPLAYER, whereabouts.look(ScreenKind.OTHER, true, true));

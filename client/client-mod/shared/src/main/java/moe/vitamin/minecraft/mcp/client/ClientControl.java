@@ -95,7 +95,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             ClientHello.FEATURE_STATE,
             ClientHello.FEATURE_DIAGNOSTICS,
             ClientHello.FEATURE_WAIT,
-            ClientHello.FEATURE_ACT);
+            ClientHello.FEATURE_ACT,
+            ClientHello.FEATURE_ACT_JOINING);
     private static final String RECENTLY_USED = " [VitaminMCP]";
     private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
     private static final int RELEASE_SECONDS = 5;
@@ -197,6 +198,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public void opened(Connection connection) {
         link.opened(connection);
+    }
+
+    public void configurationStarted() {
+        link.configurationStarted();
     }
 
     public boolean onAllowedServer() {
@@ -427,7 +432,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         }
         CompletableFuture<RunReport> run = input.submit(new InputOrder(request.holder(), request.holdMillis(),
                 arrivedAt, request.steps(), request.width(), request.height(), () -> interruption(request),
-                captures::synced));
+                () -> timeIsOver(link.look(), request), request.joining() ? null : captures::synced));
         LOGGER.info("VitaminMCP takes the keyboard and mouse for {} steps. Press Esc to stop it.",
                 request.steps().size());
         run.thenAccept(ClientControl::logEnd);
@@ -448,7 +453,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         boolean looked = request.steps().stream().anyMatch(step -> step instanceof ActStep.Look
                 || step instanceof ActStep.LookBlock || step instanceof ActStep.LookEntity);
         return new ActResult(report.ticks(), place.phase().wire(), request.visit(), report.synced(),
-                report.synced() ? null : Screenshot.SKIPPED_NO_REPLY, report.screen(), report.results(),
+                report.synced() ? null
+                        : request.joining() ? Screenshot.SKIPPED_NOT_IN_PLAY : Screenshot.SKIPPED_NO_REPLY,
+                report.screen(), report.results(),
                 looked ? List.of(ActResult.SHORTCUT_LOOK) : List.of());
     }
 
@@ -479,16 +486,28 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     private Refusal interruption(ActRequest request) {
-        Refusal barred = barred(link.look(), request);
+        Refusal barred = interruption(link.look(), request);
         return barred != null || !GameWindow.minimized() ? barred : new Refusal(ClientError.NOT_RENDERING,
                 "The game window is minimized. Restore the window and try again.");
     }
 
+    Refusal interruption(Place now, ActRequest request) {
+        return barred(now, hasJoined(now, request) ? null : elsewhere(now, request));
+    }
+
+    static Refusal timeIsOver(Place now, ActRequest request) {
+        return hasJoined(now, request) ? elsewhere(now, request) : null;
+    }
+
     Refusal barred(Place now, ActRequest request) {
+        return barred(now, elsewhere(now, request));
+    }
+
+    private Refusal barred(Place now, Refusal elsewhere) {
         if (!now.allowed()) {
             return refusal(now);
         }
-        return link.access().control() ? elsewhere(now, request) : new Refusal(ClientError.CONTROL_DISABLED,
+        return link.access().control() ? elsewhere : new Refusal(ClientError.CONTROL_DISABLED,
                 launched == null
                         ? "Control is off in this game. Only the person at the game may turn it on, with control=true in "
                                 + configFile + ". Ask them, and do not change it yourself."
@@ -501,13 +520,22 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     static Refusal elsewhere(Place now, ActRequest request) {
-        if (now.phase() == ClientPhase.PLAY && now.visitNumber() == request.visit()) {
+        ClientPhase wanted = request.joining() ? ClientPhase.CONFIGURATION : ClientPhase.PLAY;
+        if (now.phase() == wanted && now.visitNumber() == request.visit()) {
             return null;
+        }
+        if (hasJoined(now, request)) {
+            return new Refusal(ClientError.CANCELLED, "The player is in the world of the server now, and these steps "
+                    + "were for the time before that. Look at the game again before going on.");
         }
         return new Refusal(ClientError.CANCELLED, now.visitNumber() == request.visit()
                 ? "The player is not in the world of the server now; the phase is " + now.phase().wire() + "."
                 : "The game has joined a server again since the visit this request names. Check which server and "
                         + "player it is before going on.");
+    }
+
+    static boolean hasJoined(Place now, ActRequest request) {
+        return request.joining() && now.phase() == ClientPhase.PLAY && now.visitNumber() == request.visit() + 1;
     }
 
     @Override
@@ -534,7 +562,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     @Override
     public CompletableFuture<InputOutcome> input(InputScript script) {
         CompletableFuture<RunReport> run = input.submit(new InputOrder(UUID.randomUUID().toString(), 0,
-                System.nanoTime(), script.steps(), null, null, () -> null, null));
+                System.nanoTime(), script.steps(), null, null, () -> null, () -> null, null));
         CompletableFuture<InputOutcome> outcome = run.thenApply(report -> {
             if (report.failure() != null) {
                 throw report.failure() instanceof Refusal refusal

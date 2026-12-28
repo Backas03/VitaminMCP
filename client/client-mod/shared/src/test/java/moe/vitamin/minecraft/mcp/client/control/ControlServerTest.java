@@ -209,7 +209,7 @@ class ControlServerTest {
                     .toString());
             assertEquals(200, response.status);
             assertEquals(fixture.toString(), response.json().toString(), name);
-            assertEquals(new ActRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3, null, null, List.of(
+            assertEquals(new ActRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3, false, null, null, List.of(
                     new ActStep.LookBlock("0 151 2", null),
                     new ActStep.Press("key.attack", 600, List.of(), "broken", ActExpect.ofBlock("0 151 2", null)))),
                     game.toDo);

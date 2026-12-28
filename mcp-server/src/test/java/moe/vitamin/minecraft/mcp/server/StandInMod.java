@@ -73,7 +73,7 @@ final class StandInMod implements AutoCloseable {
     StandInMod(String id) throws IOException {
         hello.put("instanceId", id);
         hello.putArray("features").add("screenshot").add("annotate").add("state")
-                .add("diagnostics").add("wait").add("act");
+                .add("diagnostics").add("wait").add("act").add("act_joining");
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB), "png", png);
         screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))

@@ -47,6 +47,27 @@ class ActRequestTest {
     }
 
     @Test
+    void beforeThePlayerIsInOnlyAScreenCanBeUsed() {
+        assertDoesNotThrow(() -> joining(new ActStep.Widget("Proceed", null), new ActStep.Wait(20),
+                new ActStep.Text("yes"), new ActStep.Scroll(-1),
+                new ActStep.Press("key.keyboard.enter", 1, null, null, null),
+                new ActStep.Press(ActStep.LEFT_CLICK, 1, null, null, ActExpect.ofScreenOpen(true)),
+                new ActStep.Press(ActStep.LEFT_CLICK, 1, null, null, ActExpect.ofScreen("Pack"))));
+        for (ActStep step : List.of(
+                new ActStep.Slot(0, ActStep.LEFT_CLICK, null),
+                new ActStep.Look(0, 0, 0),
+                new ActStep.LookBlock("0 1 2", null),
+                new ActStep.LookEntity(0, 0, 0, 2, null),
+                new ActStep.Down("key.sneak"),
+                new ActStep.Up("key.sneak"),
+                new ActStep.Press("key.use", 1, null, null, ActExpect.ofBlock("0 1 2", null)),
+                new ActStep.Press("key.use", 1, null, null, ActExpect.ofScreenOpen(false)))) {
+            assertDoesNotThrow(() -> request(0, null, null, List.of(step)));
+            refused(() -> joining(new ActStep.Wait(1), step));
+        }
+    }
+
+    @Test
     void untilBrokenNeedsTheBlockItBreaks() {
         ActExpect block = ActExpect.ofBlock("0 -61 2", null);
         assertDoesNotThrow(() -> new ActStep.Press("key.attack", 600, null, ActStep.BROKEN, block));
@@ -105,7 +126,11 @@ class ActRequestTest {
     }
 
     private static ActRequest request(int holdMillis, Integer width, Integer height, List<ActStep> steps) {
-        return new ActRequest(HOLDER, holdMillis, 3, width, height, steps);
+        return new ActRequest(HOLDER, holdMillis, 3, false, width, height, steps);
+    }
+
+    private static ActRequest joining(ActStep... steps) {
+        return new ActRequest(HOLDER, 0, 3, true, null, null, List.of(steps));
     }
 
     private static void refused(Executable made) {

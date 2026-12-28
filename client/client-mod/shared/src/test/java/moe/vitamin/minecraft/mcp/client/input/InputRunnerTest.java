@@ -232,7 +232,7 @@ class InputRunnerTest {
         CompletableFuture<Boolean> sync = new CompletableFuture<>();
         hands.ready = false;
         CompletableFuture<RunReport> result = runner.submit(new InputOrder(HOLDER, 0, nanos.get(),
-                List.of(press(W, 1, null, null)), null, null, () -> null, () -> sync));
+                List.of(press(W, 1, null, null)), null, null, () -> null, () -> null, () -> sync));
         ticks(3);
         assertFalse(hands.taken);
         sync.complete(true);
@@ -248,7 +248,7 @@ class InputRunnerTest {
     void startsAnywayWhenTheServerDoesNotAnswer() {
         CompletableFuture<RunReport> result = runner.submit(new InputOrder(HOLDER, 0, nanos.get(),
                 List.of(press(W, 1, null, null)), null, null, () -> null,
-                () -> CompletableFuture.completedFuture(false)));
+                () -> null, () -> CompletableFuture.completedFuture(false)));
         ticks(3);
         assertFalse(done(result).synced());
     }
@@ -269,6 +269,48 @@ class InputRunnerTest {
                 assertEquals(List.of("+" + W + " 0", "-" + W + " 0"), hands.pressed());
             }
         }
+    }
+
+    @Test
+    void finishesTheClickThatEndsTheTimeForItsStepsAndStartsNoOther() {
+        Refusal[] over = new Refusal[1];
+        CompletableFuture<RunReport> result = until(over, new ActStep.Widget("Proceed", null), down(W));
+        ticks(3);
+        hands.frames++;
+        ticks(1);
+        assertEquals(1, hands.pressed().size());
+        over[0] = new Refusal(ClientError.CANCELLED, "in the world now");
+        ticks(1);
+        assertEquals("cancelled", refusal(result).code());
+        assertEquals(1, result.join().results().size());
+        assertEquals(List.of("+" + CLICK + " 0", "-" + CLICK + " 0"), hands.pressed());
+        assertFalse(hands.taken);
+    }
+
+    @Test
+    void letsGoOfALongPressWhenItsTimeIsOverAndCountsIt() {
+        Refusal[] over = new Refusal[1];
+        CompletableFuture<RunReport> result = until(over, press(W, 1000, null, null), new ActStep.Wait(3));
+        ticks(5);
+        assertEquals(List.of("+" + W + " 0"), hands.pressed());
+        over[0] = new Refusal(ClientError.CANCELLED, "in the world now");
+        ticks(1);
+        assertEquals(List.of("+" + W + " 0", "-" + W + " 0"), hands.pressed());
+        ticks(5);
+        assertEquals(2, done(result).results().size());
+    }
+
+    @Test
+    void doesNotPressWhatWasOnlyAimedAtWhenItsTimeIsOver() {
+        Refusal[] over = new Refusal[1];
+        CompletableFuture<RunReport> result = until(over, new ActStep.Widget("Proceed", null));
+        ticks(2);
+        over[0] = new Refusal(ClientError.CANCELLED, "in the world now");
+        hands.frames++;
+        ticks(1);
+        assertEquals("cancelled", refusal(result).code());
+        assertEquals(List.of(), result.join().results());
+        assertEquals(List.of(), hands.pressed());
     }
 
     @Test
@@ -294,7 +336,7 @@ class InputRunnerTest {
         assertEquals("-" + W + " 0", hands.pressed().getLast());
 
         CompletableFuture<RunReport> waiting = runner.submit(new InputOrder(HOLDER, 0, nanos.get(),
-                List.of(down(W)), null, null, () -> null, CompletableFuture::new));
+                List.of(down(W)), null, null, () -> null, () -> null, CompletableFuture::new));
         ticks(3);
         nanos.addAndGet(TimeUnit.SECONDS.toNanos(90));
         runner.tick();
@@ -750,7 +792,7 @@ class InputRunnerTest {
     }
 
     private InputOrder answered(String holder, ActStep... steps) {
-        return new InputOrder(holder, 0, nanos.get(), List.of(steps), null, null, () -> guard, () -> {
+        return new InputOrder(holder, 0, nanos.get(), List.of(steps), null, null, () -> guard, () -> null, () -> {
             pings.add(new CompletableFuture<>());
             return pings.getLast();
         });
@@ -837,12 +879,17 @@ class InputRunnerTest {
         return result;
     }
 
+    private CompletableFuture<RunReport> until(Refusal[] over, ActStep... steps) {
+        return runner.submit(new InputOrder(HOLDER, 0, nanos.get(), List.of(steps), null, null,
+                () -> null, () -> over[0], null));
+    }
+
     private CompletableFuture<RunReport> submit(String holder, int holdMillis, ActStep... steps) {
         return runner.submit(order(holder, holdMillis, steps));
     }
 
     private InputOrder order(String holder, int holdMillis, ActStep... steps) {
-        return new InputOrder(holder, holdMillis, nanos.get(), List.of(steps), null, null, () -> guard, null);
+        return new InputOrder(holder, holdMillis, nanos.get(), List.of(steps), null, null, () -> guard, () -> null, null);
     }
 
     private void ticks(int count) {

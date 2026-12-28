@@ -110,7 +110,7 @@ class ClientControlTest {
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
                 handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait",
-                "act"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
+                "act", "act_joining"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
 
         for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},
                 {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"},
@@ -147,12 +147,35 @@ class ClientControlTest {
 
     @Test
     void actsOnlyInTheVisitTheRequestNames() {
-        ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+        ActRequest request = new ActRequest(ENDED, 0, 2, false, null, null, List.of(new ActStep.Wait(1)));
         assertNull(ClientControl.elsewhere(new Place(ClientPhase.PLAY, 2, null, null, null), request));
         for (Place place : List.of(new Place(ClientPhase.PLAY, 3, null, null, null),
                 new Place(ClientPhase.CONFIGURATION, 2, null, null, null), Place.STARTING)) {
             assertEquals("cancelled", ClientControl.elsewhere(place, request).code());
         }
+    }
+
+    @Test
+    void stepsForAPlayerWhoIsJoiningAreForThatTimeOnly() {
+        ActRequest request = new ActRequest(ENDED, 0, 2, true, null, null, List.of(new ActStep.Wait(1)));
+        Place joining = new Place(ClientPhase.CONFIGURATION, 2, null, null, null);
+        Place joined = new Place(ClientPhase.PLAY, 3, null, null, null);
+        assertNull(ClientControl.elsewhere(joining, request));
+        assertFalse(ClientControl.hasJoined(joining, request));
+        assertTrue(ClientControl.hasJoined(joined, request));
+        assertTrue(ClientControl.elsewhere(joined, request).getMessage().contains("in the world of the server now"));
+        for (Place place : List.of(joined, new Place(ClientPhase.PLAY, 2, null, null, null),
+                new Place(ClientPhase.CONFIGURATION, 3, null, null, null),
+                new Place(ClientPhase.PLAY, 4, null, null, null),
+                new Place(ClientPhase.DISCONNECTED, 2, null, null, null), Place.STARTING)) {
+            assertEquals("cancelled", ClientControl.elsewhere(place, request).code());
+            assertEquals(place == joined, ClientControl.hasJoined(place, request));
+            assertEquals(place == joined, ClientControl.timeIsOver(place, request) != null);
+        }
+        assertNull(ClientControl.timeIsOver(joining, request));
+        ActRequest inPlay = new ActRequest(ENDED, 0, 2, false, null, null, List.of(new ActStep.Wait(1)));
+        assertFalse(ClientControl.hasJoined(joined, inPlay));
+        assertNull(ClientControl.timeIsOver(joined, inPlay));
     }
 
     @Test
@@ -212,11 +235,19 @@ class ClientControlTest {
             }
 
             Place now = (Place) hidden(control, "place").get(control);
-            ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+            ActRequest request = new ActRequest(ENDED, 0, 2, false, null, null, List.of(new ActStep.Wait(1)));
             assertNull(control.barred(now, request));
+            assertNull(control.interruption(now, request));
+            Place next = new Place(ClientPhase.PLAY, 3, now.typed(), now.visit(), null);
+            ActRequest joining = new ActRequest(ENDED, 0, 2, true, null, null, List.of(new ActStep.Wait(1)));
+            assertEquals("cancelled", control.barred(next, joining).code());
+            assertNull(control.interruption(next, joining));
+            assertEquals("cancelled", control.interruption(next, request).code());
+            assertEquals("cancelled", control.interruption(now, joining).code());
             Files.writeString(config, "allowed-servers=localhost\ncontrol=false\n");
             send(handshake, "GET", ClientWire.HELLO, "");
             assertEquals("control_disabled", control.barred(now, request).code());
+            assertEquals("control_disabled", control.interruption(next, joining).code());
         } finally {
             Files.writeString(config, kept);
         }
@@ -252,7 +283,7 @@ class ClientControlTest {
                 standOnAnAllowedServer(control, folder.resolve("servers-" + launched));
                 InputRunner input = (InputRunner) hidden(control, "input").get(control);
 
-                ActRequest request = new ActRequest(ENDED, 0, 2, null, null, List.of(new ActStep.Wait(1)));
+                ActRequest request = new ActRequest(ENDED, 0, 2, false, null, null, List.of(new ActStep.Wait(1)));
                 Place now = (Place) hidden(control, "place").get(control);
                 if (!launched) {
                     assertEquals("control_disabled", control.barred(now, request).code());

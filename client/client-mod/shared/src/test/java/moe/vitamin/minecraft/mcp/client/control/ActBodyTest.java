@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.control;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,18 @@ class ActBodyTest {
                 new ActStep.Widget("OK", null),
                 new ActStep.LookEntity(1, 2, 3, 2.0, null),
                 new ActStep.LookBlock("1 2 3", null)), request.steps());
+    }
+
+    @Test
+    void isForAPlayerWhoIsInUnlessItSaysJoining() {
+        String widget = "{\"type\":\"widget\",\"label\":\"OK\"}";
+        assertFalse(request(widget).joining());
+        assertTrue(joining("true", widget).joining());
+        assertFalse(joining("false", "{\"type\":\"slot\",\"slot\":1}").joining());
+        for (String[] refused : new String[][] {
+                {"true", "{\"type\":\"slot\",\"slot\":1}"}, {"\"yes\"", widget}, {"1", widget}}) {
+            assertEquals(400, assertThrows(Refusal.class, () -> joining(refused[0], refused[1])).status());
+        }
     }
 
     @Test
@@ -70,6 +83,11 @@ class ActBodyTest {
     private static ActRequest moved(String x, String y) {
         return ActBody.request("{\"holder\":\"" + HOLDER + "\",\"visit\":3,\"width\":1280,\"height\":720,\"steps\":["
                 + "{\"type\":\"move\",\"x\":" + x + ",\"y\":" + y + "}]}");
+    }
+
+    private static ActRequest joining(String joining, String steps) {
+        return ActBody.request("{\"holder\":\"" + HOLDER + "\",\"visit\":3,\"joining\":" + joining
+                + ",\"steps\":[" + steps + "]}");
     }
 
     private static ActRequest request(String steps) {
