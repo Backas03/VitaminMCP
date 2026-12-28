@@ -426,6 +426,17 @@ class Workflows(unittest.TestCase):
                 self.assertIn(f'"${{{proxy.upper()}_SHA256}}  {proxy.lower()}.jar" | sha256sum -c -', download)
                 self.assertIn(f'if {asked}; then\n            jars+=("-P{given}', run)
 
+    def test_the_checks_behind_a_proxy_of_their_own_get_a_bot_runner(self):
+        smoke = job(workflow("client.yml"), "smoke")
+        condition = "        if: contains(fromJSON('[\"proxy\", \"proxy-bungee\"]'), matrix.check)\n"
+        self.assertIn(condition + "        uses: actions/setup-node@v5\n",
+                      self.step(smoke, "Set up Node for the bot runner"))
+        self.assertIn(condition + "        shell: bash\n        working-directory: bot/bot-runner-node\n        run: npm ci",
+                      self.step(smoke, "Install the libraries of the bot runner"))
+        self.assertIn('if [ "$CHECK" = "proxy" ] || [ "$CHECK" = "proxy-bungee" ]; then\n'
+                      '            jars+=("-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")")',
+                      self.step(smoke, "Run the smoke test"))
+
     def test_every_version_without_a_cache_of_its_own_gets_the_shared_libraries(self):
         client = workflow("client.yml")
         without = [entry["mc"] for entry in client_matrix.mods(CI.parents[1]) if not entry["cache"]]

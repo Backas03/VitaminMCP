@@ -810,6 +810,18 @@ jobs:
             "https://github.com/SpigotMC/BungeeCord/releases/download/build/${BUNGEECORD_BUILD}/BungeeCord.jar"
           echo "${BUNGEECORD_SHA256}  bungeecord.jar" | sha256sum -c -
 
+      - name: Set up Node for the bot runner
+        if: contains(fromJSON('["proxy", "proxy-bungee"]'), matrix.check)
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Install the libraries of the bot runner
+        if: contains(fromJSON('["proxy", "proxy-bungee"]'), matrix.check)
+        shell: bash
+        working-directory: bot/bot-runner-node
+        run: npm ci
+
       - name: Restore the libraries of the versions without a cache
         id: shared
         if: ${{ !matrix.cache }}
@@ -911,6 +923,9 @@ jobs:
           fi
           if [ "$CHECK" = "proxy-bungee" ]; then
             jars+=("-Pbungee.jar=$(path "$PWD/bungeecord.jar")")
+          fi
+          if [ "$CHECK" = "proxy" ] || [ "$CHECK" = "proxy-bungee" ]; then
+            jars+=("-Prunner.script=$(path "$PWD/bot/bot-runner-node/runner.mjs")")
           fi
           if [ "$CHECK" = "diagnose" ] || [ "$CHECK" = "act" ]; then
             jars+=("-Ptest.plugin.jar=$(path "$PWD/jars/vitaminmcp-test-plugin.jar")")

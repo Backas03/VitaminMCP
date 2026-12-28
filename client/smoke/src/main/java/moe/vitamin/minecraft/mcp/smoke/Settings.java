@@ -23,6 +23,7 @@ record Settings(
         Path agentJar,
         Path velocityJar,
         Path bungeeJar,
+        Path botRunner,
         Path testPluginJar,
         Launching launching) {
 
@@ -88,6 +89,7 @@ record Settings(
                 agent ? path(required(property, "agent.jar")) : null,
                 check == Check.PAIRING || check == Check.PROXY ? path(required(property, "velocity.jar")) : null,
                 check == Check.PROXY_BUNGEE ? path(required(property, "bungee.jar")) : null,
+                proxy ? path(required(property, "runner.script")) : null,
                 check == Check.DIAGNOSE || check == Check.ACT ? path(required(property, "test.plugin.jar")) : null,
                 tool ? new Launching(path(required(property, "launcher")), path(required(property, "mod.jars")),
                         path(required(property, "runner.script")), path(property.apply("npm.package")),

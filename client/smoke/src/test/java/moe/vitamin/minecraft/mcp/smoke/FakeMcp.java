@@ -34,11 +34,16 @@ final class FakeMcp implements Mcp {
     Function<Map<String, Object>, Reply> waits = arguments -> {
         throw new AssertionError("wait_for");
     };
+    Function<Map<String, Object>, Reply> scenarios = arguments -> {
+        throw new AssertionError("bot_run_scenario");
+    };
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
     boolean synced = true;
     Supplier<String> unasked = () -> null;
     BooleanSupplier settled = () -> true;
+    Runnable onClose = () -> {
+    };
     String refusal;
     private int sequence;
 
@@ -75,6 +80,7 @@ final class FakeMcp implements Mcp {
             case "client_inspect" -> inspects == null ? inspect(session) : inspects.apply(arguments);
             case ActCalls.TOOL -> act.apply(arguments);
             case "wait_for" -> waits.apply(arguments);
+            case "bot_run_scenario" -> scenarios.apply(arguments);
             default -> throw new AssertionError(tool);
         };
     }
@@ -114,5 +120,6 @@ final class FakeMcp implements Mcp {
 
     @Override
     public void close() {
+        onClose.run();
     }
 }

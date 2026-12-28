@@ -57,9 +57,11 @@ final class ProxyRun {
 
     static final String RUN = "proxy";
     static final String PLAYER = "ProxyMover";
+    static final String BOT = "ProxyBot";
     static final String NOWHERE = "server nowhere";
     static final int MOST_LINES_UNASKED = 10;
     static final int WAIT_MILLIS = 1_000;
+    static final int BOT_WITHIN_MILLIS = 30_000;
 
     private static final Duration ARRIVES_WITHIN = Duration.ofSeconds(2);
     private static final List<String> CONFIRMED = List.of("uuid", "uuid_and_address");
@@ -67,6 +69,7 @@ final class ProxyRun {
     private final PairingRun pairing;
     private final Launcher launcher;
     private final Supplier<Mcp> servers;
+    private final Supplier<Mcp> serversWithBots;
     private final Path pack;
     private final Function<String, ModConfigFile> configs;
     private final SmokeRun.Timeouts timeouts;
@@ -78,12 +81,13 @@ final class ProxyRun {
     private final String listed;
     private Map<String, Object> firstAnswer = Map.of();
 
-    ProxyRun(PairingRun pairing, Launcher launcher, Supplier<Mcp> servers, Path pack,
-            Function<String, ModConfigFile> configs, SmokeRun.Timeouts timeouts, Scene.Patience patience,
-            Server first, Server second, int proxyPort) {
+    ProxyRun(PairingRun pairing, Launcher launcher, Supplier<Mcp> servers, Supplier<Mcp> serversWithBots,
+            Path pack, Function<String, ModConfigFile> configs, SmokeRun.Timeouts timeouts,
+            Scene.Patience patience, Server first, Server second, int proxyPort) {
         this.pairing = pairing;
         this.launcher = launcher;
         this.servers = servers;
+        this.serversWithBots = serversWithBots;
         this.pack = pack;
         this.configs = configs;
         this.timeouts = timeouts;
@@ -96,6 +100,7 @@ final class ProxyRun {
     }
 
     void run() {
+        checks.run("botCrossesWithTheCommandOfTheProxy", this::botCrosses);
         checks.run("proxy", () -> {
             try (RunningClient client = launcher.start(new Launch(
                     RUN, PLAYER, "127.0.0.1:" + proxyPort, pack, null));
@@ -119,6 +124,33 @@ final class ProxyRun {
                 inOrder(trip);
             }
         });
+    }
+
+    private void botCrosses() {
+        try (Mcp mcp = serversWithBots.get()) {
+            open(mcp, first, true);
+            open(mcp, second, true);
+            scenario(mcp, Map.of("action", "spawn", "bot", BOT),
+                    Map.of("action", "command", "bot", BOT, "command", listed));
+            Map<String, Object> arrival = waited(mcp, "player_online", BOT, BOT_WITHIN_MILLIS, Map.of());
+            require(Boolean.TRUE.equals(arrival.get("matched")), "after '" + listed + "' " + BOT
+                    + (isOn(first, BOT) ? " is still on server " + first.session : " is on neither server")
+                    + ": " + Json.write(arrival));
+            require(isOn(second, BOT), "wait_for found " + BOT + ", but server " + second.session
+                    + " does not have it");
+            scenario(mcp, Map.of("action", "despawn", "bot", BOT));
+            Map<String, Object> departure = waited(mcp, "player_offline", BOT, BOT_WITHIN_MILLIS, Map.of());
+            require(Boolean.TRUE.equals(departure.get("matched")),
+                    BOT + " did not leave: " + Json.write(departure));
+            require(!isOn(first, BOT) && !isOn(second, BOT), BOT + " is still on a server after it left");
+        }
+    }
+
+    @SafeVarargs
+    @SuppressWarnings("varargs")
+    private final void scenario(Mcp mcp, Map<String, Object>... steps) {
+        Map<String, Object> answer = new Inspector(mcp, first.session).scenario(List.of(steps));
+        require(Boolean.TRUE.equals(answer.get("passed")), "the scenario of the bot: " + Json.write(answer));
     }
 
     private void inOrder(Map<String, Checks.Body> steps) {
@@ -236,15 +268,20 @@ final class ProxyRun {
     }
 
     private Map<String, Object> timedOut(Mcp mcp, Map<String, Object> more) {
+        Map<String, Object> answer = waited(mcp, "player_online", PLAYER, WAIT_MILLIS, more);
+        require(Boolean.FALSE.equals(answer.get("matched")),
+                "wait_for found a player who cannot be there: " + Json.write(answer));
+        return answer;
+    }
+
+    private Map<String, Object> waited(Mcp mcp, String condition, String player, int millis,
+            Map<String, Object> more) {
         Map<String, Object> arguments = new LinkedHashMap<>(Map.of("session", second.session,
-                "condition", "player_online", "name", PLAYER, "timeoutMillis", WAIT_MILLIS));
+                "condition", condition, "name", player, "timeoutMillis", millis));
         arguments.putAll(more);
         Mcp.Reply reply = mcp.call("wait_for", arguments);
         require(!reply.error(), "wait_for " + arguments + " failed: " + reply.text());
-        Map<String, Object> answer = Json.object(Json.parse(reply.text()));
-        require(Boolean.FALSE.equals(answer.get("matched")),
-                "wait_for found a player who cannot be there: " + reply.text());
-        return answer;
+        return Json.object(Json.parse(reply.text()));
     }
 
     private static int lines(Map<String, Object> answer, String field) {
@@ -300,7 +337,7 @@ final class ProxyRun {
         first.start();
         open(mcp, first, true);
         notRestarted(mcp, client);
-        require(!isOn(first), "the kicked player is on server " + first.session + " again");
+        require(!isOn(first, PLAYER), "the kicked player is on server " + first.session + " again");
     }
 
     private void rejoinIntoAnotherSession(Mcp mcp, RunningClient client) throws IOException {
@@ -397,11 +434,13 @@ final class ProxyRun {
     }
 
     private void stays() {
-        require(!isOn(second), "the player went to server " + second.session + " though the action was refused");
-        require(isOn(first), "the player left server " + first.session + " though the action was refused");
+        require(!isOn(second, PLAYER),
+                "the player went to server " + second.session + " though the action was refused");
+        require(isOn(first, PLAYER),
+                "the player left server " + first.session + " though the action was refused");
     }
 
-    private static boolean isOn(Server server) {
-        return server.backend().transport().reaches("entity @a[name=" + PLAYER + "]", ARRIVES_WITHIN);
+    private static boolean isOn(Server server, String player) {
+        return server.backend().transport().reaches("entity @a[name=" + player + "]", ARRIVES_WITHIN);
     }
 }

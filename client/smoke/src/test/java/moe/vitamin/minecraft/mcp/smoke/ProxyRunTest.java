@@ -25,6 +25,13 @@ class ProxyRunTest {
     private static final String REFUSED = "not_paired: no session is confirmed for the game.";
 
     private enum Wrong {
+        HAS_NO_BOTS("botCrossesWithTheCommandOfTheProxy", "Bots are unavailable"),
+        KEEPS_THE_BOT_OUT("botCrossesWithTheCommandOfTheProxy", "could not spawn ProxyBot"),
+        LEAVES_THE_BOT_WHERE_IT_IS("botCrossesWithTheCommandOfTheProxy", "is still on server a"),
+        LOSES_THE_BOT_ON_THE_WAY("botCrossesWithTheCommandOfTheProxy", "is on neither server"),
+        SEES_A_BOT_THAT_IS_NOT_THERE("botCrossesWithTheCommandOfTheProxy", "server b does not have it"),
+        KEEPS_THE_BOT_AFTERWARDS("botCrossesWithTheCommandOfTheProxy", "did not leave"),
+        CLAIMS_THAT_THE_BOT_LEFT("botCrossesWithTheCommandOfTheProxy", "is still on a server"),
         SENDS_WHILE_CONTROL_IS_OFF("controlOffRefusesTheListedCommand", "was meant to fail with control_disabled"),
         SENDS_WHAT_IS_NOT_LISTED("commandThatIsNotListedIsNotSent", "was meant to fail with not_paired"),
         MOVES_THOUGH_IT_REFUSES("commandThatIsNotListedIsNotSent", "the player went to server b"),
@@ -90,6 +97,8 @@ class ProxyRunTest {
     private Wrong wrong;
     private FakeClient game;
     private String where = "a";
+    private String botOn;
+    private boolean launchedWithABot;
     private int clock;
     private int disconnected;
     private int attempted;
@@ -99,6 +108,9 @@ class ProxyRunTest {
     private final Map<String, Integer> starts = new LinkedHashMap<>();
     private final List<Map<String, Object>> opened = new ArrayList<>();
     private final List<String> sent = new ArrayList<>();
+    private final List<String> openedForBots = new ArrayList<>();
+    private final List<List<String>> scenarios = new ArrayList<>();
+    private int closed;
 
     @AfterEach
     void stop() {
@@ -140,6 +152,7 @@ class ProxyRunTest {
     private RunningClient launch(Launch launch) {
         try {
             assertEquals("127.0.0.1:25577", launch.server());
+            launchedWithABot = botOn != null;
             game = new FakeClient(number -> Screens.titleScreen());
             game.control = this::control;
             return game.running();
@@ -158,7 +171,8 @@ class ProxyRunTest {
                 }
             }
         };
-        transport.reaches = condition -> !condition.contains(ProxyRun.PLAYER) || name.equals(where);
+        transport.reaches = condition -> condition.contains(ProxyRun.BOT) ? name.equals(botOn)
+                : !condition.contains(ProxyRun.PLAYER) || name.equals(where);
         transport.onCommand = command -> {
             if (command.equals("kick " + ProxyRun.PLAYER)) {
                 disconnect();
@@ -372,6 +386,72 @@ class ProxyRunTest {
         return mcp;
     }
 
+    private Mcp connectWithBots() {
+        FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), session -> null);
+        mcp.onClose = () -> closed++;
+        mcp.starts = arguments -> {
+            assertEquals(25577, arguments.get("port"));
+            openedForBots.add((String) arguments.get("session"));
+            return Map.of();
+        };
+        mcp.scenarios = this::scenario;
+        mcp.waits = this::botAwaited;
+        return mcp;
+    }
+
+    private Mcp.Reply scenario(Map<String, Object> arguments) {
+        assertEquals("a", arguments.get("session"));
+        List<Map<String, Object>> steps =
+                Json.array(Json.parse((String) arguments.get("scenario"))).stream().map(Json::object).toList();
+        for (Map<String, Object> step : steps) {
+            assertEquals(ProxyRun.BOT, step.get("bot"));
+            String failure = botDoes(step);
+            if (failure != null) {
+                return FakeMcp.text(Map.of("passed", false, "summary", failure));
+            }
+        }
+        scenarios.add(steps.stream().map(step -> (String) step.get("action")).toList());
+        return FakeMcp.text(Map.of("passed", true, "summary", "scenario passed"));
+    }
+
+    private String botDoes(Map<String, Object> step) {
+        switch ((String) step.get("action")) {
+            case "spawn" -> {
+                if (is(Wrong.HAS_NO_BOTS)) {
+                    return "Bots are unavailable in this session";
+                }
+                if (is(Wrong.KEEPS_THE_BOT_OUT)) {
+                    return "could not spawn " + ProxyRun.BOT + ": it did not join within 30000ms";
+                }
+                botOn = "a";
+            }
+            case "command" -> {
+                assertEquals("server b", step.get("command"));
+                botOn = is(Wrong.LEAVES_THE_BOT_WHERE_IT_IS) || is(Wrong.SEES_A_BOT_THAT_IS_NOT_THERE) ? "a"
+                        : is(Wrong.LOSES_THE_BOT_ON_THE_WAY) ? null : "b";
+            }
+            case "despawn" -> {
+                if (!is(Wrong.KEEPS_THE_BOT_AFTERWARDS) && !is(Wrong.CLAIMS_THAT_THE_BOT_LEFT)) {
+                    botOn = null;
+                }
+            }
+            default -> throw new AssertionError(step.toString());
+        }
+        return null;
+    }
+
+    private Mcp.Reply botAwaited(Map<String, Object> arguments) {
+        assertEquals("b", arguments.get("session"));
+        assertEquals(ProxyRun.BOT, arguments.get("name"));
+        boolean there = "b".equals(botOn);
+        boolean matched = switch ((String) arguments.get("condition")) {
+            case "player_online" -> there || is(Wrong.SEES_A_BOT_THAT_IS_NOT_THERE);
+            case "player_offline" -> !there || is(Wrong.CLAIMS_THAT_THE_BOT_LEFT);
+            default -> throw new AssertionError(arguments.toString());
+        };
+        return FakeMcp.text(Map.of("matched", matched));
+    }
+
     private Checks proxy() {
         SmokeRun.Timeouts timeouts =
                 new SmokeRun.Timeouts(Duration.ofSeconds(5), Duration.ofSeconds(2), Duration.ofSeconds(2));
@@ -384,8 +464,8 @@ class ProxyRunTest {
                 ProxyRun.Server second = new ProxyRun.Server("b", 25566, 25596, () -> start("b"))) {
             first.start();
             second.start();
-            new ProxyRun(pairing, this::launch, this::connect, Path.of("pack.zip"), this::config, timeouts,
-                    patience, first, second, 25577).run();
+            new ProxyRun(pairing, this::launch, this::connect, this::connectWithBots, Path.of("pack.zip"),
+                    this::config, timeouts, patience, first, second, 25577).run();
         } catch (IOException e) {
             throw new AssertionError(e);
         }
@@ -397,10 +477,31 @@ class ProxyRunTest {
         Checks checks = proxy();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(Map.of(), checks.skipped());
-        assertEquals(17, checks.results().size(), checks.results().toString());
+        assertEquals(18, checks.results().size(), checks.results().toString());
         assertEquals(List.of("server nowhere", "server b", "server b", "list", "server b", "list"), sent);
         assertEquals(Map.of("a", 3, "b", 3), starts);
         assertTrue(Files.isRegularFile(out.resolve("extra").resolve("proxy-returned.png")));
+    }
+
+    @Test
+    void sendsABotAcrossAndAwayBeforeTheGameStarts() {
+        Checks checks = proxy();
+        assertEquals("botCrossesWithTheCommandOfTheProxy", checks.results().keySet().iterator().next());
+        assertEquals(List.of("a", "b"), openedForBots);
+        assertEquals(List.of(List.of("spawn", "command"), List.of("despawn")), scenarios);
+        assertEquals(1, closed);
+        assertFalse(launchedWithABot);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Wrong.class, names = {"HAS_NO_BOTS", "LOSES_THE_BOT_ON_THE_WAY", "KEEPS_THE_BOT_AFTERWARDS"})
+    void goesOnWithTheGameWhenTheBotFails(Wrong happens) {
+        wrong = happens;
+        Checks checks = proxy();
+        assertEquals(List.of(happens.check), checks.failed(), checks.results().toString());
+        assertEquals(Map.of(), checks.skipped());
+        assertEquals(18, checks.results().size(), checks.results().toString());
+        assertEquals(1, closed);
     }
 
     @Test

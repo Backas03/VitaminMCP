@@ -116,10 +116,15 @@ class SmokeMainTest {
         properties.put("agent.jar", "agent.jar");
         properties.put(other, other);
         assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
+        properties.put("runner.script", "runner.mjs");
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
         properties.put(own, own);
         Settings settings = Settings.from(spec, properties::get);
         Path jar = check.equals("proxy") ? settings.velocityJar() : settings.bungeeJar();
         assertEquals(own, jar.getFileName().toString());
+        assertEquals("runner.mjs", settings.botRunner().getFileName().toString());
+        properties.remove("runner.script");
+        assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
     }
 
     @Test

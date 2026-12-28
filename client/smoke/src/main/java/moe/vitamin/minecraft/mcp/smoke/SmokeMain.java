@@ -302,8 +302,8 @@ final class SmokeMain {
             second.start();
             try (StdinTransport proxy = proxyInFront(settings, proxyPort, Map.of("a", settings.serverPort(),
                     "b", Guard.port(settings.serverPort() + SECOND_AGENT_PORT_OFFSET)))) {
-                new ProxyRun(pairing, launcher, () -> mcpServer(settings), settings.pack(), configs, TIMEOUTS,
-                        patience, first, second, proxyPort).run();
+                new ProxyRun(pairing, launcher, () -> mcpServer(settings), () -> mcpServerWithBots(settings),
+                        settings.pack(), configs, TIMEOUTS, patience, first, second, proxyPort).run();
             }
         } finally {
             summarize(settings, pairing.checks());
@@ -539,6 +539,13 @@ final class SmokeMain {
         return McpClient.start(
                 List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
                 settings.home(), settings.out().resolve("mcp.log"), MCP_REPLY);
+    }
+
+    private static Mcp mcpServerWithBots(Settings settings) {
+        return McpClient.start(
+                List.of(settings.serverJava(), "-jar", settings.mcpJar().toString()),
+                settings.home(), settings.out().resolve("mcp-bots.log"), MCP_REPLY,
+                Map.of("VITAMINMCP_RUNNER_JAR", settings.botRunner().toString()));
     }
 
     private static Transport transport(Spec spec, Settings settings) throws IOException {
