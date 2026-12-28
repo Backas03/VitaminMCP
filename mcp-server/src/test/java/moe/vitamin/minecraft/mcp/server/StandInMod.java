@@ -29,6 +29,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 
@@ -48,6 +49,7 @@ final class StandInMod implements AutoCloseable {
     final ObjectNode diagnostics = fixture("diagnostics-broken-packs");
     final ObjectNode screenshot = fixture("screenshot-slots");
     final ObjectNode wait = fixture("wait-matched");
+    final ObjectNode rejoined = fixture("rejoin-joined");
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     volatile Consumer<String> during = path -> { };
     volatile Set<String> silent = Set.of();
@@ -55,6 +57,7 @@ final class StandInMod implements AutoCloseable {
     volatile String refusal;
     volatile ObjectNode acted;
     volatile ObjectNode actFailure;
+    volatile ObjectNode rejoinFailure;
     volatile boolean actsUntilStopped;
     volatile boolean hangsUpOnAct;
     volatile boolean actIsSilent;
@@ -74,10 +77,7 @@ final class StandInMod implements AutoCloseable {
         hello.put("instanceId", id);
         hello.putArray("features").add("screenshot").add("annotate").add("state")
                 .add("diagnostics").add("wait").add("act").add("resize").add("act_joining");
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB), "png", png);
-        screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))
-                .put("width", WIDTH).put("height", HEIGHT);
+        shows(WIDTH, HEIGHT);
 
         server = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
@@ -87,10 +87,23 @@ final class StandInMod implements AutoCloseable {
         server.createContext(ClientWire.DIAGNOSTICS, exchange -> answer(exchange, diagnostics));
         server.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
         server.createContext(ClientWire.WAIT, exchange -> answer(exchange, wait));
+        server.createContext(ClientWire.REJOIN, exchange -> answer(exchange, rejoined));
         server.createContext(ClientWire.ACT, this::act);
         server.start();
         new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
                 "0.1.0", "1.21.8").write();
+    }
+
+    void shows(int width, int height) throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", png);
+        screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))
+                .put("width", width).put("height", height);
+    }
+
+    StandInMod knowingProxies() {
+        ((ArrayNode) hello.path("features")).add("proxy_command").add("rejoin");
+        return this;
     }
 
     static ObjectNode fixture(String name) {
@@ -133,7 +146,7 @@ final class StandInMod implements AutoCloseable {
             if (actsUntilStopped) {
                 end.join();
             }
-            int status = end.isDone() || actFailure != null ? 409 : 200;
+            int status = end.isDone() ? 409 : actFailure != null ? status(actFailure) : 200;
             actStatuses.add(status);
             send(exchange, status, end.isDone()
                     ? failure("cancelled", "The controls were taken back.")
@@ -142,6 +155,10 @@ final class StandInMod implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private static int status(ObjectNode failure) {
+        return ClientError.of(failure.path("error").asText()).map(ClientError::status).orElse(409);
     }
 
     static ObjectNode failure(String code, String message, String... done) {
@@ -190,6 +207,10 @@ final class StandInMod implements AutoCloseable {
                         .put("error", "internal").put("message", refusal));
                 exchange.sendResponseHeaders(500, refused.length);
                 exchange.getResponseBody().write(refused);
+                return;
+            }
+            if (rejoinFailure != null && body == rejoined) {
+                send(exchange, status(rejoinFailure), rejoinFailure);
                 return;
             }
             ObjectNode sent = body.deepCopy();

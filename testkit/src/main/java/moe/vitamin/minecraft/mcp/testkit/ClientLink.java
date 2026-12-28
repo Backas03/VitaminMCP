@@ -241,6 +241,14 @@ public final class ClientLink implements AutoCloseable {
                 ClientError.TOO_LARGE, NEVER_THAT_BIG, WaitReply.class);
     }
 
+    public WaitReply waitFor(
+            Client client, WaitRequest request, CompletableFuture<Void> stopped) {
+        requireFeature(client, ClientHello.FEATURE_WAIT);
+        return controlling(client, ClientWire.WAIT, json(request),
+                Duration.ofMillis(request.timeoutMillis()).plus(ANSWER_MARGIN), stopped,
+                WaitReply.class);
+    }
+
     public ActResult act(Client client, ActRequest request, CompletableFuture<Void> stopped) {
         requireFeature(client, ClientHello.FEATURE_ACT);
         if (request.joining()) {

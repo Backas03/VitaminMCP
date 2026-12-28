@@ -96,6 +96,11 @@ final class ClientPairing {
                         || address.isLoopbackAddress() && other.isLoopbackAddress()));
     }
 
+    static Integer otherPort(String host, int port, String connected) {
+        int there = port(connected);
+        return there != port && sameAddress(join(host, there), connected) ? there : null;
+    }
+
     private static int portSeparator(String address) {
         int colon = address.lastIndexOf(':');
         boolean bracketed = address.indexOf(']') >= 0;

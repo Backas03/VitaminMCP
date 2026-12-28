@@ -726,6 +726,29 @@ class LaunchToolsTest {
         assertTrue(away.path("message").asText().contains("does not see its player"));
     }
 
+    @Test
+    void aGameThatWasCutOffIsToldAboutRejoinOnlyWhenItsModCanDoThat() throws Exception {
+        onServer();
+        StandInMod mod = mod().knowingProxies();
+        mod.hello.put("control", true);
+        assertEquals("ready", said(launch()).path("status").asText());
+        String rejoin = " purpose. If the server was restarted, client_act with rejoin as its only "
+                + "step brings the game back. client_inspect with";
+
+        mod.hello.put("phase", "disconnected");
+        String message = said(launch()).path("message").asText();
+        assertTrue(message.contains(rejoin), message);
+        mod.hello.put("phase", "title");
+        message = said(launch()).path("message").asText();
+        assertFalse(message.contains("rejoin"), message);
+        mod.hello.put("phase", "disconnected").put("control", false);
+        message = said(launch()).path("message").asText();
+        assertTrue(message.contains(" purpose. client_inspect with"), message);
+        mod.hello.put("control", true).putArray("features").add("screenshot").add("act");
+        message = said(launch()).path("message").asText();
+        assertTrue(message.contains(" purpose. client_inspect with"), message);
+    }
+
     private JsonNode assertNotOnServerAfter(Duration arrival) {
         long from = System.nanoTime();
         JsonNode answer = said(launchUntilItIsNotJoining());

@@ -37,6 +37,7 @@ final class StandInAgent implements AutoCloseable {
     volatile boolean online = true;
     volatile boolean saysOnline = true;
     volatile String version = "1.21.8 (MC: 1.21.8)";
+    volatile JsonNode uptimeMillis;
     volatile boolean ticks = true;
     volatile boolean matches = true;
     volatile long stateQueryMillis;
@@ -115,10 +116,15 @@ final class StandInAgent implements AutoCloseable {
     private JsonNode answer(String tool, JsonNode arguments) {
         ObjectNode payload = MAPPER.createObjectNode();
         switch (tool) {
-            case "server_info" -> payload.put("readOnly", readOnly)
-                    .put("version", version)
-                    .put("latestEventCursor", "events:41")
-                    .put("latestLogCursor", "logs:7");
+            case "server_info" -> {
+                payload.put("readOnly", readOnly)
+                        .put("version", version)
+                        .put("latestEventCursor", "events:41")
+                        .put("latestLogCursor", "logs:7");
+                if (uptimeMillis != null) {
+                    payload.set("uptimeMillis", uptimeMillis);
+                }
+            }
             case "state_query" -> stateQuery(payload, arguments);
             case "wait_for" -> {
                 boolean matched = "ticks".equals(arguments.path("condition").asText())

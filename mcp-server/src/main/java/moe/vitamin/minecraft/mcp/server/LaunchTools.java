@@ -137,7 +137,8 @@ final class LaunchTools implements AutoCloseable {
                 + "no request while it is open, or it was closed before the game started; do what "
                 + "'message' says, and the next call makes a new request. starting and joining: "
                 + "go on calling, and pass on what 'message' asks too. not_on_server: the game is "
-                + "open but not on that server; it never joins again by itself. not_confirmed: the "
+                + "open but not on that server; it never joins again by itself, and 'message' says "
+                + "what can be done. not_confirmed: the "
                 + "game or the server gave no answer in time, which does not mean that the game "
                 + "left; call again, and pass on what 'message' asks too. stopped: nothing is "
                 + "waited for any more; 'message' says whether a game may still be open. "
@@ -401,9 +402,13 @@ final class LaunchTools implements AutoCloseable {
             return onItsWay(JOINING, now);
         }
         if (hello.in(ClientPhase.DISCONNECTED) || wasThere || neverSetOut(hello)) {
+            boolean rejoins = hello.in(ClientPhase.DISCONNECTED) && hello.control()
+                    && hello.features().contains(ClientHello.FEATURE_REJOIN);
             return new Seen(NOT_ON_SERVER, "The game is open, but " + own.why()
                     + " It does not join again by itself, because the person may have left on "
-                    + "purpose. client_inspect with what='diagnostics' and client '" + instanceId
+                    + "purpose. " + (rejoins ? "If the server was restarted, client_act with "
+                            + "rejoin as its only step brings the game back. " : "")
+                    + "client_inspect with what='diagnostics' and client '" + instanceId
                     + "' may say why. To start over, ask the person first, then call "
                     + "client_launch with stop:true and once more without it.", null, false);
         }

@@ -174,6 +174,39 @@ class ClientReadingTest {
     }
 
     @Test
+    void aPictureSaysHowLargeTheGuiIsOnlyWhenTheScaleIsKnown() throws IOException {
+        startSession();
+        for (int[] size : new int[][] {{1920, 1080, 4, 480, 270}, {1280, 720, 3, 427, 240},
+                {1366, 768, 3, 456, 256}, {854, 480, 1, 854, 480}}) {
+            mod.shows(size[0], size[1]);
+            mod.screenshot.put("guiScale", size[2]);
+            for (String arguments : List.of("{}",
+                    "{\"region\":{\"x\":0,\"y\":0,\"width\":100,\"height\":90}}")) {
+                JsonNode answer = text(inspect(arguments));
+                assertEquals(List.of(size[2], size[3], size[4]),
+                        List.of(answer.path("guiScale").asInt(), answer.path("guiWidth").asInt(),
+                                answer.path("guiHeight").asInt()), answer.toString());
+            }
+        }
+
+        mod.screenshot.remove("guiScale");
+        JsonNode old = text(inspect("{}"));
+        assertFalse(old.has("guiScale") || old.has("guiWidth") || old.has("guiHeight"),
+                old.toString());
+    }
+
+    @Test
+    void theStateSaysHowLargeTheWindowIsWhenTheModDoes() throws IOException {
+        startSession();
+        assertFalse(text(inspect("{\"what\":\"state\"}")).has("window"));
+
+        JsonNode window = StandInMod.fixture("state-window").path("window");
+        mod.state.set("window", window);
+
+        assertEquals(window, text(inspect("{\"what\":\"state\"}")).path("window"));
+    }
+
+    @Test
     void aModWithoutTheFeatureIsNotAskedAndTheUserIsToldToUpdateIt() throws IOException {
         startSession();
         mod.hello.putArray("features").add("screenshot");

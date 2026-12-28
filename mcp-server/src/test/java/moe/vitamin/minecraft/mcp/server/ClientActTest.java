@@ -441,6 +441,76 @@ class ClientActTest {
     }
 
     @Test
+    void aBotWithThePlayersNameKeepsAListedCommandAndARejoinBack() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST).knowingProxies();
+        StandInAgent agent = agent();
+        agent.uptimeMillis = MAPPER.getNodeFactory().numberNode(5);
+        start(server, "game", agent, 25565, runner());
+        agent.online = false;
+        text(call(server, "bot_spawn", MAPPER.createObjectNode().put("name", "Backas")));
+        agent.online = true;
+        assertEquals("uuid", text(call(server, "client_inspect", MAPPER.createObjectNode()
+                .put("what", "state"))).path("pairedBy").asText());
+
+        agent.online = false;
+        String sent = refusal(act(server,
+                "[{\"action\":\"command\",\"command\":\"server survival\"}]"));
+        assertTrue(sent.startsWith("not_paired: session 'game' has had a bot with the same player"),
+                sent);
+        mod.hello.put("phase", "disconnected");
+        String joined = refusal(act(server, "[{\"action\":\"rejoin\"}]"));
+        assertTrue(joined.startsWith("not_paired: which session's server the game was on is not "
+                + "known"), joined);
+        assertEquals(List.of(), mod.asked("/v1/act"));
+        assertEquals(List.of(), mod.asked("/v1/rejoin"));
+    }
+
+    @Test
+    void aGameIsBroughtBackAfterSessionStartIsCalledAgain() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST).knowingProxies();
+        StandInAgent agent = agent();
+        agent.uptimeMillis = MAPPER.getNodeFactory().numberNode(5);
+        start(server, "lobby", agent);
+        text(act(server, JUMP));
+        mod.hello.put("phase", "disconnected");
+        start(server, "lobby", agent);
+        mod.during = path -> {
+            if ("/v1/rejoin".equals(path)) {
+                mod.hello.put("phase", "play").put("visit", 5);
+            }
+        };
+
+        JsonNode answer = text(act(server, "[{\"action\":\"rejoin\"}]"));
+
+        assertTrue(answer.path("joined").asBoolean(), answer.toString());
+        assertEquals("lobby", answer.path("session").asText());
+        assertEquals("uuid", answer.path("pairedBy").asText());
+    }
+
+    @Test
+    void aScenarioGetsNeitherAListedCommandNorARejoin() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST).knowingProxies();
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        text(act(server, JUMP));
+        agent.online = false;
+        mod.requests.clear();
+
+        for (String step : List.of(
+                "{\"action\":\"command\",\"command\":\"server survival\",\"client\":\"paired\"}",
+                "{\"action\":\"rejoin\",\"client\":\"paired\"}")) {
+            JsonNode answer = scenario(server, "[" + step + "]");
+            assertFalse(answer.path("passed").asBoolean(), answer.toString());
+            assertFalse(answer.toString().contains("listed"), answer.toString());
+        }
+        assertEquals(List.of(), mod.asked("/v1/act"));
+        assertEquals(List.of(), mod.asked("/v1/rejoin"));
+    }
+
+    @Test
     void anAddressTheCallerWroteDoesNotMakeABotThePerson() throws Exception {
         VitaminMcpServer server = server(true);
         StandInMod mod = mod(StandInMod.FIRST);

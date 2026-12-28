@@ -50,6 +50,9 @@ final class ClientReport {
     private ClientReport() {
     }
 
+    record Waited(long millis, String screen) {
+    }
+
     interface WindowOnlyWhenKnown {
 
         @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -99,13 +102,14 @@ final class ClientReport {
         return fullerLists != null ? fullerLists : best;
     }
 
-    static ObjectNode acted(ObjectNode about, ClientActions.Plan plan, ActResult result) {
+    static ObjectNode acted(ObjectNode about, ClientActions.Plan plan, ActResult result,
+            Map<Integer, Waited> waits) {
         int all = plan.actions().size();
-        return largest(0, all, kept -> acted(about, plan, result, all - kept));
+        return largest(0, all, kept -> acted(about, plan, result, waits, all - kept));
     }
 
-    private static ObjectNode acted(
-            ObjectNode about, ClientActions.Plan plan, ActResult result, int first) {
+    private static ObjectNode acted(ObjectNode about, ClientActions.Plan plan, ActResult result,
+            Map<Integer, Waited> waits, int first) {
         ObjectNode answer = about.deepCopy();
         answer.put("screen", printable(result.screen(), MAX_TEXT));
         answer.put("ticks", result.ticks());
@@ -114,6 +118,12 @@ final class ClientReport {
             ObjectNode step = steps.addObject();
             step.put("step", action + 1);
             step.put("action", plan.actions().get(action));
+            Waited waited = waits.get(action);
+            if (waited != null) {
+                step.put("waitedMillis", waited.millis());
+                put(step, "screen", waited.screen());
+                continue;
+            }
             List<ActStepResult> inputs = plan.of(action, result.results());
             inputs.forEach(input -> into(step, input));
             if (!inputs.isEmpty()) {

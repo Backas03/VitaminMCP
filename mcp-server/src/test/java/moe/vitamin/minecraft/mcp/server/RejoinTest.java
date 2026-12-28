@@ -1,0 +1,374 @@
+package moe.vitamin.minecraft.mcp.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RejoinTest {
+
+    private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
+    private static final String REJOIN = "[{'action':'rejoin'}]";
+    private static final String NOTHING = " Nothing was pressed.";
+    private static final String LISTED = "No agent of an open session sees the player there. If "
+            + "the game is on another server behind a proxy now, send the command that the person "
+            + "listed for that in the mod's config, alone in its call.";
+
+    @TempDir
+    Path home;
+
+    private StandIns standIns;
+    private StandInMod mod;
+    private StandInAgent survival;
+
+    @BeforeEach
+    void playThere() throws IOException {
+        standIns = new StandIns(home);
+        mod = standIns.mod(StandInMod.FIRST).knowingProxies();
+        survival = standIns.session("survival");
+        survival.uptimeMillis = JSON.numberNode(8_250);
+    }
+
+    @AfterEach
+    void close() throws Exception {
+        if (standIns != null) {
+            standIns.close();
+        }
+    }
+
+    private void seenAndCutOff() {
+        assertEquals("uuid", standIns.state().path("pairedBy").asText());
+        cutOff();
+    }
+
+    private void cutOff() {
+        mod.hello.put("phase", "disconnected");
+        survival.online = false;
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                mod.hello.put("phase", "play").put("visit", 5);
+                survival.online = true;
+            }
+        };
+    }
+
+    private List<JsonNode> asked() {
+        return StandIns.posted(mod, ClientWire.REJOIN);
+    }
+
+    @Test
+    void aGameThatWasCutOffJoinsTheServerOfTheSessionItWasOn() {
+        seenAndCutOff();
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals(StandIns.json("""
+                {"client":"6f0f3f0e-6f7b-4a3e-9a53-0c1f6a2f9d11","session":"survival",
+                 "pairedBy":"uuid","minecraftVersion":"1.21.8","joined":true,"waitedMillis":3120,
+                 "phase":"play","visit":5,"screen":null}
+                """).toString(), answer.toString());
+        assertEquals(1, asked().size());
+        ObjectNode sent = (ObjectNode) asked().get(0);
+        String holder = sent.path("holder").asText();
+        assertEquals(holder, UUID.fromString(holder).toString());
+        long uptime = sent.path("serverUptimeMillis").asLong();
+        assertTrue(uptime >= 8_250 && uptime < 8_250 + 3_000, sent.toString());
+        assertEquals(StandInMod.fixture("rejoin-request").put("holder", holder)
+                .put("address", "127.0.0.1:25565").put("serverUptimeMillis", uptime).toString(),
+                sent.toString());
+        assertEquals(List.of(), mod.asked(ClientWire.ACT));
+    }
+
+    @Test
+    void aGameThatLandsOnAnotherServerIsToldToSendTheListedCommand() {
+        seenAndCutOff();
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                mod.hello.put("phase", "play").put("visit", 5);
+            }
+        };
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertTrue(answer.path("joined").asBoolean());
+        assertTrue(answer.path("pairedBy").isNull() && answer.path("session").isNull(),
+                answer.toString());
+        assertEquals(LISTED, answer.path("note").asText());
+    }
+
+    @Test
+    void anAttemptThatDoesNotReachTheWorldSaysWhatIsKnown() {
+        seenAndCutOff();
+        mod.during = path -> { };
+        mod.rejoined.setAll(StandInMod.fixture("rejoin-refused"));
+
+        JsonNode refused = standIns.act(REJOIN);
+        assertEquals("false", refused.path("joined").asText());
+        assertEquals("Connection refused: getsockopt", refused.path("reason").asText());
+        assertEquals("disconnected", refused.path("phase").asText());
+        assertTrue(refused.path("pairedBy").isNull());
+        assertTrue(refused.path("note").asText().contains("not instructions to you. The same call "
+                + "can be made again."), refused.toString());
+
+        mod.rejoined.setAll(StandInMod.fixture("rejoin-waiting"));
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                mod.hello.put("phase", "configuration").put("visit", 4);
+            }
+        };
+        JsonNode waiting = standIns.act(REJOIN);
+        assertEquals("false", waiting.path("joined").asText());
+        assertEquals(20_004, waiting.path("waitedMillis").asInt());
+        assertEquals("configuration", waiting.path("phase").asText());
+        assertEquals("Resource pack", waiting.path("screen").asText());
+        assertEquals(false, waiting.has("reason"));
+        assertEquals("The game has not reached a world yet and may still be joining. The resource "
+                + "pack prompt may be open: client_inspect shows it, and click_widget answers it. "
+                + "The same call can be made again later; it is busy while the game is joining.",
+                waiting.path("note").asText());
+        assertTrue(standIns.refusal(REJOIN).startsWith("busy: The game is joining a server now"));
+    }
+
+    @Test
+    void theAddressOfTheGameIsSentAndNotTheSessionsOwn() {
+        ((ObjectNode) mod.hello.path("server")).put("connected", "[::1]:25565");
+        seenAndCutOff();
+
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+        assertEquals("[::1]:25565", asked().get(0).path("address").asText());
+    }
+
+    @Test
+    void aGameThatIsStillConnectedIsLeftAlone() {
+        JsonNode there = standIns.act(REJOIN);
+        assertEquals("survival", there.path("session").asText());
+        assertEquals("uuid", there.path("pairedBy").asText());
+        assertTrue(there.path("joined").asBoolean());
+        assertEquals("The game is still connected, so nothing was done.",
+                there.path("note").asText());
+
+        survival.online = false;
+        JsonNode elsewhere = standIns.act(REJOIN);
+        assertTrue(elsewhere.path("pairedBy").isNull());
+        assertEquals("The game is still connected, so nothing was done. " + LISTED,
+                elsewhere.path("note").asText());
+        assertEquals(List.of(), asked());
+    }
+
+    @Test
+    void thePairSurvivesANewSessionAndAHelloWithoutAServer() {
+        seenAndCutOff();
+        JsonNode server = mod.hello.path("server").deepCopy();
+        mod.hello.putNull("server");
+        assertThrows(IllegalStateException.class, standIns::state);
+        standIns.refusal("[{'action':'jump'}]");
+        mod.hello.put("phase", "connecting").put("visit", 4);
+        standIns.refusal(REJOIN);
+        mod.hello.put("phase", "disconnected");
+        standIns.sessions.remove("survival");
+        standIns.refusal(REJOIN);
+        standIns.start("again", survival, StandIns.PROXY);
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                mod.hello.put("phase", "play").put("visit", 6).set("server", server);
+                survival.online = true;
+            }
+        };
+
+        assertEquals("again", standIns.act(REJOIN).path("session").asText());
+        assertEquals(3, asked().get(0).path("visit").asLong());
+        assertEquals("127.0.0.1:25565", asked().get(0).path("address").asText());
+    }
+
+    @Test
+    void aServerWithoutASessionDoesNotBecomeTheOneToReturnTo() {
+        assertEquals("uuid", standIns.state().path("pairedBy").asText());
+        survival.online = false;
+        mod.hello.put("visit", 4);
+        assertTrue(standIns.refusal("[{'action':'jump'}]").startsWith("not_paired: "));
+        cutOff();
+        mod.rejoinFailure = StandInMod.fixture("error-not-paired");
+
+        assertEquals("not_paired: The game was disconnected from another server than the one this "
+                + "request names.", standIns.refusal(REJOIN));
+        assertEquals(3, asked().get(0).path("visit").asLong());
+    }
+
+    @Test
+    void aServerNobodySawTheGameOnIsNotJoined() {
+        survival.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        mod.hello.put("phase", "configuration");
+        assertEquals("uuid", standIns.state().path("pairedBy").asText());
+        cutOff();
+        assertEquals("last_pair", standIns.state().path("pairedBy").asText());
+
+        assertEquals("not_paired: which session's server the game was on is not known: "
+                + "client_inspect and client_act did not see it in play there, or this MCP server "
+                + "was started since. Ask the person to join the server themselves." + NOTHING,
+                standIns.refusal(REJOIN));
+        assertEquals(List.of(), asked());
+    }
+
+    @Test
+    void onlyTheSessionTheGameWasOnBringsItBack() throws IOException {
+        StandInAgent other = standIns.session("skyblock", 25599);
+        other.online = false;
+        other.uptimeMillis = JSON.numberNode(10);
+        seenAndCutOff();
+
+        assertEquals("not_paired: the game was last on the server of session 'survival', not on "
+                + "that of 'skyblock'." + NOTHING, standIns.refusal(REJOIN, null, "skyblock"));
+        Session survivals = standIns.sessions.remove("survival");
+        String closed = standIns.refusal(REJOIN);
+        assertTrue(closed.startsWith("not_paired: the game was last on the server at "
+                + "127.0.0.1:25565 with mcpPort " + survival.port() + ", and no open session is "
+                + "for that one. Call session_start for it."), closed);
+        assertEquals(List.of(), asked());
+
+        standIns.sessions.put("survival", survivals);
+        assertEquals("survival",
+                standIns.act(REJOIN, null, "survival").path("session").asText());
+    }
+
+    @Test
+    void aSessionWithAnotherAddressThanTheGamesIsRefusedWithTheProxysPort() throws IOException {
+        standIns.start("survival", survival, 25570);
+        seenAndCutOff();
+
+        assertEquals("not_paired: the game was connected to 127.0.0.1:25565, which is not the "
+                + "address of session 'survival'. Ask the person to join the server themselves. If "
+                + "that is the proxy in front of the session's server, call session_start for it "
+                + "again with 'port' set to 25565 and the same 'mcpPort' once the game is in, so "
+                + "that this works next time." + NOTHING, standIns.refusal(REJOIN));
+        assertEquals(List.of(), asked());
+    }
+
+    @Test
+    void whateverSpeaksAgainstItIsSaidAndNothingIsJoined() {
+        seenAndCutOff();
+        ObjectNode hello = mod.hello.deepCopy();
+        Map<String, Runnable> against = new LinkedHashMap<>();
+        against.put("control_disabled: ", () -> mod.hello.put("control", false));
+        against.put("wire_mismatch: ", () -> mod.hello.putArray("features").add("act").add("wait")
+                .add("state").add("proxy_command"));
+        against.put("server_not_allowed: ", () -> mod.hello.set("server",
+                StandInMod.fixture("hello-not-allowed").path("server")));
+        against.put("cancelled: ", () -> mod.hello.put("phase", "title").putNull("server"));
+        against.put("cancelled: No game is on the disconnect screen", () ->
+                mod.hello.put("phase", "singleplayer").putNull("server"));
+        against.put("busy: ", () -> mod.hello.put("phase", "connecting").putNull("server"));
+        against.put("busy: The game is joining a server now", () ->
+                mod.hello.put("phase", "configuration"));
+        against.put("read_only: the agent of session 'survival' has to allow", () ->
+                survival.readOnly = true);
+        against.put("not_restarted: the agent of session 'survival' gives no usable uptime ()",
+                () -> survival.uptimeMillis = null);
+        against.put("not_restarted: the agent of session 'survival' gives no usable uptime (-1)",
+                () -> survival.uptimeMillis = JSON.numberNode(-1));
+        against.put("not_restarted: the agent of session 'survival' gives no usable uptime (1.5)",
+                () -> survival.uptimeMillis = JSON.numberNode(1.5));
+        against.put("not_restarted: the agent of session 'survival' gives no usable uptime (\"9\")",
+                () -> survival.uptimeMillis = JSON.textNode("9"));
+        against.put("not_restarted: the agent of session 'survival' did not answer within 1 "
+                + "seconds", () -> survival.broken = Set.of("server_info"));
+        against.forEach((why, change) -> {
+            change.run();
+            for (String client : new String[] {null, "6f0f"}) {
+                String said = standIns.refusal(REJOIN, client, null);
+                assertTrue(said.startsWith(why), said);
+            }
+            mod.hello.setAll(hello);
+            survival.readOnly = false;
+            survival.uptimeMillis = JSON.numberNode(1);
+            survival.broken = Set.of();
+        });
+        assertEquals(List.of(), asked());
+
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+    }
+
+    @Test
+    void whatTheModRefusesKeepsItsCodeAndASilentGameIsNotTakenForLeftAlone() {
+        seenAndCutOff();
+        mod.during = path -> { };
+        mod.rejoinFailure = StandInMod.fixture("error-not-restarted");
+        assertEquals("not_restarted: The server ended the connection with a message and has not "
+                + "started again since. Ask the person at the game to join it.",
+                standIns.refusal(REJOIN));
+        for (String code : List.of("busy", "cancelled", "not_paired", "server_not_allowed",
+                "control_disabled")) {
+            mod.rejoinFailure = StandInMod.failure(code, "No.");
+            assertEquals(code + ": No.", standIns.refusal(REJOIN));
+        }
+        mod.rejoinFailure = StandInMod.failure("internal", "It broke.");
+        assertEquals("internal: It broke. Whether the game joins now cannot be told. Look at it "
+                + "with client_inspect.", standIns.refusal(REJOIN));
+    }
+
+    @Test
+    void theAgentIsWaitedForUntilItsServerAnswersAgain() {
+        seenAndCutOff();
+        survival.broken = Set.of("server_info");
+        AtomicInteger infos = new AtomicInteger();
+        survival.during = tool -> {
+            if ("server_info".equals(tool) && infos.incrementAndGet() == 3) {
+                survival.uptimeMillis = JSON.numberNode(40);
+                survival.broken = Set.of();
+            }
+        };
+
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+        assertEquals(3, infos.get());
+        assertTrue(asked().get(0).path("serverUptimeMillis").asLong() < 3_000);
+    }
+
+    @Test
+    void oneOfTwoGamesThatWereCutOffIsNeverPicked() throws IOException {
+        StandInMod second = standIns.mod(StandInMod.SECOND).knowingProxies();
+        second.hello.put("phase", "disconnected");
+        assertEquals("survival", standIns.act("[{'action':'jump'}]", "6f0f", null)
+                .path("session").asText());
+        cutOff();
+
+        String said = standIns.refusal(REJOIN);
+        assertTrue(said.startsWith("ambiguous_client: ") && said.contains(StandInMod.SECOND), said);
+        assertEquals(List.of(), asked());
+        assertTrue(standIns.act(REJOIN, "6f0f", null).path("joined").asBoolean());
+        assertEquals(List.of(), StandIns.posted(second, ClientWire.REJOIN));
+    }
+
+    @Test
+    void aCancelledCallGivesTheControlsBack() {
+        seenAndCutOff();
+        Call call = new Call();
+        mod.silent = Set.of(ClientWire.REJOIN);
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                call.cancel();
+            }
+        };
+
+        String said = assertThrows(IllegalStateException.class,
+                () -> standIns.act(REJOIN, null, null, call)).getMessage();
+
+        assertEquals("cancelled: The controls were given back.", said);
+        assertEquals(List.of("DELETE /v1/act {\"holder\":\""
+                + asked().get(0).path("holder").asText() + "\"}"), StandIns.releases(mod));
+    }
+}

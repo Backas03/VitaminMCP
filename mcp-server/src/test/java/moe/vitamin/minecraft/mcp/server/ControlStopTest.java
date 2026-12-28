@@ -34,6 +34,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 import moe.vitamin.minecraft.mcp.testkit.ClientLink;
@@ -317,6 +318,26 @@ class ControlStopTest {
         }
         assertEquals(1, acts().size());
         assertEquals(1, releases().size());
+    }
+
+    @Test
+    void controlsThatWereHeldAsLongAsTheyMayBeAreNotTakenForStillHeld() throws Exception {
+        ClientLink link = new ClientLink();
+        open.add(link);
+        ClientLink.Client client = link.discover(Duration.ofSeconds(PATIENCE)).clients().get(0);
+        ClientActions.Plan jump = ClientActions.all(MAPPER.readTree("[" + JUMP + "]"), null);
+        AtomicLong now = new AtomicLong(-7);
+        ClientControl control = new ClientControl(link, now::get);
+        try (ClientControl.Hold held = control.open(new Call())) {
+            held.act(client, jump, 60_000);
+            now.addAndGet(TimeUnit.SECONDS.toNanos(59));
+            held.requireStillHeld();
+            now.incrementAndGet();
+            assertTrue(assertThrows(IllegalStateException.class, held::requireStillHeld)
+                    .getMessage().startsWith("cancelled: the checks after the wait took so long"));
+            held.act(client, jump, 60_000);
+            held.requireStillHeld();
+        }
     }
 
     @Test
