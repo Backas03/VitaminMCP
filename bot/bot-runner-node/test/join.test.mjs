@@ -4,7 +4,9 @@ import test from 'node:test';
 
 import mc from 'minecraft-protocol';
 
-import { answerResourcePacks, describeProgress, traceProgress } from '../src/join.mjs';
+import {
+  answerResourcePacks, describeProgress, standStillBetweenServers, traceProgress,
+} from '../src/join.mjs';
 
 /** A stand-in for the minecraft-protocol client, which is all these two functions touch. */
 function fakeBot(state = 'configuration') {
@@ -54,6 +56,26 @@ test('a pre-1.20.3 request is answered with the hash it identified itself by', (
     { result: 3, hash: 'abc123' },
     { result: 0, hash: 'abc123' },
   ]);
+});
+
+test('movement is held back while the bot is between two servers, and nothing else is', () => {
+  const bot = fakeBot('play');
+  standStillBetweenServers(bot);
+  const send = (...names) => {
+    bot._client.written.length = 0;
+    names.forEach((name) => bot._client.write(name, { name }));
+    return bot._client.written.map((written) => written.name);
+  };
+  const movement = ['position', 'position_look', 'look', 'flying', 'player_input', 'entity_action'];
+
+  assert.deepEqual(send(...movement, 'chat'), [...movement, 'chat']);
+  bot._client.state = 'configuration';
+  assert.deepEqual(send(...movement, 'settings', 'resource_pack_receive', 'finish_configuration'), [
+    'settings', 'resource_pack_receive', 'finish_configuration',
+  ]);
+  bot._client.state = 'play';
+  assert.deepEqual(send('position'), ['position']);
+  assert.deepEqual(bot._client.written[0].params, { name: 'position' });
 });
 
 test('several packs are each answered', () => {

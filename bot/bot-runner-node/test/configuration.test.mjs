@@ -11,7 +11,7 @@ import test from 'node:test';
 import mc from 'minecraft-protocol';
 import mineflayer from 'mineflayer';
 
-import { answerResourcePacks } from '../src/join.mjs';
+import { answerResourcePacks, standStillBetweenServers } from '../src/join.mjs';
 
 const VERSION = '1.21.8';
 const PACK = '11112222-3333-4444-5555-666677778888';
@@ -105,6 +105,67 @@ test('a pack pushed during configuration no longer strands the bot there', async
       { uuid: PACK, result: 3, state: 'configuration' },
       { uuid: PACK, result: 0, state: 'configuration' },
     ]);
+  } finally {
+    bot.end();
+    server.close();
+  }
+});
+
+function proxyThatChangesTheServer() {
+  const server = mc.createServer({
+    'online-mode': false, version: VERSION, port: 0, keepAlive: false,
+  });
+  server.failures = [];
+  server.arrivals = 0;
+
+  server.on('playerJoin', (client) => {
+    client.once('configuration_acknowledged', () => {
+      client.state = mc.states.CONFIGURATION;
+      const reader = client.deserializer;
+      const read = reader.parsePacketBuffer.bind(reader);
+      reader.parsePacketBuffer = (buffer) => {
+        try {
+          return read(buffer);
+        } catch (failure) {
+          server.failures.push(`${buffer.toString('hex')}: ${failure.message}`);
+          throw failure;
+        }
+      };
+      client.once('finish_configuration', () => {
+        client.state = mc.states.PLAY;
+        server.arrivals += 1;
+      });
+    });
+    server.change = () => client.write('start_configuration', {});
+    server.arrive = () => client.write('finish_configuration', {});
+  });
+
+  return server;
+}
+
+test('a bot that moves while a proxy changes its server stays connected', async () => {
+  const server = proxyThatChangesTheServer();
+  const port = await listening(server);
+  const bot = connect(port);
+  standStillBetweenServers(bot);
+  const step = () => bot._client.write('position', {
+    x: 1, y: 64, z: 1, onGround: true, flags: { onGround: true, hasHorizontalCollision: undefined },
+  });
+
+  try {
+    assert.ok(await until(() => server.change && bot._client.state === 'play', 20_000), 'never joined');
+    step();
+    server.change();
+    assert.ok(await until(() => bot._client.state === 'configuration', 5_000), 'never left the server');
+    step();
+    await until(() => server.failures.length > 0, 500);
+    server.arrive();
+
+    assert.ok(
+      await until(() => server.arrivals === 1 && bot._client.state === 'play', 5_000),
+      `never arrived; server saw ${JSON.stringify(server.failures)}`,
+    );
+    assert.deepEqual(server.failures, []);
   } finally {
     bot.end();
     server.close();

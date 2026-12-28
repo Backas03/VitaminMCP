@@ -9,7 +9,9 @@ import { stopAllViews, stopView as stopBotView, view as startView } from './view
 
 import { collect, forget } from './clientview.mjs';
 import { addressField, identity } from './identity.mjs';
-import { answerResourcePacks, describeProgress, traceProgress } from './join.mjs';
+import {
+  answerResourcePacks, describeProgress, standStillBetweenServers, traceProgress,
+} from './join.mjs';
 
 const { Authflow } = prismarineAuth;
 
@@ -101,6 +103,7 @@ export class BotRegistry {
     // succeeds, and a request that arrives before its listener does is a connection that
     // hangs in configuration until the timeout below gives up on it.
     answerResourcePacks(bot);
+    standStillBetweenServers(bot);
     const progress = traceProgress(bot);
 
     // Before waiting to join, not after: messages are events, and a plugin that greets or refuses

@@ -51,6 +51,22 @@ export function answerResourcePacks(bot) {
   client.on('resource_pack_send', answer);
 }
 
+const MOVEMENT = new Set([
+  'position', 'position_look', 'look', 'flying', 'player_input', 'entity_action',
+]);
+
+export function standStillBetweenServers(bot) {
+  const client = bot._client;
+  const write = client.write;
+
+  client.write = function writeUnlessBetweenServers(name, params) {
+    if (client.state === 'configuration' && MOVEMENT.has(name)) {
+      return undefined;
+    }
+    return write.call(client, name, params);
+  };
+}
+
 /** One response, built from whatever identified the request, since that differs by version. */
 function send(client, request, result) {
   const response = { result };
