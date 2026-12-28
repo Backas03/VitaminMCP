@@ -62,6 +62,20 @@ class WindowRunTest {
     }
 
     @Test
+    void passesWhenTheGameDrawsTooSlowlyToSettleInALargeSize() throws IOException {
+        WindowRun run = check(client -> client.framesOfALargePictureThatNeverSettles = 9);
+        assertTrue(run.passed(), run.report().toString());
+        assertEquals("9 frames in 8000 millis", run.report().get("3840x2160-gui6 unsettled"));
+        assertFalse(run.report().containsKey("640x360-gui1 unsettled"));
+    }
+
+    @Test
+    void failsWhenALargeSizeNeverSettlesThoughTheGameDrawsFastEnough() throws IOException {
+        fails("3840x2160 at GUI scale 6: settled is false, waiting for [frames]",
+                client -> client.framesOfALargePictureThatNeverSettles = 100);
+    }
+
+    @Test
     void failsWithoutABorderOrWithOneThatDoesNotTellControlApart() throws IOException {
         fails("in control has a strength of", client -> client.glowInControl = 0);
         fails("in control has a strength of", client -> client.glowInControl = client.glowAfterALook);

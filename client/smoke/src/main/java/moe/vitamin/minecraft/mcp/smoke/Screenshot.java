@@ -15,7 +15,11 @@ record Screenshot(
         Long visit,
         String screen,
         boolean focused,
-        Integer guiScale) {
+        Integer guiScale,
+        long framesDrawn,
+        long waitedMillis) {
+
+    private static final long SLOW_FRAME_MILLIS = 250;
 
     static Screenshot of(Map<String, Object> reply) {
         if (!(reply.get("png") instanceof String png)) {
@@ -32,7 +36,14 @@ record Screenshot(
                 reply.get("visit") instanceof Number visit ? visit.longValue() : null,
                 (String) reply.get("screen"),
                 Boolean.TRUE.equals(reply.get("focused")),
-                reply.get("guiScale") instanceof Number scale ? scale.intValue() : null);
+                reply.get("guiScale") instanceof Number scale ? scale.intValue() : null,
+                reply.get("framesDrawn") instanceof Number frames ? frames.longValue() : 0,
+                reply.get("waitedMillis") instanceof Number waited ? waited.longValue() : 0);
+    }
+
+    boolean drawnTooSlowlyToSettle() {
+        return synced && !settled && waitingFor.equals(List.of("frames"))
+                && framesDrawn > 0 && waitedMillis / framesDrawn >= SLOW_FRAME_MILLIS;
     }
 
     List<String> unready() {
