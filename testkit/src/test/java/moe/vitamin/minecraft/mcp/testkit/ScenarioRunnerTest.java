@@ -274,22 +274,6 @@ class ScenarioRunnerTest {
         }
     }
 
-    @Test
-    void anOlderPluginThatRepeatsTheLimitDoesNotChangeWhatAFailedWaitSays() {
-        Map<String, String> said = Map.of(
-                "player_online {name=Backas}", "player_online {name=Backas}",
-                "player_online {name=Backas, recentLimit=40}", "player_online {name=Backas}",
-                "player_online {recentLimit=40, name=Backas}", "player_online {name=Backas}",
-                "inventory_open {recentLimit=40}", "inventory_open");
-
-        said.forEach((condition, expected) -> {
-            waited = arguments -> timedOut(condition, 40);
-
-            assertEquals("timed out waiting for " + expected, runner(new RecordingClient(), false)
-                    .run("[{\"action\":\"wait_for\"}]").failure().detail());
-        });
-    }
-
     private static ObjectNode timedOut(String condition, int recent) {
         ObjectNode answer = MAPPER.createObjectNode()
                 .put("matched", false).put("condition", condition);

@@ -30,9 +30,6 @@ public final class ScenarioRunner {
 
     private static final int EVIDENCE_LIMIT = 40;
 
-    private static final String LIMIT_REPEATED_BY_OLDER_PLUGINS = "recentLimit=" + EVIDENCE_LIMIT
-            + ", |, recentLimit=" + EVIDENCE_LIMIT + "| \\{recentLimit=" + EVIDENCE_LIMIT + "}";
-
     public static final String READ_ONLY = "Bot actions are unavailable: this agent is running "
             + "read-only. Only the person who runs the server can let players or scenarios change "
             + "it, with 'read-only: false' in the plugin's config.yml and a restart: ask them, "
@@ -365,8 +362,7 @@ public final class ScenarioRunner {
                         ? ScenarioResult.StepResult.ok(index, action,
                                 "matched after " + result.path("ticksObserved").asInt() + " ticks")
                         : ScenarioResult.StepResult.failed(index, action,
-                                "timed out waiting for " + result.path("condition").asText()
-                                        .replaceFirst(LIMIT_REPEATED_BY_OLDER_PLUGINS, ""),
+                                "timed out waiting for " + result.path("condition").asText(),
                                 "events=" + result.path("recentEvents")
                                         + " logs=" + result.path("recentLogs"));
             }
