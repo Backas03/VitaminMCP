@@ -67,6 +67,13 @@ export function standStillBetweenServers(bot) {
   };
 }
 
+export function requireNotBetweenServers(bot, name) {
+  if (bot._client?.state === 'configuration') {
+    throw new Error(`Bot ${name} is changing servers, so nothing was sent. Behind a proxy, wait for `
+      + 'player_online on the session of the server it goes to, and act then.');
+  }
+}
+
 /** One response, built from whatever identified the request, since that differs by version. */
 function send(client, request, result) {
   const response = { result };

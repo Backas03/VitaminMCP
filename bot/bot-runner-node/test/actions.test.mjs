@@ -6,6 +6,7 @@ import minecraftData from 'minecraft-data';
 import { Vec3 } from 'vec3';
 
 import { Dispatch } from '../src/dispatch.mjs';
+import { moveTo } from '../src/movement.mjs';
 
 function chatBot() {
   const sent = [];
@@ -31,6 +32,19 @@ test('commands use the library signing and acknowledgement state', async () => {
   assert.equal(await dispatch.handle('command\tTester1\tsay hello'), 'ok\tcommand');
   assert.equal(await dispatch.handle('command\tTester1\t/say again'), 'ok\tcommand');
   assert.deepEqual(sent, ['/say hello', '/say again']);
+});
+
+test('nothing is sent, and nothing is called done, while the bot is between two servers', async () => {
+  const { bot, timeline } = fakeBot();
+  const dispatch = new Dispatch({ require: () => bot, move: (...step) => moveTo(bot, ...step) });
+  bot._client.state = 'configuration';
+  bot.chat = (message) => timeline.push(message);
+  bot.clearControlStates = () => {};
+
+  for (const line of ['command\tTester1\tshop', 'chat\tTester1\thi', 'move\tTester1\t1\t64\t1\tteleport\t1000']) {
+    assert.match(await dispatch.handle(line), /^err\t\w+\tBot Tester1 is changing servers, so nothing was sent\./, line);
+  }
+  assert.deepEqual(timeline, []);
 });
 
 test('chat refuses a slash command instead of executing it', async () => {

@@ -1,3 +1,4 @@
+import { requireNotBetweenServers } from './join.mjs';
 import { javaDouble } from './protocol.mjs';
 import { plainText } from './text.mjs';
 import { Vec3 } from 'vec3';
@@ -42,6 +43,7 @@ function requireInWorld(bot, name) {
   if (!bot.entity || !bot._client?.socket?.writable) {
     throw new Error(`Bot ${name} is not in the world`);
   }
+  requireNotBetweenServers(bot, name);
 }
 
 /** How long the server gets to confirm a dig before it counts as never having arrived. */

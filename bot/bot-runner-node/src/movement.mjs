@@ -1,5 +1,7 @@
 import pathfinderPackage from 'mineflayer-pathfinder';
 
+import { requireNotBetweenServers } from './join.mjs';
+
 const { pathfinder, Movements, goals } = pathfinderPackage;
 
 /** A movement command is allowed to spend this long walking unless it says otherwise. */
@@ -194,6 +196,7 @@ function requireInWorld(bot, name) {
   if (!bot.entity || !bot._client?.socket?.writable) {
     throw new Error(`Bot ${name} is not in the world`);
   }
+  requireNotBetweenServers(bot, name);
 }
 
 function requireCoordinate(value, label) {
