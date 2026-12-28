@@ -30,8 +30,8 @@ public record ModConfig(AllowedServers allowedServers, boolean control, List<Str
             %s=%s
             # Add the line %s=true to let VitaminMCP press keys, click, type and turn the player there.
             # Press Esc in the game to stop it.
-            # Behind a proxy these are the only commands it may send while it cannot tell which server you
-            # are on, separated by commas, as in: server survival, server lobby
+            # Commands it may send on every server above, also when it cannot tell which one behind a proxy you
+            # are on, as in: server survival, server lobby. A comma always ends a command.
             %s=
             """.formatted(ALLOWED_SERVERS, AllowedServers.DEFAULT, CONTROL, PROXY_COMMANDS);
 
