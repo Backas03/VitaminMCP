@@ -328,7 +328,7 @@ screen, so use it for what only a real client shows, and a bot for everything el
 - `width` with `height`, and `guiScale`, draw this one picture at another resolution. Use them to check a
   pack, HUD or menu at the sizes players have, such as 1920x1080 and 2560x1440 with `guiScale` 0 (Auto),
   2 and 3, and 854x480. The user's window keeps its size, but it stands still while the picture is drawn,
-  and their clicks in an open window do nothing until then. If they are playing, ask before you take
+  and their clicks in an open window do nothing until it is done. If they are playing, ask before you take
   several. `click_at` and `scroll` refuse a place in such a picture: take a normal one for them
 - `what="state"` reads the open menu with items and tooltips, the boss bars, action bar, title and
   sidebar as text. It is cheaper and more exact than reading them off a picture

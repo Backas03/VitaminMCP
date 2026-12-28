@@ -402,7 +402,7 @@ off, and a recording or stream of the window shows it.
 The agent can also take a picture at another resolution. Your window keeps its size but stands still
 while that picture is drawn, usually for a moment. It takes about 5 seconds if the screen keeps changing,
 and longer on a computer that draws very slowly. Your clicks in an open window do nothing until it is
-over.
+over, and in an inventory or chest neither do your keys, except Esc and typing in a text field.
 
 **The pause menu no longer opens by itself when you switch to another window**, for as long as the game
 is on an allowed server. Otherwise the menu would be in the picture. Esc still opens it, and your game

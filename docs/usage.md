@@ -817,10 +817,10 @@ The answer carries the image, at most 1280 pixels on its long side, and these fi
   counted in `shown.slotsWithoutNumber`, and `shown.note` says what to do.
 - **`width` and `height` draw the picture at another resolution**, to see how a pack, HUD or menu
   looks there. From 320x240 up to as many pixels as 3840x2160 has, in any shape, with no side over
-  7680. `guiScale` draws it with another GUI Scale, where `0` is Auto. The game takes the largest scale
-  that fits when the one asked for is too large. All of it is for this one picture.
-- The window keeps its size and shows its last picture until that is over: usually a moment, and up to 5
-  seconds when the screen keeps changing. Until then, clicks and scrolling in an open window do nothing.
+  7680. `guiScale`, from 0 to 24, draws it with another GUI Scale, where `0` is Auto. The game takes the
+  largest scale that fits when the one asked for is too large. All of it is for this one picture.
+- The window keeps its size and shows its last picture until that is over: usually a moment, about 5
+  seconds when the screen keeps changing, and longer on a computer that draws very slowly. Until then, clicks and scrolling in an open window do nothing.
   Neither do keys in a menu with slots, except Esc and typing in a text field. With no window open, the
   person's keys and mouse work as always. None of this needs `control=true`.
 - To the open screen, that is a resize of the window and back. The game's usual screens keep what is
