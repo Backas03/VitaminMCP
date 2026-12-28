@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import moe.vitamin.minecraft.mcp.client.access.Visit.Access;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,6 +70,35 @@ class ServerAccessTest {
             assertEquals(Access.RELAYED, visit.access(), pair[0] + " " + pair[1]);
         }
         assertEquals(List.of(), lookups);
+    }
+
+    @Test
+    void permitsAServerOnlyWhileTheListIsTheOneItWasLookedUpIn() throws IOException {
+        write("allowed-servers=localhost:25565,dev.example.com\n");
+        ServerAccess access = access(Runnable::run);
+        BooleanSupplier here = access.permission(HERE);
+        BooleanSupplier named = access.permission(ELSEWHERE);
+        assertTrue(here.getAsBoolean());
+        assertTrue(named.getAsBoolean());
+        assertFalse(access.permission(server("127.0.0.1", 25566)).getAsBoolean());
+        assertFalse(access.permission(server("192.0.2.8", 25565)).getAsBoolean());
+
+        write("allowed-servers=localhost:25565,dev.example.com\ncontrol=true\n");
+        assertFalse(access.control());
+        access.reread();
+        assertTrue(access.control());
+        assertTrue(here.getAsBoolean());
+
+        write("allowed-servers=localhost:25565\n");
+        access.reread();
+        assertFalse(here.getAsBoolean());
+        assertFalse(named.getAsBoolean());
+        assertTrue(access.permission(HERE).getAsBoolean());
+        assertFalse(access.permission(ELSEWHERE).getAsBoolean());
+
+        write("allowed-servers=localhost\ncontrol=maybe\n");
+        access.reread();
+        assertFalse(access.permission(HERE).getAsBoolean());
     }
 
     @Test

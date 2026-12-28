@@ -316,7 +316,17 @@ class LaunchedGameTest {
         tool = new FakeTool(Files.createDirectory(folder.resolve("without")), false);
         LaunchedGame seen = tool.launch();
         Files.writeString(tool.config, "allowed-servers=localhost\ncontrol=true\n");
-        assertEquals(new ModConfig(ModConfig.load(tool.config).allowedServers(), false), seen.config(tool.config));
+        assertEquals(new ModConfig(ModConfig.load(tool.config).allowedServers(), false, List.of()),
+                seen.config(tool.config));
+    }
+
+    @Test
+    void takesNoCommandForAProxyFromTheFile() throws Exception {
+        LaunchedGame game = tool.launch();
+        Files.writeString(tool.config, "allowed-servers=localhost\ncontrol=true\nproxy-commands=server survival\n");
+        assertEquals(List.of("server survival"), ModConfig.load(tool.config).proxyCommands());
+        assertEquals(new ModConfig(ModConfig.load(tool.config).allowedServers(), true, List.of()),
+                game.config(tool.config));
     }
 
     @Test

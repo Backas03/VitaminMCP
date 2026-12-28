@@ -86,9 +86,9 @@ class MixinsApplyTest {
                 "dropForeignButton", "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
                 "keepTheLook", "keepTheName", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
                 "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "guiScaleAskedFor",
-                "heldByControl", "joinOfTheTicket", "markTitle", "opened", "openNothingOutside",
+                "heldByControl", "joinOfTheTicket", "kicked", "markTitle", "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
-                "serverOfTheTicket", "staysActive", "takeOwnPong", "tick"));
+                "serverOfTheRejoin", "serverOfTheTicket", "staysActive", "takeOwnPong", "tick"));
         if (GameVersion.atLeast("1.21.3")) {
             expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
         }
@@ -131,6 +131,7 @@ class MixinsApplyTest {
         assertTrue(implementsInvoker(
                 Class.forName(CreativeModeInventoryScreen.class.getName() + "$SlotWrapper"), "CreativeSlotAccessor"));
         assertTrue(implementsInvoker(DisconnectedScreen.class, "DisconnectedScreenAccessor"));
+        assertTrue(implementsInvoker(ConnectScreen.class, "ConnectScreenAccessor"));
         assertTrue(implementsInvoker(BossHealthOverlay.class, "BossBarsAccessor"));
         assertTrue(implementsInvoker(Gui.class, "HudAccessor"));
     }

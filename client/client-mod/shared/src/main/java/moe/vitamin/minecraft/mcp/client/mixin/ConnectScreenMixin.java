@@ -25,7 +25,7 @@ abstract class ConnectScreenMixin {
             CallbackInfo callback) {
         ClientControl control = ClientControl.active();
         if (control != null) {
-            control.connecting(address.getHost(), address.getPort());
+            control.connecting((ConnectScreen) (Object) this, address, server);
         }
     }
 }

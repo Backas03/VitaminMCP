@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.client.game;
 
+import com.mojang.blaze3d.platform.Window;
 import moe.vitamin.minecraft.mcp.client.capture.Sighting;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
@@ -29,7 +30,12 @@ public final class StateReader {
                 state.inWorld() ? player(minecraft.player) : null,
                 ScreenReader.read(minecraft),
                 state.inWorld() ? HudReader.read(minecraft) : null,
-                null);
+                window(minecraft.getWindow()));
+    }
+
+    private static ClientState.Window window(Window window) {
+        return new ClientState.Window(window.getWidth(), window.getHeight(), DrawnView.guiScale(),
+                window.getGuiScaledWidth(), window.getGuiScaledHeight());
     }
 
     private static ClientState.Player player(LocalPlayer player) {

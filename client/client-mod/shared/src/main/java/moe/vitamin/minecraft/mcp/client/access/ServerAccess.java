@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,7 +35,7 @@ public final class ServerAccess {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final int NAMES_MILLIS = 500;
-    private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false);
+    private static final ModConfig UNREADABLE = new ModConfig(AllowedServers.NONE, false, List.of());
 
     private final Object reading = new Object();
     private final Path file;
@@ -66,6 +67,10 @@ public final class ServerAccess {
         return config.control();
     }
 
+    public List<String> proxyCommands() {
+        return config.proxyCommands();
+    }
+
     public synchronized Visit enter(InetSocketAddress dialed, InetSocketAddress remote) {
         if (current != null && current.access() != Visit.Access.RELAYED) {
             left.addLast(current);
@@ -78,7 +83,13 @@ public final class ServerAccess {
         return current;
     }
 
-    public void refresh() {
+    public BooleanSupplier permission(InetSocketAddress server) {
+        AllowedServers servers = config.allowedServers();
+        boolean allowed = servers.allows(server, names);
+        return () -> allowed && config.allowedServers().equals(servers);
+    }
+
+    public void reread() {
         synchronized (reading) {
             Stamp now = stamp();
             if (!Objects.equals(now, stamp)) {
@@ -87,6 +98,10 @@ public final class ServerAccess {
                 retryUnknownNames();
             }
         }
+    }
+
+    public void refresh() {
+        reread();
         try {
             lookup.get(NAMES_MILLIS, TimeUnit.MILLISECONDS);
         } catch (TimeoutException slow) {

@@ -110,7 +110,8 @@ class ClientControlTest {
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
                 handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait",
-                "act", "act_joining", "resize"), ClientPhase.TITLE.wire(), 0, null, null, false), hello);
+                "act", "act_joining", "resize", "proxy_command", "rejoin"), ClientPhase.TITLE.wire(), 0, null, null,
+                false), hello);
 
         for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},
                 {"GET", ClientWire.DIAGNOSTICS, ""}, {"POST", ClientWire.WAIT, "{\"condition\":\"pack_loaded\"}"},
@@ -251,6 +252,63 @@ class ClientControlTest {
         } finally {
             Files.writeString(config, kept);
         }
+    }
+
+    @Test
+    void sendsOnlyTheCommandsThatAreListedNow(@TempDir Path folder) throws Exception {
+        Path config = FabricLoader.getInstance().getConfigDir().resolve(ModConfig.FILE_NAME);
+        String kept = Files.exists(config) ? Files.readString(config) : null;
+        List<ClientHandshake> before = ClientHandshake.readAll();
+        ClientControl.start(false);
+        List<ClientHandshake> added = new ArrayList<>(ClientHandshake.readAll());
+        added.removeAll(before);
+        ClientControl control = ClientControl.active();
+        standOnAnAllowedServer(control, folder.resolve("servers"));
+        Place now = (Place) hidden(control, "place").get(control);
+        ActRequest wanted = new ActRequest(ENDED, 0, 2, false, null, null,
+                List.of(new ActStep.ProxyCommand("/server survival")));
+        try {
+            Files.writeString(config, "allowed-servers=localhost\ncontrol=true\n");
+            HttpResponse<String> none = send(added.getFirst(), "POST", ClientWire.ACT, command("server survival", 2));
+            assertEquals(403, none.statusCode());
+            JsonObject refused = JSON.fromJson(none.body(), JsonObject.class);
+            assertEquals("command_not_listed", refused.get("error").getAsString());
+            assertEquals("This command is not in proxy-commands. Only the person at the game may add it, in "
+                    + config.toAbsolutePath().normalize() + ". Listed: none.", refused.get("message").getAsString());
+
+            Files.writeString(config, "allowed-servers=localhost\ncontrol=true\n"
+                    + "proxy-commands=/server survival,server lobby\n");
+            for (String other : List.of("server skyblock", "Server survival", "server survival now", "server")) {
+                String body = send(added.getFirst(), "POST", ClientWire.ACT, command(other, 2)).body();
+                assertTrue(body.contains("command_not_listed"), body);
+                assertTrue(body.contains("Listed: server survival, server lobby."), body);
+            }
+            assertNull(control.barred(now, wanted));
+            assertNull(control.interruption(now, wanted));
+            String moved = send(added.getFirst(), "POST", ClientWire.ACT, command("server survival", 1)).body();
+            assertTrue(moved.contains("cancelled"), moved);
+
+            Files.writeString(config, "allowed-servers=localhost\ncontrol=true\nproxy-commands=server lobby\n");
+            send(added.getFirst(), "GET", ClientWire.HELLO, "");
+            assertEquals("command_not_listed", control.interruption(now, wanted).code());
+            Files.writeString(config, "allowed-servers=localhost\nproxy-commands=server survival\n");
+            send(added.getFirst(), "GET", ClientWire.HELLO, "");
+            assertEquals("control_disabled", control.interruption(now, wanted).code());
+            Files.writeString(config, "allowed-servers=localhost\ncontrol=true\nproxy-commands=server survival,\n");
+            send(added.getFirst(), "GET", ClientWire.HELLO, "");
+            assertEquals("control_disabled", control.interruption(now, wanted).code());
+        } finally {
+            if (kept == null) {
+                Files.deleteIfExists(config);
+            } else {
+                Files.writeString(config, kept);
+            }
+        }
+    }
+
+    private static String command(String command, long visit) {
+        return "{\"holder\":\"" + ENDED + "\",\"visit\":" + visit
+                + ",\"steps\":[{\"type\":\"proxy_command\",\"command\":\"" + command + "\"}]}";
     }
 
     @Test

@@ -78,6 +78,14 @@ class StateReaderTest {
         assertEquals(true, state.hud().truncated());
     }
 
+    @Test
+    void saysHowLargeTheGameDrawsNow() throws ReflectiveOperationException {
+        GameObjects.set(gui, "overlayMessageString", Component.literal("a"));
+        fake.window(1366, 768, 2732, 1536, 456, 256);
+        GameObjects.set(fake.game.getWindow(), "guiScale", 6);
+        assertEquals(new ClientState.Window(2732, 1536, 6, 456, 256), read().window());
+    }
+
     private void assertTruncated(boolean hud, boolean screen, String actionBar, int slots)
             throws ReflectiveOperationException {
         GameObjects.set(gui, "overlayMessageString", Component.literal(actionBar));

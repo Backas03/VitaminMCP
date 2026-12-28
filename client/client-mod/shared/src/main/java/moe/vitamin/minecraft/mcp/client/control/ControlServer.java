@@ -174,10 +174,11 @@ public final class ControlServer {
                 game.release(ActBody.release(body(exchange)));
                 yield new JsonObject();
             }
+            case "POST " + ClientWire.REJOIN -> game.rejoin(RejoinBody.parse(body(exchange)));
             default -> throw new Refusal(ClientError.NOT_FOUND, "There is no " + route + ". This mod answers GET "
                     + ClientWire.HELLO + ", POST " + ClientWire.SCREENSHOT + ", GET " + ClientWire.STATE + ", GET "
-                    + ClientWire.DIAGNOSTICS + ", POST " + ClientWire.WAIT + ", " + ACT + " and DELETE " + ClientWire.ACT
-                    + ".");
+                    + ClientWire.DIAGNOSTICS + ", POST " + ClientWire.WAIT + ", " + ACT + ", " + RELEASE + " and POST "
+                    + ClientWire.REJOIN + ".");
         };
     }
 

@@ -60,8 +60,9 @@ class GameHandsTest {
     private static final String LEFT = "key.mouse.left";
 
     private final List<Integer> letGo = new ArrayList<>();
+    private final List<String> sent = new ArrayList<>();
     private final AtomicLong nanos = new AtomicLong();
-    private final GameHands hands = new GameHands(button -> false, letGo::add, nanos::get);
+    private final GameHands hands = new GameHands(button -> false, letGo::add, nanos::get, sent::add);
     private FakeMinecraft fake;
 
     @BeforeAll
@@ -98,6 +99,14 @@ class GameHandsTest {
         }
         assertEquals("key.keyboard.left.shift", hands.modifier("shift"));
         assertTrue(hands.modifier("control").matches("key\\.keyboard\\.left\\.(control|win)"));
+    }
+
+    @Test
+    void sendsACommandWithoutTheScreenThatIsOpen() throws ReflectiveOperationException {
+        fake.play();
+        fake.show(PauseScreen.class, "Menu");
+        hands.command("server survival");
+        assertEquals(List.of("server survival"), sent);
     }
 
     @Test
@@ -412,7 +421,7 @@ class GameHandsTest {
             GameObjects.set(fake.game, "framerateLimitTracker", GameObjects.withoutConstructor(
                     Class.forName("com.mojang.blaze3d.platform.FramerateLimitTracker")));
         }
-        GameHands grabbing = new GameHands(button -> button == 1, letGo::add, nanos::get);
+        GameHands grabbing = new GameHands(button -> button == 1, letGo::add, nanos::get, sent::add);
         grabbing.take("a");
         assertEquals(List.of(1), letGo);
         assertFalse(grabbing.dispatching());

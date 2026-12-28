@@ -10,6 +10,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
@@ -32,6 +34,8 @@ public interface GameControl {
     ActResult act(ActRequest request);
 
     void release(ActRelease request);
+
+    RejoinReply rejoin(RejoinRequest request);
 
     GameState state();
 

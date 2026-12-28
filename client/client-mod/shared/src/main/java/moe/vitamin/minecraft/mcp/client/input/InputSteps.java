@@ -64,8 +64,7 @@ final class InputSteps {
             case ActStep.Look look -> new Look(look);
             case ActStep.LookBlock look -> new Look(look);
             case ActStep.LookEntity look -> new Look(look);
-            case ActStep.ProxyCommand command ->
-                    throw Refusal.badRequest("There is no step \"" + command.type() + "\".");
+            case ActStep.ProxyCommand command -> new Command(command);
         };
     }
 
@@ -363,6 +362,21 @@ final class InputSteps {
                         + "too short or refuse some characters.");
             }
             verified = true;
+            return true;
+        }
+    }
+
+    private final class Command extends Action {
+        private final ActStep.ProxyCommand step;
+
+        private Command(ActStep.ProxyCommand step) {
+            super(step);
+            this.step = step;
+        }
+
+        @Override
+        boolean advance() {
+            hands.command(step.command());
             return true;
         }
     }

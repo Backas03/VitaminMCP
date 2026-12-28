@@ -3,6 +3,7 @@ package moe.vitamin.minecraft.mcp.client.game;
 import com.mojang.blaze3d.platform.Window;
 import java.net.URI;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
 import java.util.function.LongSupplier;
@@ -46,6 +47,7 @@ public final class GameHands implements Hands {
     private final IntPredicate humanHolds;
     private final IntConsumer heldByHuman;
     private final LongSupplier nanos;
+    private final Consumer<String> commands;
 
     private volatile boolean taken;
     private volatile String opening;
@@ -62,10 +64,12 @@ public final class GameHands implements Hands {
     private BlockPos watched;
     private boolean brokeWatched;
 
-    public GameHands(IntPredicate humanHolds, IntConsumer heldByHuman, LongSupplier nanos) {
+    public GameHands(
+            IntPredicate humanHolds, IntConsumer heldByHuman, LongSupplier nanos, Consumer<String> commands) {
         this.humanHolds = humanHolds;
         this.heldByHuman = heldByHuman;
         this.nanos = nanos;
+        this.commands = commands;
     }
 
     public static boolean heldInWindow(int button) {
@@ -204,6 +208,11 @@ public final class GameHands implements Hands {
     @Override
     public void scroll(double amount) {
         input.scroll(amount);
+    }
+
+    @Override
+    public void command(String command) {
+        commands.accept(command);
     }
 
     @Override

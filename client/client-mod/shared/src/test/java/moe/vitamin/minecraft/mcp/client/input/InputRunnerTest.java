@@ -55,6 +55,48 @@ class InputRunnerTest {
     }
 
     @Test
+    void aHoldKeepsOthersOutAndPressesNothing() {
+        InputRunner.Hold hold = runner.hold(HOLDER, 10_000, nanos.get() + TimeUnit.SECONDS.toNanos(20));
+        assertTrue(runner.held());
+        assertTrue(runner.running());
+        assertNull(hold.stopped());
+        ticks(3);
+        assertThrows(Refusal.class, () -> submit(HOLDER, 0, down(W)));
+        assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W)));
+        assertThrows(Refusal.class, () -> runner.hold(OTHER, 0, nanos.get()));
+        CompletableFuture<?> released = runner.release(OTHER);
+        assertTrue(released.isDone());
+        assertNull(hold.stopped());
+        hold.end();
+        assertTrue(runner.held());
+        assertFalse(runner.running());
+        assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W)));
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(10));
+        assertFalse(runner.held());
+        assertEquals(List.of(), hands.events);
+        assertFalse(hands.taken);
+    }
+
+    @Test
+    void escAndAReleaseReachAHold() {
+        InputRunner.Hold released = runner.hold(HOLDER, 10_000, nanos.get() + TimeUnit.SECONDS.toNanos(20));
+        CompletableFuture<?> over = runner.release(HOLDER);
+        assertEquals("cancelled", released.stopped().code());
+        assertFalse(over.isDone());
+        released.end();
+        assertTrue(over.isDone());
+        assertFalse(runner.held());
+
+        InputRunner.Hold stopped = runner.hold(OTHER, 0, nanos.get() + TimeUnit.SECONDS.toNanos(20));
+        AtomicInteger told = new AtomicInteger();
+        assertTrue(runner.escape(told::incrementAndGet));
+        assertEquals(1, told.get());
+        assertTrue(stopped.stopped().getMessage().contains("pressed Esc"), stopped.stopped().getMessage());
+        stopped.end();
+        assertThrows(Refusal.class, () -> runner.hold(HOLDER, 0, nanos.get()));
+    }
+
+    @Test
     void isRunningFromTheRequestToTheLastStepAndNotWhileItOnlyHolds() {
         assertFalse(runner.running());
         CompletableFuture<RunReport> result = start(down(W), new ActStep.Wait(3), up(W));
@@ -98,10 +140,40 @@ class InputRunnerTest {
     }
 
     @Test
-    void refusesAProxyCommandWithoutTouchingTheGame() {
-        assertEquals("bad_request", refusal(run(new ActStep.ProxyCommand("server survival"))).code());
-        assertEquals(List.of(), hands.pressed());
-        assertFalse(hands.taken);
+    void sendsAProxyCommandOnceAndTypesNothing() {
+        hands.field = new FakeHands.Field("");
+        hands.screen = "chat";
+        hands.overlay = true;
+        CompletableFuture<RunReport> result = submit(HOLDER, 0, new ActStep.ProxyCommand("/server survival"));
+        ticks(5);
+        assertEquals(List.of("send /server survival", "give back"), hands.events);
+        assertEquals("", hands.field.value);
+        assertEquals(new ActStepResult("proxy_command", null, null, null, null, null), done(result).results().getFirst());
+        assertEquals(1, done(result).results().size());
+    }
+
+    @Test
+    void doesNotSendAProxyCommandThatIsRefusedOnTheTickItWouldBeSent() {
+        CompletableFuture<RunReport> result = start(new ActStep.ProxyCommand("server survival"));
+        guard = new Refusal(ClientError.COMMAND_NOT_LISTED, "no longer listed");
+        ticks(3);
+        assertEquals("command_not_listed", refusal(result).code());
+        assertEquals(List.of("give back"), hands.events);
+    }
+
+    @Test
+    void doesNotSendAProxyCommandAfterEscOrALateRelease() {
+        CompletableFuture<RunReport> stopped = start(new ActStep.ProxyCommand("server survival"));
+        assertTrue(runner.escape(() -> { }));
+        ticks(3);
+        assertEquals("cancelled", refusal(stopped).code());
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
+        CompletableFuture<RunReport> released = submit(OTHER, 0, new ActStep.ProxyCommand("server survival"));
+        runner.tick();
+        runner.release(OTHER);
+        ticks(3);
+        assertEquals("cancelled", refusal(released).code());
+        assertEquals(List.of("give back", "give back"), hands.events);
     }
 
     @Test

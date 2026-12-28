@@ -140,7 +140,7 @@ class LaunchedJoinTest {
         }
     }
 
-    private static ServerNameResolver names(List<String> asked) throws ReflectiveOperationException {
+    static ServerNameResolver names(List<String> asked) throws ReflectiveOperationException {
         Constructor<ServerNameResolver> constructor = ServerNameResolver.class.getDeclaredConstructor(
                 ServerAddressResolver.class, ServerRedirectHandler.class, AddressCheck.class);
         constructor.setAccessible(true);
