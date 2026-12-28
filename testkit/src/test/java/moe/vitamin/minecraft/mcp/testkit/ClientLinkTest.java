@@ -108,7 +108,7 @@ class ClientLinkTest {
         mod.createContext(ClientWire.STATE, exchange -> answer(exchange, state));
         mod.createContext(ClientWire.DIAGNOSTICS,
                 exchange -> answer(exchange, fixture("diagnostics-broken-packs.json")));
-        mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited));
+        mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited, heldBack));
         mod.createContext(ClientWire.REJOIN, exchange -> answer(exchange, rejoined, heldBack));
         mod.createContext(ClientWire.ACT, exchange -> {
             boolean release = "DELETE".equals(exchange.getRequestMethod());
@@ -304,6 +304,27 @@ class ClientLinkTest {
     }
 
     @Test
+    void aWaitThatHoldsTheControlsAsksTheSameAndEndsOnceTheyAreGivenBack() throws Exception {
+        ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
+        WaitRequest request = new WaitRequest("screen_open", "Shop", 10_000);
+        assertEquals(link.waitFor(client, request), link.waitFor(client, request, NEVER));
+        assertEquals(2, seen.size());
+        assertEquals(seen.get(0), seen.get(1));
+
+        heldBack = new CountDownLatch(1);
+        CompletableFuture<Void> stopped = new CompletableFuture<>();
+        CompletableFuture<?> wait = CompletableFuture.supplyAsync(
+                () -> link.waitFor(client, request, stopped), threads);
+        assertFalse(wait.isDone());
+        stopped.complete(null);
+
+        CompletionException ended = assertThrows(CompletionException.class,
+                () -> wait.orTimeout(5, TimeUnit.SECONDS).join());
+        assertEquals(ClientError.CANCELLED.wire(),
+                ((ClientLink.ClientException) ended.getCause()).code());
+    }
+
+    @Test
     void stepsTooLargeForOneRequestAreNotSent() throws IOException {
         ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
         ActStep text = new ActStep.Text("a".repeat(ActStep.MAX_TEXT));
@@ -359,6 +380,8 @@ class ClientLinkTest {
         refusedAsTooOld("diagnostics", () -> link.diagnostics(old, DiagnosticsQuery.latest()));
         refusedAsTooOld("wait", () -> link.waitFor(old,
                 new WaitRequest("settled", null, 1_000)));
+        refusedAsTooOld("wait", () -> link.waitFor(
+                old, new WaitRequest("settled", null, 1_000), NEVER));
         refusedAsTooOld("act", () -> link.act(old, request("act-break-request.json"), NEVER));
         assertEquals(List.of(), seen);
 

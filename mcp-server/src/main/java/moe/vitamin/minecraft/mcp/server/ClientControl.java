@@ -9,25 +9,36 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActResult;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
+import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 import moe.vitamin.minecraft.mcp.testkit.ClientLink;
 
 final class ClientControl {
 
     private static final int RELEASE_SECONDS = 8;
+    private static final long SURELY_HELD_NANOS =
+            TimeUnit.MILLISECONDS.toNanos(ActRequest.MAX_HOLD_MILLIS - 1_000);
 
     private final ClientLink link;
+    private final LongSupplier nanos;
     private final Set<Hold> holds = new HashSet<>();
     private boolean closed;
 
     ClientControl(ClientLink link) {
+        this(link, System::nanoTime);
+    }
+
+    ClientControl(ClientLink link, LongSupplier nanos) {
         this.link = link;
+        this.nanos = nanos;
     }
 
     Hold open(Call call) {
@@ -58,26 +69,47 @@ final class ClientControl {
         private final Map<String, ClientHandshake> held = new LinkedHashMap<>();
         private final CompletableFuture<Void> released = new CompletableFuture<>();
         private boolean ended;
+        private long heldFrom;
 
         ActResult act(ClientLink.Client client, ClientActions.Plan plan, int holdMillis) {
             ActRequest request = new ActRequest(holder, holdMillis, client.hello().visit(),
                     client.hello().in(ClientPhase.CONFIGURATION),
                     plan.width(), plan.height(), plan.inputs());
-            String id = client.handshake().instanceId();
+            takes(client);
+            ActResult result = link.act(client, request, released);
+            heldFrom = nanos.getAsLong();
+            if (holdMillis == 0) {
+                gaveBack(client);
+            }
+            return result;
+        }
+
+        void requireStillHeld() {
+            if (nanos.getAsLong() - heldFrom > SURELY_HELD_NANOS) {
+                throw new IllegalStateException(ClientError.CANCELLED.wire() + ": the checks after "
+                        + "the wait took so long that the controls were no longer held, and the "
+                        + "person may have pressed Esc since.");
+            }
+        }
+
+        WaitReply waitFor(ClientLink.Client client, WaitRequest request) {
+            return link.waitFor(client, request, released);
+        }
+
+        private void takes(ClientLink.Client client) {
             synchronized (ClientControl.this) {
                 if (closed || ended) {
                     throw new IllegalStateException(ClientError.CANCELLED.wire() + ": The call "
                             + "was cancelled before the client was asked. Nothing was pressed.");
                 }
-                held.put(id, client.handshake());
+                held.put(client.handshake().instanceId(), client.handshake());
             }
-            ActResult result = link.act(client, request, released);
-            if (holdMillis == 0) {
-                synchronized (ClientControl.this) {
-                    held.remove(id);
-                }
+        }
+
+        private void gaveBack(ClientLink.Client client) {
+            synchronized (ClientControl.this) {
+                held.remove(client.handshake().instanceId());
             }
-            return result;
         }
 
         CompletableFuture<Void> stop() {

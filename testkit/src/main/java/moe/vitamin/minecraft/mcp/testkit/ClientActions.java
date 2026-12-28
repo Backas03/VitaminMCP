@@ -3,20 +3,26 @@ package moe.vitamin.minecraft.mcp.testkit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ActStepResult;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 
 public final class ClientActions {
 
     public static final String WAIT = "wait_ticks";
+    public static final int MAX_WAITS = 5;
+    public static final int MAX_WAITING_MILLIS = 50_000;
+    public static final int MAX_CALL_MILLIS = 60_000;
 
     public static final List<String> CLICKS = List.of("left", "right", "shift_left",
             "shift_right", "drop", "drop_all", "swap_offhand", "number_1", "number_2", "number_3",
@@ -24,6 +30,7 @@ public final class ClientActions {
     public static final List<String> BUTTONS = List.of("left", "right", "middle");
 
     private static final Map<String, List<String>> FIELDS = fields();
+    private static final Map<String, List<String>> WAITS = waits();
 
     private static final Set<String> NOT_FOR_BOTS = Set.of(
             "press_key", "type_text", "click_widget", "click_at", "scroll", WAIT);
@@ -48,6 +55,7 @@ public final class ClientActions {
     private static final int BREAK_TICKS = 600;
     private static final int CLOSE_TICKS = 5;
     private static final int SNEAK_TICKS = 2;
+    private static final int MILLIS_PER_TICK = 50;
     private static final String ESCAPE = "key.keyboard.escape";
     private static final String SNEAK = "key.sneak";
     private static final String NAMESPACE = "minecraft:";
@@ -79,12 +87,21 @@ public final class ClientActions {
         return fields;
     }
 
+    private static Map<String, List<String>> waits() {
+        Map<String, List<String>> waits = new LinkedHashMap<>();
+        waits.put("client_settled", List.of("timeoutMillis?"));
+        waits.put("client_pack_loaded", List.of("timeoutMillis?"));
+        waits.put("client_screen_open", List.of("title?", "timeoutMillis?"));
+        return waits;
+    }
+
     public static List<String> names() {
-        return List.copyOf(FIELDS.keySet());
+        return Stream.of(FIELDS.keySet(), WAITS.keySet()).flatMap(Collection::stream).toList();
     }
 
     public static String usage() {
-        return FIELDS.entrySet().stream()
+        return Stream.of(FIELDS, WAITS)
+                .flatMap(actions -> actions.entrySet().stream())
                 .map(action -> action.getKey() + "(" + String.join(", ", action.getValue()) + ")")
                 .collect(Collectors.joining(", "));
     }
@@ -98,12 +115,46 @@ public final class ClientActions {
     }
 
     public record Plan(List<ActStep> inputs, Integer width, Integer height,
-            List<String> actions, List<Integer> ends) {
+            List<String> actions, List<Integer> ends, Map<Integer, WaitRequest> waits) {
 
         public Plan {
             inputs = List.copyOf(inputs);
             actions = List.copyOf(actions);
             ends = List.copyOf(ends);
+            waits = Map.copyOf(waits);
+        }
+
+        public List<String> pressing() {
+            return actions.stream().filter(action -> !WAITS.containsKey(action)).toList();
+        }
+
+        public WaitRequest waitAtTheEnd() {
+            return waits.get(actions.size() - 1);
+        }
+
+        public List<Plan> parts() {
+            if (waits.isEmpty()) {
+                return List.of(this);
+            }
+            List<Plan> parts = new ArrayList<>();
+            int from = 0;
+            for (int action = 0; action < actions.size(); action++) {
+                if (waits.containsKey(action) || action == actions.size() - 1) {
+                    parts.add(part(from, action));
+                    from = action + 1;
+                }
+            }
+            return parts;
+        }
+
+        private Plan part(int from, int last) {
+            int start = startOf(from);
+            List<ActStep> own = inputs.subList(start, ends.get(last));
+            boolean moves = own.stream().anyMatch(ActStep.Move.class::isInstance);
+            return new Plan(own, moves ? width : null, moves ? height : null,
+                    actions.subList(from, last + 1),
+                    ends.subList(from, last + 1).stream().map(end -> end - start).toList(),
+                    waits.containsKey(last) ? Map.of(last - from, waits.get(last)) : Map.of());
         }
 
         public int actionAt(int input) {
@@ -156,7 +207,11 @@ public final class ClientActions {
             number++;
             String action = step.path("action").asText("");
             try {
-                drawing.add(action, step);
+                if (WAITS.containsKey(action)) {
+                    drawing.waitFor(action, step);
+                } else {
+                    drawing.add(action, step);
+                }
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException(
                         "step " + number + " ('" + action + "'): " + e.getMessage(), e);
@@ -188,6 +243,10 @@ public final class ClientActions {
         private final List<ActStep> inputs = new ArrayList<>();
         private final List<String> actions = new ArrayList<>();
         private final List<Integer> ends = new ArrayList<>();
+        private final Map<Integer, WaitRequest> waits = new LinkedHashMap<>();
+        private final List<Integer> untimed = new ArrayList<>();
+        private int waitedAt;
+        private int holding;
         private Integer width;
         private Integer height;
 
@@ -196,7 +255,65 @@ public final class ClientActions {
         }
 
         private Plan plan() {
-            return new Plan(inputs, width, height, actions, ends);
+            shareTime();
+            return new Plan(inputs, width, height, actions, ends, waits);
+        }
+
+        private void shareTime() {
+            if (waits.isEmpty()) {
+                return;
+            }
+            long waiting = waits.entrySet().stream()
+                    .filter(wait -> !untimed.contains(wait.getKey()))
+                    .mapToLong(wait -> wait.getValue().timeoutMillis()).sum();
+            long others = (ticks() - holding) * MILLIS_PER_TICK;
+            long left = Math.min(MAX_WAITING_MILLIS, MAX_CALL_MILLIS - others) - waiting;
+            long share = untimed.isEmpty() ? 0 : left / untimed.size();
+            if (left < 0 || !untimed.isEmpty() && share < 1) {
+                throw new IllegalArgumentException("the waits may take " + waiting + " ms and the "
+                        + "other steps " + others + " ms, " + (waiting + others) + " ms in all"
+                        + (untimed.isEmpty() ? "" : ", which leaves nothing for a wait without "
+                                + "'timeoutMillis'")
+                        + ". The most is " + MAX_WAITING_MILLIS + " ms of waiting and "
+                        + MAX_CALL_MILLIS + " ms in all, and break_block counts as "
+                        + BREAK_TICKS * MILLIS_PER_TICK + " ms unless 'ticks' says less. Give "
+                        + "less time, or split the steps over several calls.");
+            }
+            untimed.forEach(action -> waits.computeIfPresent(action, (at, wait) ->
+                    new WaitRequest(wait.condition(), wait.title(), (int) share)));
+        }
+
+        private long ticks() {
+            return inputs.stream().mapToLong(ActStep::ticks).sum();
+        }
+
+        private void waitFor(String action, JsonNode step) {
+            requireOnly(WAITS.get(action), action, step);
+            if (waits.size() == MAX_WAITS) {
+                throw new IllegalArgumentException("a call waits " + MAX_WAITS + " times at most. "
+                        + "Split the steps over several calls.");
+            }
+            boolean timed = step.hasNonNull("timeoutMillis");
+            if (!timed) {
+                untimed.add(actions.size());
+            }
+            waits.put(actions.size(), new WaitRequest(action.substring("client_".length()),
+                    step.hasNonNull("title") ? text(step, "title") : null,
+                    timed ? whole(step, "timeoutMillis") : 1));
+            boolean holds = inputs.size() == waitedAt;
+            holding += holds ? 1 : 0;
+            add(action, holds ? List.of(new ActStep.Wait(1)) : List.of());
+            waitedAt = inputs.size();
+        }
+
+        private static void requireOnly(List<String> fields, String action, JsonNode step) {
+            step.fieldNames().forEachRemaining(field -> {
+                if (!field.equals("action") && !fields.contains(field)
+                        && !fields.contains(field + "?")) {
+                    throw new IllegalArgumentException("'" + action + "' takes " + fields
+                            + " for a real client, not '" + field + "'.");
+                }
+            });
         }
 
         private void add(String action, JsonNode step) {
@@ -209,14 +326,12 @@ public final class ClientActions {
                 throw new IllegalArgumentException("a real client can do " + names() + ", not '"
                         + action + "'.");
             }
-            step.fieldNames().forEachRemaining(field -> {
-                if (!field.equals("action") && !fields.contains(field)
-                        && !fields.contains(field + "?")) {
-                    throw new IllegalArgumentException("'" + action + "' takes " + fields
-                            + " for a real client, not '" + field + "'.");
-                }
-            });
-            inputs.addAll(inputsOf(action, step));
+            requireOnly(fields, action, step);
+            add(action, inputsOf(action, step));
+        }
+
+        private void add(String action, List<ActStep> own) {
+            inputs.addAll(own);
             actions.add(action);
             ends.add(inputs.size());
             if (inputs.size() > ActRequest.MAX_STEPS) {
@@ -224,7 +339,7 @@ public final class ClientActions {
                         + ActRequest.MAX_STEPS + " inputs, and some steps need several. Split the "
                         + "steps over several calls.");
             }
-            long ticks = inputs.stream().mapToLong(ActStep::ticks).sum();
+            long ticks = ticks();
             if (ticks > ActRequest.MAX_TICKS) {
                 throw new IllegalArgumentException("with this step the call may take " + ticks
                         + " ticks, and the most is " + ActRequest.MAX_TICKS + ". break_block "

@@ -21,8 +21,12 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
@@ -110,6 +114,10 @@ final class ClientTools {
     private static final String ADD_THE_SERVER = "Usually the user has to add the server to "
             + "allowed-servers in the mod's config file, config/vitaminmcp-client.properties in "
             + "the game folder: ask them, and do not change that file for them.";
+    private static final String LOADING = "The game is loading resources";
+    private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
+            + "client_pack_loaded when a pack was sent.";
+    private static final Pattern CODED = Pattern.compile("((?:[a-z_]+: )?)(.*)", Pattern.DOTALL);
     private static final int SYNC_TICKS = 2;
     private static final int SYNC_TIMEOUT_MILLIS = 5_000;
     private static final int MAX_SCREEN_CHARS = 200;
@@ -124,13 +132,18 @@ final class ClientTools {
     private final ClientControl control;
 
     ClientTools() {
-        this(new ClientLink(), new ShotStore(), new HashMap<>(), null);
+        this(System::nanoTime);
+    }
+
+    ClientTools(LongSupplier nanos) {
+        this(new ClientLink(), new ShotStore(), new HashMap<>(), null, nanos);
     }
 
     private ClientTools(ClientLink link, ShotStore store,
-            Map<String, ClientPairing.Remembered> remembered, Long deadline) {
+            Map<String, ClientPairing.Remembered> remembered, Long deadline,
+            LongSupplier nanos) {
         this.link = link;
-        this.control = new ClientControl(link);
+        this.control = new ClientControl(link, nanos);
         this.store = store;
         this.remembered = remembered;
         this.deadline = deadline;
@@ -166,7 +179,12 @@ final class ClientTools {
                 + "drop_item without count drops the whole stack. click_widget presses the "
                 + "button or field with that text; a multi-line field whose label is hidden has "
                 + "none, so use click_at. break_block also fails as put back by the server where "
-                + "the same block grows back at once, as in some mines.");
+                + "the same block grows back at once, as in some mines. client_settled, "
+                + "client_pack_loaded and client_screen_open wait for the game before the next "
+                + "step: at most " + ClientActions.MAX_WAITS + " of them, "
+                + ClientActions.MAX_WAITING_MILLIS / 1_000 + " seconds of waiting and "
+                + ClientActions.MAX_CALL_MILLIS / 1_000 + " seconds for the whole call; without "
+                + "timeoutMillis they share what is left.");
         ObjectNode step = steps.putObject("items");
         step.put("type", "object");
         ObjectNode action = step.putObject("properties").putObject("action");
@@ -364,31 +382,112 @@ final class ClientTools {
         Asked asked = asked(
                 args.path("client").asText(""), session(args, sessions), false, sessions);
         try (ClientControl.Hold hold = control.open(call)) {
-            Taken<ActResult> taken = said(() -> press(asked, plan, pictures, hold, 0));
-            ActResult result = taken.value();
-            return ToolResult.of(ClientReport.acted(about(taken, result.phase(), result.visit(),
-                    result.synced(), result.syncSkipped(), asked.failures()), plan, result));
+            return ToolResult.of(said(() -> act(asked, plan, pictures, hold)));
         }
     }
 
-    private Taken<ActResult> press(Asked asked, ClientActions.Plan plan, ShotPictures pictures,
-            ClientControl.Hold hold, int holdMillis) {
-        Chosen chosen = controllable(asked, plan.actions());
+    private ObjectNode act(Asked asked, ClientActions.Plan plan, ShotPictures pictures,
+            ClientControl.Hold hold) {
+        Chosen first = controllable(asked, plan.parts().getFirst().pressing());
+        Map<Integer, ClientReport.Waited> waits = new HashMap<>();
+        Asked asking = asked;
+        Taken<ActResult> all = null;
+        int done = 0;
+        for (ClientActions.Plan part : plan.parts()) {
+            int before = done;
+            WaitRequest wait = part.waitAtTheEnd();
+            Ready ready;
+            if (all == null) {
+                ready = ready(first, asked, part.pressing(), pictures);
+            } else {
+                Asked rest = asked.forLaterSteps(first);
+                asking = rest;
+                ready = at(before, plan, () -> {
+                    Ready again = ready(controllable(rest, part.pressing()), rest,
+                            part.pressing(), pictures);
+                    hold.requireStillHeld();
+                    return again;
+                });
+            }
+            Taken<ActResult> taken = press(ready, part, hold,
+                    wait == null ? 0 : ActRequest.MAX_HOLD_MILLIS,
+                    failed -> failure(failed, part, before, plan));
+            all = all == null ? taken : joined(all, taken);
+            done += part.actions().size();
+            if (wait != null) {
+                Asked rest = asked.forLaterSteps(first);
+                asking = rest;
+                Waited waited = at(done - 1, plan, () -> {
+                    Waited answer = waitStep(rest, taken.chosen(), wait, hold::waitFor);
+                    reached(wait, answer);
+                    return answer;
+                });
+                waits.put(done - 1,
+                        new ClientReport.Waited(waited.millis(), waited.reply().screen()));
+                all = joined(all, waited);
+            }
+        }
+        ActResult result = all.value();
+        return ClientReport.acted(about(all, result.phase(), result.visit(), result.synced(),
+                result.syncSkipped(), asking.failures()), plan, result, waits);
+    }
+
+    private static Taken<ActResult> joined(Taken<ActResult> before, Taken<ActResult> taken) {
+        ActResult first = before.value();
+        ActResult next = taken.value();
+        return new Taken<>(taken.chosen(), new ActResult(first.ticks() + next.ticks(),
+                next.phase(), next.visit(), next.synced(), next.syncSkipped(), next.screen(),
+                Stream.concat(first.results().stream(), next.results().stream()).toList(),
+                Stream.concat(first.shortcuts().stream(), next.shortcuts().stream())
+                        .distinct().toList()), taken.skipped());
+    }
+
+    private static Taken<ActResult> joined(Taken<ActResult> before, Waited waited) {
+        ActResult first = before.value();
+        WaitReply reply = waited.reply();
+        return new Taken<>(before.chosen(), new ActResult(first.ticks(), reply.phase(),
+                reply.visit(), first.synced(), first.syncSkipped(), reply.screen(),
+                first.results(), first.shortcuts()), waited.skipped());
+    }
+
+    private static <T> T at(int step, ClientActions.Plan plan, Supplier<T> work) {
+        try {
+            return said(work);
+        } catch (IllegalStateException e) {
+            Matcher coded = CODED.matcher(String.valueOf(e.getMessage()));
+            throw coded.matches() ? new IllegalStateException(coded.group(1)
+                    + failedAt(step, plan, withoutFullStop(coded.group(2)) + "."), e) : e;
+        }
+    }
+
+    private record Ready(Chosen chosen, String skipped) {
+    }
+
+    private Ready ready(
+            Chosen first, Asked asked, List<String> actions, ShotPictures pictures) {
+        Chosen chosen = first;
         pictures.requireOf(chosen.client().hello().instanceId());
         Session session = asked.sessions().get(chosen.session());
         String skipped = catchUp(session);
         if (chosen.client().hello().in(ClientPhase.CONFIGURATION)) {
-            chosen = stillThere(chosen, skipped, asked, plan.actions());
+            chosen = stillThere(chosen, skipped, asked, actions);
         }
         String readOnly = session.whyReadOnly();
         if (readOnly != null) {
             throw untouched(List.of(readOnly(chosen.session(), readOnly)), asked);
         }
+        return new Ready(chosen, skipped);
+    }
+
+    private static Taken<ActResult> press(Ready ready, ClientActions.Plan plan,
+            ClientControl.Hold hold, int holdMillis,
+            Function<ClientLink.ClientException, String> failure) {
         try {
-            return new Taken<>(chosen, hold.act(chosen.client(), plan, holdMillis), skipped);
+            return new Taken<>(ready.chosen(),
+                    hold.act(ready.chosen().client(), plan, holdMillis), ready.skipped());
         } catch (ClientLink.ClientException e) {
             throw new IllegalStateException(ClientReport.printable(e.code(), MAX_CODE_CHARS)
-                    + ": " + failure(e, plan, holdMillis == 0), e);
+                    + ": " + failure.apply(e), e);
         }
     }
 
@@ -490,7 +589,7 @@ final class ClientTools {
 
     private static IllegalStateException untouched(List<String> reasons, Asked asked) {
         return new IllegalStateException(String.join(" Also ", reasons) + notAsked(asked.failures())
-                + " Nothing was pressed.");
+                + (asked.later() ? "" : " Nothing was pressed."));
     }
 
     private static String readOnly(String session, String why) {
@@ -506,13 +605,9 @@ final class ClientTools {
         if (session == null || hello.player() == null) {
             return null;
         }
-        for (Map.Entry<String, Session> each : asked.sessions().entrySet()) {
-            if (each.getValue().hadBotPlaying(hello.player())) {
-                return "session '" + each.getKey() + "' has had a bot with the same player, or "
-                        + "one that failed to spawn but may have reached the server, so the one "
-                        + "the agent sees may be the bot. Give bots other names, and call "
-                        + "session_start for that session again.";
-            }
+        String bot = whyABotMayBeSeen(asked, hello.player());
+        if (bot != null) {
+            return bot;
         }
         if (isAt(hello, session, asked.sessions().get(session))) {
             return null;
@@ -533,6 +628,18 @@ final class ClientTools {
                         + (hidden ? "does not say who its player is" : "has the same player")
                         + ", so the one the agent sees may be that. Open a session for the server "
                         + "the game is on, or ask the user to close the other game.";
+            }
+        }
+        return null;
+    }
+
+    private static String whyABotMayBeSeen(Asked asked, ClientHello.Player player) {
+        for (Map.Entry<String, Session> each : asked.sessions().entrySet()) {
+            if (each.getValue().hadBotPlaying(player)) {
+                return "session '" + each.getKey() + "' has had a bot with the same player, or "
+                        + "one that failed to spawn but may have reached the server, so the one "
+                        + "the agent sees may be the bot. Give bots other names, and call "
+                        + "session_start for that session again.";
             }
         }
         return null;
@@ -567,7 +674,9 @@ final class ClientTools {
                     + " has its player '" + ClientReport.printable(
                             hello.player().name(), MAX_NAME_CHARS) + "' online.";
         }
-        return NOT_PAIRED + ": a client is controlled only while an agent confirms that its player "
+        return (asked.later() && !asked.failures().containsKey(asked.session())
+                        ? CLIENT_MOVED : NOT_PAIRED)
+                + ": a client is controlled only while an agent confirms that its player "
                 + "is on that session's server, and " + why;
     }
 
@@ -591,40 +700,52 @@ final class ClientTools {
                 && (hello.in(ClientPhase.PLAY) || hello.in(ClientPhase.CONFIGURATION));
     }
 
-    private static String failure(
-            ClientLink.ClientException failed, ClientActions.Plan plan, boolean named) {
-        String said = withoutFullStop(
+    private static String failure(ClientLink.ClientException failed, ClientActions.Plan part,
+            int before, ClientActions.Plan plan) {
+        String told = withoutFullStop(
                 ClientReport.printable(failed.getMessage(), MAX_MESSAGE_CHARS)) + ".";
+        String said = ClientError.INPUT_IGNORED.wire().equals(failed.code())
+                && told.startsWith(LOADING) ? told + WAIT_FOR_LOADING : told;
         ActFailure act = failed.act();
         boolean nothingCounted = act == null || act.ticks() == 0 && act.results().isEmpty();
         if (nothingCounted && BEFORE_ANY_INPUT.contains(failed.code())) {
-            return said + " Nothing was pressed.";
+            return said + (before == 0 ? " Nothing was pressed."
+                    : stepsDone(before) + " The steps after that were not.");
         }
         if (act == null || nothingCounted && !STOPPED_BY_THE_GAME.contains(failed.code())
                 && !ABOUT_A_STEP.contains(failed.code())) {
-            return said + " How far the steps got cannot be told. Look with client_inspect before "
-                    + "doing any of them again.";
+            return said + stepsDone(before) + " How far the " + (before == 0 ? "steps" : "others")
+                    + " got cannot be told. Look with client_inspect before doing any of them "
+                    + "again.";
         }
-        int done = Math.min(act.results().size(), plan.inputs().size());
-        int step = plan.actionAt(done);
-        int all = plan.actions().size();
-        if (nothingCounted && STOPPED_BY_THE_GAME.contains(failed.code())) {
-            return said + " Whether " + (named
-                            ? "step 1 of " + all + " ('" + plan.actions().get(0) + "')" : "it")
+        int done = Math.min(act.results().size(), part.inputs().size());
+        int at = part.actionAt(done);
+        int step = before + at;
+        if (nothingCounted && STOPPED_BY_THE_GAME.contains(failed.code())
+                && !part.waits().containsKey(at)) {
+            int all = plan == null ? 1 : plan.actions().size();
+            return said + stepsDone(before) + " Whether " + (plan == null ? "it"
+                            : "step " + (step + 1) + " of " + all + " ('"
+                                    + plan.actions().get(step) + "')")
                     + " was pressed cannot be told"
-                    + (all == 1 ? "" : "; the steps after it were not")
+                    + (step + 1 == all ? "" : "; the steps after it were not")
                     + ". client_inspect shows what the game shows now.";
         }
-        String partly = plan.of(step, act.results()).isEmpty() ? "" : " Of this step, "
-                + inputs(plan, step, done) + " was already done.";
-        if (!named) {
-            return said + partly;
-        }
+        String partly = part.of(at, act.results()).isEmpty() ? "" : " Of this step, "
+                + inputs(part, at, done) + " was already done.";
+        return plan == null ? said + partly : failedAt(step, plan, said + partly);
+    }
+
+    private static String failedAt(int step, ClientActions.Plan plan, String said) {
+        int all = plan.actions().size();
         return "step " + (step + 1) + " of " + all + " ('" + plan.actions().get(step)
-                + "') failed: " + said + partly
-                + (step == 0 ? "" : step == 1 ? " Step 1 was done." : " Steps 1 to " + step
-                        + " were done.")
+                + "') failed: " + said + stepsDone(step)
                 + (step + 1 == all ? "" : " The steps after it were not.");
+    }
+
+    private static String stepsDone(int steps) {
+        return steps == 0 ? "" : steps == 1 ? " Step 1 was done."
+                : " Steps 1 to " + steps + " were done.";
     }
 
     private static String inputs(ClientActions.Plan plan, int step, int done) {
@@ -682,7 +803,9 @@ final class ClientTools {
                     hold = control.open(call);
                 }
                 Taken<ActResult> taken = said(() -> press(
-                        asked, plan, pictures, hold, ActRequest.MAX_HOLD_MILLIS));
+                        ready(controllable(asked, plan.actions()), asked, plan.actions(), pictures),
+                        plan, hold, ActRequest.MAX_HOLD_MILLIS,
+                        failed -> failure(failed, plan, 0, null)));
                 return new Acted(pressed(taken),
                         taken.chosen().client().hello().player().name());
             }
@@ -703,7 +826,8 @@ final class ClientTools {
             @Override
             public String waitFor(String client, WaitRequest request) {
                 Asked asked = asked(client, session, true, sessions);
-                return said(() -> waitStep(asked, request));
+                return said(() -> reached(request,
+                        waitStep(asked, choose(asked), request, link::waitFor)));
             }
 
             @Override
@@ -772,7 +896,7 @@ final class ClientTools {
         Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions))
                 .forAStartedGame();
         ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
-                System.nanoTime() + limit.toNanos());
+                System.nanoTime() + limit.toNanos(), System::nanoTime);
         FutureTask<ToolResult> work = new FutureTask<>(
                 () -> said(() -> hurried.picture(asked, request, null)));
         Thread thread = new Thread(work, "VitaminMCP-first-picture");
@@ -793,10 +917,15 @@ final class ClientTools {
     }
 
     private record Asked(String client, String session, boolean onlyPaired, boolean started,
-            Map<String, Session> sessions, Map<String, String> failures) {
+            boolean later, Map<String, Session> sessions, Map<String, String> failures) {
 
         private Asked forAStartedGame() {
-            return new Asked(client, session, onlyPaired, true, sessions, failures);
+            return new Asked(client, session, onlyPaired, true, later, sessions, failures);
+        }
+
+        private Asked forLaterSteps(Chosen first) {
+            return new Asked(first.client().hello().instanceId(), first.session(), true, false,
+                    true, sessions, new LinkedHashMap<>());
         }
     }
 
@@ -804,7 +933,7 @@ final class ClientTools {
             Map<String, Session> sessions) {
         remembered.values().removeIf(pair -> !sessions.containsValue(pair.identity()));
         return new Asked(ScenarioRunner.PAIRED.equals(client) ? "" : client, session, onlyPaired,
-                false, sessions, new LinkedHashMap<>());
+                false, false, sessions, new LinkedHashMap<>());
     }
 
     private static <T> T said(Supplier<T> work) {
@@ -855,6 +984,8 @@ final class ClientTools {
                     ? ClientError.SERVER_NOT_ALLOWED.wire() + ": client '" + hello.instanceId()
                             + "' is on a server its mod does not allow. " + ADD_THE_SERVER
                     : asked.started() ? NOT_PAIRED + ": " + whyNotThere(asked, hello)
+                    : asked.later() ? CLIENT_MOVED + ": the game is no longer known to be on "
+                            + "session '" + asked.session() + "'." + notAsked(asked.failures())
                     : NOT_PAIRED + ": client '" + hello.instanceId() + "' is not on session '"
                             + asked.session() + "', which this scenario runs on. Leave 'client' "
                             + "out to use the one that is." + notAsked(asked.failures()));
@@ -883,7 +1014,8 @@ final class ClientTools {
                     + "an allowed server." + notAsked(asked.failures()));
         }
         return resolve(new ClientLink.Client(before.client().handshake(), now),
-                !asked.client().isEmpty(), asked.session(), asked.sessions(), asked.failures());
+                !asked.client().isEmpty() && !asked.later(), asked.session(), asked.sessions(),
+                asked.failures());
     }
 
     private static boolean stayed(Chosen before, Reading<?> reading, Chosen after) {
@@ -1072,8 +1204,12 @@ final class ClientTools {
                         ? " slots are in the .json beside it" : "");
     }
 
-    private String waitStep(Asked asked, WaitRequest request) {
-        Chosen before = choose(asked);
+    private record Waited(WaitReply reply, Chosen chosen, long millis, String skipped) {
+    }
+
+    private Waited waitStep(Asked asked, Chosen first, WaitRequest request,
+            BiFunction<ClientLink.Client, WaitRequest, WaitReply> waiting) {
+        Chosen before = first;
         String skipped = catchUp(asked.sessions().get(asked.session()));
         long started = System.nanoTime();
         long end = started + Duration.ofMillis(request.timeoutMillis()).toNanos();
@@ -1081,14 +1217,14 @@ final class ClientTools {
         boolean askedBefore = false;
         int mismatches = 0;
         while (true) {
-            WaitReply reply = link.waitFor(before.client(),
+            WaitReply reply = waiting.apply(before.client(),
                     new WaitRequest(request.condition(), request.title(), left));
             Chosen after = again(asked, before, "answer");
             boolean fromPlay = before.client().hello().in(ClientPhase.PLAY);
             if (!fromPlay || !ClientPhase.CONFIGURATION.wire().equals(reply.phase())) {
                 if (reply.visit() == after.client().hello().visit()
                         && asked.session().equals(after.session())) {
-                    return waited(request, reply, after, askedBefore
+                    return new Waited(reply, after, askedBefore
                             ? Duration.ofNanos(System.nanoTime() - started).toMillis()
                             : reply.waitedMillis(), skipped);
                 }
@@ -1107,11 +1243,12 @@ final class ClientTools {
         }
     }
 
-    private static String waited(WaitRequest request, WaitReply reply, Chosen after,
-            long millis, String skipped) {
-        String seen = " after " + millis + " ms, " + whereabouts(reply.phase(), after)
+    private static String reached(WaitRequest request, Waited waited) {
+        WaitReply reply = waited.reply();
+        String seen = " after " + waited.millis() + " ms, "
+                + whereabouts(reply.phase(), waited.chosen())
                 + ", screen=" + onScreen(reply.screen())
-                + (skipped == null ? "" : ", syncSkipped=" + skipped);
+                + (waited.skipped() == null ? "" : ", syncSkipped=" + waited.skipped());
         if (reply.matched()) {
             return "matched" + seen;
         }
@@ -1147,12 +1284,16 @@ final class ClientTools {
             if (back) {
                 return now;
             }
-            try {
-                Thread.sleep(BACK_IN_PLAY_POLL.toMillis());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("interrupted while waiting for the client", e);
-            }
+            pause(BACK_IN_PLAY_POLL);
+        }
+    }
+
+    private static void pause(Duration time) {
+        try {
+            Thread.sleep(time.toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for the client", e);
         }
     }
 
@@ -1172,7 +1313,7 @@ final class ClientTools {
 
     private String evidenceOf(Asked asked, long since) {
         ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
-                System.nanoTime() + EVIDENCE_WORK.toNanos());
+                System.nanoTime() + EVIDENCE_WORK.toNanos(), System::nanoTime);
         Evidence evidence = new Evidence();
         FutureTask<Void> work =
                 new FutureTask<>(() -> hurried.gather(asked, since, evidence), null);
@@ -1389,7 +1530,7 @@ final class ClientTools {
                 .isEmpty();
     }
 
-    private ClientLink.Client named(String asked, ClientLink.Discovery found) {
+    private static ClientLink.Client named(String asked, ClientLink.Discovery found) {
         List<ClientLink.Client> exact = found.clients().stream()
                 .filter(client -> client.hello().instanceId().equals(asked))
                 .toList();

@@ -17,6 +17,7 @@ import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ActStepResult;
+import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import org.junit.jupiter.api.Test;
 
 class ClientActionsTest {
@@ -90,7 +91,7 @@ class ClientActionsTest {
         });
         assertEquals(List.of(new ActStep.Wait(7)),
                 ClientActions.all(array("{'action':'wait_ticks','ticks':7}"), DOUBLED).inputs());
-        for (String action : ClientActions.names()) {
+        for (String action : ClientActions.names().stream().filter(ClientActions::knows).toList()) {
             assertTrue(action.equals("click_slot") || action.equals("wait_ticks") || expected.keySet()
                     .stream().anyMatch(step -> step.contains("'action':'" + action + "'")), action);
         }
@@ -251,6 +252,123 @@ class ClientActionsTest {
         assertEquals(results.subList(1, 6), plan.of(1, results));
         assertEquals(results.subList(1, 3), plan.of(1, results.subList(0, 3)));
         assertEquals(List.of(), plan.of(2, results.subList(0, 3)));
+    }
+
+    @Test
+    void theWaitsBelongToClientActAndNotToWhatAScenarioPresses() {
+        assertEquals(List.of("client_settled", "client_pack_loaded", "client_screen_open"),
+                ClientActions.names().stream()
+                        .filter(action -> !ClientActions.knows(action)).toList());
+        assertTrue(ClientActions.usage().endsWith("wait_ticks(ticks), "
+                + "client_settled(timeoutMillis?), client_pack_loaded(timeoutMillis?), "
+                + "client_screen_open(title?, timeoutMillis?)"), ClientActions.usage());
+    }
+
+    @Test
+    void aCallWithWaitsIsSentInPartsThatEachEndWithAWait() {
+        ClientActions.Plan plan = ClientActions.all(array(
+                "{'action':'click_at','x':1,'y':2,'picture':'p'}",
+                "{'action':'client_screen_open','title':'Shop','timeoutMillis':2000}",
+                "{'action':'client_settled','timeoutMillis':1000}",
+                "{'action':'jump'}",
+                "{'action':'command','command':'shop'}"), DOUBLED);
+
+        assertEquals(Map.of(1, new WaitRequest("screen_open", "Shop", 2_000),
+                2, new WaitRequest("settled", null, 1_000)), plan.waits());
+        assertEquals(List.of("click_at", "jump", "command"), plan.pressing());
+        List<ClientActions.Plan> parts = plan.parts();
+        assertEquals(List.of(List.of("click_at", "client_screen_open"), List.of("client_settled"),
+                List.of("jump", "command")),
+                parts.stream().map(ClientActions.Plan::actions).toList());
+        assertEquals(List.of(new ActStep.Move(2, 4), press("key.mouse.left", ANY_SCREEN)),
+                parts.get(0).inputs());
+        assertEquals(List.of(2, 2), parts.get(0).ends());
+        assertEquals(List.of(2560, 1440), List.of(parts.get(0).width(), parts.get(0).height()));
+        assertEquals("screen_open", parts.get(0).waitAtTheEnd().condition());
+        assertEquals(List.of(new ActStep.Wait(1)), parts.get(1).inputs());
+        assertEquals("settled", parts.get(1).waitAtTheEnd().condition());
+        assertEquals(null, parts.get(1).width());
+        assertEquals(6, parts.get(2).inputs().size());
+        assertEquals(List.of(1, 6), parts.get(2).ends());
+        assertEquals(null, parts.get(2).waitAtTheEnd());
+        assertEquals(null, parts.get(2).width());
+        assertEquals(plan.inputs(), parts.stream().flatMap(part -> part.inputs().stream()).toList());
+
+        ClientActions.Plan first = ClientActions.all(
+                array("{'action':'client_pack_loaded'}", "{'action':'jump'}"), DOUBLED);
+        assertEquals(List.of(new ActStep.Wait(1)), first.parts().get(0).inputs());
+        assertEquals(2, first.parts().size());
+        ClientActions.Plan none = ClientActions.all(array("{'action':'jump'}"), DOUBLED);
+        assertEquals(List.of(none), none.parts());
+    }
+
+    @Test
+    void waitsWithoutATimeShareWhatIsLeftOfTheCall() {
+        String settled = "{'action':'client_settled'}";
+        String breaking = "{'action':'break_block','x':1,'y':2,'z':3,'ticks':%d}";
+
+        assertEquals(List.of(50_000), waiting(settled));
+        assertEquals(List.of(25_000, 25_000), waiting(settled, settled));
+        assertEquals(List.of(20_000, 15_000, 15_000), waiting(
+                "{'action':'client_settled','timeoutMillis':20000}", settled, settled));
+        assertEquals(List.of(29_900), waiting(breaking.formatted(600), "{'action':'jump'}",
+                "{'action':'jump'}", settled));
+        assertEquals(List.of(50_000), waiting(breaking.formatted(200), settled));
+        assertEquals(List.of(50_000),
+                waiting("{'action':'client_settled','timeoutMillis':50000}"));
+        assertEquals(List.of(10_000, 10_000, 10_000, 10_000, 10_000),
+                waiting(settled, settled, settled, settled, settled));
+    }
+
+    @Test
+    void aCallThatWouldWaitTooLongIsRefusedWithItsSum() {
+        String breaking = "{'action':'break_block','x':1,'y':2,'z':3}";
+        String settled = "{'action':'client_settled'}";
+        String most = "The most is 50000 ms of waiting and 60000 ms in all, and break_block counts "
+                + "as 30000 ms unless 'ticks' says less.";
+        Map<List<String>, String> refusals = new LinkedHashMap<>();
+        refusals.put(List.of("{'action':'client_settled','timeoutMillis':30000}",
+                "{'action':'client_pack_loaded','timeoutMillis':20001}"),
+                "the waits may take 50001 ms and the other steps 0 ms, 50001 ms in all. ");
+        refusals.put(List.of(breaking, "{'action':'client_settled','timeoutMillis':30001}"),
+                "the waits may take 30001 ms and the other steps 30000 ms, 60001 ms in all. ");
+        refusals.put(List.of("{'action':'client_settled','timeoutMillis':50000}", settled),
+                "the waits may take 50000 ms and the other steps 0 ms, 50000 ms in all, which "
+                        + "leaves nothing for a wait without 'timeoutMillis'. ");
+        refusals.put(List.of("{'action':'client_settled','timeoutMillis':49999}", settled,
+                settled), "which leaves nothing for a wait without 'timeoutMillis'. ");
+        refusals.forEach((steps, why) -> {
+            String said = refusal(() -> ClientActions.all(
+                    array(steps.toArray(String[]::new)), DOUBLED));
+            assertTrue(said.contains(why) && said.contains(most), said);
+        });
+
+        String six = refusal(() -> ClientActions.all(
+                array(settled, settled, settled, settled, settled, settled), DOUBLED));
+        assertTrue(six.startsWith("step 6 ('client_settled'): a call waits 5 times at most"), six);
+    }
+
+    @Test
+    void aWaitThatCannotBeUsedIsNamedWithTheReason() {
+        Map<String, String> refusals = new LinkedHashMap<>();
+        refusals.put("{'action':'client_settled','title':'Shop'}", "not 'title'");
+        refusals.put("{'action':'client_settled','client':'paired'}", "not 'client'");
+        refusals.put("{'action':'client_settled','timeoutMillis':0}", "timeoutMillis must be");
+        refusals.put("{'action':'client_settled','timeoutMillis':60001}", "timeoutMillis must be");
+        refusals.put("{'action':'client_settled','timeoutMillis':1.5}", "must be a whole number");
+        refusals.put("{'action':'client_screen_open','title':''}", "'title' must be text");
+        refusals.put("{'action':'client_disconnected'}", "not 'client_disconnected'");
+        refusals.forEach((step, why) -> {
+            String said = refusal(() -> ClientActions.all(
+                    array("{'action':'jump'}", step), DOUBLED));
+            assertTrue(said.startsWith("step 2 ('") && said.contains(why), said);
+        });
+    }
+
+    private static List<Integer> waiting(String... steps) {
+        ClientActions.Plan plan = ClientActions.all(array(steps), DOUBLED);
+        return plan.waits().entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .map(wait -> wait.getValue().timeoutMillis()).toList();
     }
 
     @Test

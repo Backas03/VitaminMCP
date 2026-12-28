@@ -29,6 +29,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
+import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 
@@ -137,7 +138,7 @@ final class StandInMod implements AutoCloseable {
             if (actsUntilStopped) {
                 end.join();
             }
-            int status = end.isDone() || actFailure != null ? 409 : 200;
+            int status = end.isDone() ? 409 : actFailure != null ? status(actFailure) : 200;
             actStatuses.add(status);
             send(exchange, status, end.isDone()
                     ? failure("cancelled", "The controls were taken back.")
@@ -146,6 +147,10 @@ final class StandInMod implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private static int status(ObjectNode failure) {
+        return ClientError.of(failure.path("error").asText()).map(ClientError::status).orElse(409);
     }
 
     static ObjectNode failure(String code, String message, String... done) {
