@@ -476,8 +476,10 @@ class ClientActTest {
         text(act(server, JUMP));
         mod.hello.put("phase", "disconnected");
         start(server, "lobby", agent);
+        agent.online = false;
         mod.during = path -> {
             if ("/v1/rejoin".equals(path)) {
+                agent.online = true;
                 mod.hello.put("phase", "play").put("visit", 5);
             }
         };

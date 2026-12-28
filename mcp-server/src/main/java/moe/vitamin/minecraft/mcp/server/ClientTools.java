@@ -141,6 +141,7 @@ final class ClientTools {
             + "connected.";
     private static final String NOT_SEEN_AFTERWARDS = "The game reached the world, but it was not "
             + "seen there afterwards. Look at it with client_inspect.";
+    private static final String PLAYER_ONLINE = "player_online";
     private static final String LOADING = "The game is loading resources";
     private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
             + "client_pack_loaded when a pack was sent.";
@@ -770,10 +771,12 @@ final class ClientTools {
         if (!reasons.isEmpty()) {
             throw untouched(reasons, asked);
         }
-        long uptime = uptimeOf(session, asked, call);
+        long end = System.nanoTime() + agentLimit.toNanos();
+        LongSupplier uptime = uptimeOf(session, asked, call, end);
+        requireOffline(stay.player(), session, asked, call, end);
         RejoinReply reply;
         try {
-            reply = hold.rejoin(client, stay.visit(), stay.address(), uptime);
+            reply = hold.rejoin(client, stay.visit(), stay.address(), uptime.getAsLong());
         } catch (ClientLink.ClientException e) {
             throw new IllegalStateException(ClientReport.printable(e.code(), MAX_CODE_CHARS) + ": "
                     + withoutFullStop(ClientReport.printable(e.getMessage(), MAX_MESSAGE_CHARS))
@@ -847,9 +850,8 @@ final class ClientTools {
         return reasons;
     }
 
-    private long uptimeOf(String name, Asked asked, Call call) {
+    private LongSupplier uptimeOf(String name, Asked asked, Call call, long end) {
         AgentClient agent = asked.sessions().get(name).agent();
-        long end = System.nanoTime() + agentLimit.toNanos();
         while (true) {
             long askedAt = System.nanoTime();
             JsonNode info;
@@ -880,9 +882,60 @@ final class ClientTools {
                         + "), so it cannot be told whether its server has started again since the "
                         + "game lost it. Ask the person to join it themselves."), asked);
             }
-            return uptime.asLong()
+            return () -> uptime.asLong()
                     + Duration.ofNanos(System.nanoTime() - askedAt).toMillis();
         }
+    }
+
+    private void requireOffline(ClientHello.Player player, String own, Asked asked, Call call,
+            long end) {
+        String name = ClientReport.printable(player.name(), MAX_NAME_CHARS);
+        asked.sessions().forEach((other, session) -> {
+            boolean there;
+            try {
+                there = !other.equals(own) && sees(playerOn(session, player), player);
+            } catch (RuntimeException notAsked) {
+                return;
+            }
+            if (there) {
+                throw online(name, other, asked);
+            }
+        });
+        JsonNode state = null;
+        String unclear = null;
+        while (state == null && unclear == null) {
+            try {
+                state = playerOn(asked.sessions().get(own), player);
+            } catch (RuntimeException notUp) {
+                if (call.cancelled() || System.nanoTime() >= end) {
+                    unclear = String.valueOf(notUp.getMessage());
+                } else {
+                    pause(AGENT_POLL);
+                }
+            }
+        }
+        if (state != null && !state.path("online").isBoolean()) {
+            unclear = "online=" + state.path("online");
+        }
+        if (unclear != null) {
+            throw untouched(List.of(PLAYER_ONLINE + ": the agent of session '" + own + "' did not "
+                    + "say whether " + name + " is on its server ("
+                    + ClientReport.printable(unclear, MAX_MESSAGE_CHARS) + "), so the game was "
+                    + "not sent back: a second game with that account may put the first one out. "
+                    + "Check that the server and its VitaminMCP plugin answer, and make the same "
+                    + "call again."), asked);
+        }
+        if (state.path("online").asBoolean()) {
+            throw online(name, own, asked);
+        }
+    }
+
+    private static IllegalStateException online(String player, String session, Asked asked) {
+        return untouched(List.of(PLAYER_ONLINE + ": " + player + " is on the server of session '"
+                + session + "' already, and a second game with that account may put them out, so "
+                + "the game was not sent back. Ask the person whether they play there with another "
+                + "game. If not, that server has not noticed yet that this game was cut off: make "
+                + "the same call again in half a minute."), asked);
     }
 
     private Chosen confirmed(ClientLink.Client client, long visit, Duration limit, Asked asked,
@@ -1402,7 +1455,8 @@ final class ClientTools {
         }
     }
 
-    private record Stay(long visit, String address, String host, int port, int mcpPort) {
+    private record Stay(ClientHello.Player player, long visit, String address, String host,
+            int port, int mcpPort) {
 
         private boolean on(Session session) {
             return host.equals(session.host()) && port == session.port()
@@ -2111,8 +2165,8 @@ final class ClientTools {
         if (hello.in(ClientPhase.PLAY) && decision.remember() != null && sessions.values().stream()
                 .noneMatch(session -> session.hadBotPlaying(hello.player()))) {
             Session on = sessions.get(decision.session());
-            stays.put(hello.instanceId(), new Stay(hello.visit(), decision.remember().connected(),
-                    on.host(), on.port(), on.mcpPort()));
+            stays.put(hello.instanceId(), new Stay(hello.player(), hello.visit(),
+                    decision.remember().connected(), on.host(), on.port(), on.mcpPort()));
         }
         return decision;
     }
@@ -2121,6 +2175,18 @@ final class ClientTools {
             String name, Session session, boolean samePlayer) {
         return new ClientPairing.Candidate(
                 name, session, session.host(), session.port(), samePlayer);
+    }
+
+    private JsonNode playerOn(Session session, ClientHello.Player player) {
+        ObjectNode query = AgentClient.arguments();
+        query.put("kind", "player");
+        query.put("target", player.name());
+        return session.agent().call("state_query", query, within(LOOKUP_TIMEOUT, HURRIED_LOOKUP));
+    }
+
+    private static boolean sees(JsonNode state, ClientHello.Player player) {
+        return state.path("online").asBoolean(false)
+                && player.uuid().equalsIgnoreCase(state.path("uuid").asText(""));
     }
 
     private void ask(ClientHello hello, String name, Session session,
@@ -2141,13 +2207,7 @@ final class ClientTools {
                 }));
                 return;
             }
-            ObjectNode query = AgentClient.arguments();
-            query.put("kind", "player");
-            query.put("target", hello.player().name());
-            JsonNode state = session.agent().call(
-                    "state_query", query, within(LOOKUP_TIMEOUT, HURRIED_LOOKUP));
-            answers.put(name, state.path("online").asBoolean(false)
-                    && hello.player().uuid().equalsIgnoreCase(state.path("uuid").asText("")));
+            answers.put(name, sees(playerOn(session, hello.player()), hello.player()));
         } catch (RuntimeException e) {
             failures.put(name, ClientReport.printable(
                     String.valueOf(e.getMessage()), MAX_MESSAGE_CHARS));

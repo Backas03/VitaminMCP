@@ -250,6 +250,76 @@ class RejoinTest {
     }
 
     @Test
+    void aPlayerWhoIsOnTheServerAlreadyIsNotPutOut() {
+        seenAndCutOff();
+        survival.online = true;
+
+        assertEquals("player_online: Backas is on the server of session 'survival' already, and a "
+                + "second game with that account may put them out, so the game was not sent back. "
+                + "Ask the person whether they play there with another game. If not, that server "
+                + "has not noticed yet that this game was cut off: make the same call again in "
+                + "half a minute." + NOTHING, standIns.refusal(REJOIN));
+        assertEquals(List.of(), asked());
+
+        survival.online = false;
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+    }
+
+    @Test
+    void anAgentThatDoesNotSayWhoIsOnlineLetsNobodyIn() {
+        seenAndCutOff();
+        String silent = "player_online: the agent of session 'survival' did not say whether "
+                + "Backas is on its server (";
+        String after = "), so the game was not sent back: a second game with that account may put "
+                + "the first one out. Check that the server and its VitaminMCP plugin answer, and "
+                + "make the same call again." + NOTHING;
+        survival.broken = Set.of("state_query");
+        String broken = standIns.refusal(REJOIN);
+        assertTrue(broken.startsWith(silent) && broken.endsWith(after), broken);
+
+        survival.broken = Set.of();
+        survival.saysOnline = false;
+        String unclear = standIns.refusal(REJOIN);
+        assertTrue(unclear.startsWith(silent) && unclear.endsWith(after), unclear);
+        assertEquals(List.of(), asked());
+    }
+
+    @Test
+    void anAgentThatSaysOnlyLaterWhoIsOnlineIsWaitedFor() {
+        seenAndCutOff();
+        survival.broken = Set.of("state_query");
+        atTheThird("state_query", () -> survival.broken = Set.of());
+
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+    }
+
+    @Test
+    void aPlayerAnotherSessionSeesIsNotPutOutEither() throws IOException {
+        StandInAgent skyblock = standIns.session("skyblock", 25599);
+        skyblock.online = false;
+        seenAndCutOff();
+        skyblock.online = true;
+
+        String said = standIns.refusal(REJOIN);
+        assertTrue(said.startsWith("player_online: Backas is on the server of session 'skyblock' "
+                + "already, "), said);
+        assertEquals(List.of(), asked());
+
+        skyblock.broken = Set.of("state_query");
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+    }
+
+    @Test
+    void theTimeTheQuestionsTookIsPartOfTheUptime() {
+        seenAndCutOff();
+        survival.stateQueryMillis = 700;
+
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+        long uptime = asked().get(0).path("serverUptimeMillis").asLong();
+        assertTrue(uptime >= 8_250 + 700, String.valueOf(uptime));
+    }
+
+    @Test
     void anAttemptThatDoesNotReachTheWorldSaysWhatIsKnown() {
         seenAndCutOff();
         mod.during = path -> { };
