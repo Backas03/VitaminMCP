@@ -94,6 +94,7 @@ final class ClientTools {
     private static final Duration BACK_IN_PLAY_POLL = Duration.ofMillis(100);
     private static final Duration AGENT_POLL = Duration.ofMillis(250);
     private static final Duration AGENT_LIMIT = Duration.ofSeconds(25);
+    private static final Duration SEEN_AGAIN_LIMIT = Duration.ofSeconds(5);
     static final String CLIENT_MOVED = "client_moved";
     private static final String NEVER_CONNECTED = "The game could not connect to a server, so "
             + "there is nothing to capture. Check that the server is running and reachable, then "
@@ -134,6 +135,12 @@ final class ClientTools {
     private static final String SEND_THE_LISTED_COMMAND = "No agent of an open session sees the "
             + "player there. If the game is on another server behind a proxy now, send the command "
             + "that the person listed for that in the mod's config, alone in its call.";
+    private static final String NOT_KNOWN_WHERE = "Whether the player is on the server of an open "
+            + "session is not known, because an agent did not answer: 'couldNotAsk' says which. "
+            + "Make the same call again in a few seconds; it only looks while the game is "
+            + "connected.";
+    private static final String NOT_SEEN_AFTERWARDS = "The game reached the world, but it was not "
+            + "seen there afterwards. Look at it with client_inspect.";
     private static final String LOADING = "The game is loading resources";
     private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
             + "client_pack_loaded when a pack was sent.";
@@ -749,10 +756,12 @@ final class ClientTools {
                 throw untouched(List.of(whyNotPaired(asked, client.hello(),
                         ClientPairing.Decision.none(List.of()), null)), asked);
             }
-            Chosen there = confirmed(client, asked);
-            return rejoined(there, true, 0, client.hello().phase(), client.hello().visit(), null,
-                    null, "The game is still connected, so nothing was done."
-                            + (there.session() == null ? " " + SEND_THE_LISTED_COMMAND : ""),
+            long visit = client.hello().visit();
+            Chosen there = confirmed(client, visit, Duration.ZERO, asked, call);
+            String next = whatNext(there, visit, asked);
+            return rejoined(there, true, 0, client.hello().phase(), visit, null, null,
+                    "The game is still connected, so nothing was done."
+                            + (next == null ? "" : " " + next),
                     asked);
         }
         Stay stay = stays.get(client.hello().instanceId());
@@ -771,9 +780,11 @@ final class ClientTools {
                     + (NOT_REJOINED.contains(e.code()) ? "." : ". Whether the game joins now "
                             + "cannot be told. Look at it with client_inspect."), e);
         }
-        Chosen there = reply.joined() ? confirmed(client, asked) : new Chosen(client, null, null);
+        Chosen there = !reply.joined() ? new Chosen(client, null, null)
+                : confirmed(client, reply.visit(), agentLimit.compareTo(SEEN_AGAIN_LIMIT) < 0
+                        ? agentLimit : SEEN_AGAIN_LIMIT, asked, call);
         return rejoined(there, reply.joined(), reply.waitedMillis(), reply.phase(), reply.visit(),
-                reply.screen(), reply.reason(), afterRejoining(reply, there), asked);
+                reply.screen(), reply.reason(), afterRejoining(reply, there, asked), asked);
     }
 
     private static List<ClientLink.Client> in(
@@ -874,23 +885,52 @@ final class ClientTools {
         }
     }
 
-    private Chosen confirmed(ClientLink.Client client, Asked asked) {
-        ClientLink.Discovery found = discover();
-        ClientLink.Client now = found.clients().stream()
-                .filter(each -> each.hello().instanceId().equals(client.hello().instanceId()))
-                .findFirst().orElse(client);
-        ClientPairing.Decision decision =
-                pair(now.hello(), "", asked.sessions(), asked.failures());
-        boolean sure = now.hello().in(ClientPhase.PLAY) && decision.session() != null
-                && BY_UUID.contains(decision.pairedBy())
-                && whyItMayBeSomeoneElse(now, decision, asked, found) == null;
-        return sure ? new Chosen(now, decision.session(), decision.pairedBy())
-                : new Chosen(now, null, null);
+    private Chosen confirmed(ClientLink.Client client, long visit, Duration limit, Asked asked,
+            Call call) {
+        long end = System.nanoTime() + limit.toNanos();
+        while (true) {
+            asked.failures().clear();
+            ClientLink.Discovery found = discover();
+            ClientLink.Client now = found.clients().stream()
+                    .filter(each -> each.hello().instanceId().equals(client.hello().instanceId()))
+                    .findFirst().orElse(client);
+            boolean mayChange = true;
+            if (inPlay(now.hello(), visit)) {
+                ClientPairing.Decision decision =
+                        pair(now.hello(), "", asked.sessions(), asked.failures());
+                if (decision.session() != null && BY_UUID.contains(decision.pairedBy())
+                        && whyItMayBeSomeoneElse(now, decision, asked, found) == null) {
+                    return new Chosen(now, decision.session(), decision.pairedBy());
+                }
+                mayChange = decision.session() == null && decision.ambiguous().isEmpty()
+                        && asked.sessions().entrySet().stream().anyMatch(each ->
+                                isAt(now.hello(), each.getKey(), each.getValue()));
+            }
+            if (!mayChange || call.cancelled() || System.nanoTime() >= end) {
+                return new Chosen(now, null, null);
+            }
+            pause(AGENT_POLL);
+        }
     }
 
-    private static String afterRejoining(RejoinReply reply, Chosen there) {
+    private static boolean inPlay(ClientHello hello, long visit) {
+        return hello.in(ClientPhase.PLAY) && hello.visit() >= visit;
+    }
+
+    private static String whatNext(Chosen there, long visit, Asked asked) {
+        if (there.session() != null) {
+            return null;
+        }
+        if (!asked.failures().isEmpty()) {
+            return NOT_KNOWN_WHERE;
+        }
+        return inPlay(there.client().hello(), visit)
+                ? SEND_THE_LISTED_COMMAND : NOT_SEEN_AFTERWARDS;
+    }
+
+    private static String afterRejoining(RejoinReply reply, Chosen there, Asked asked) {
         if (reply.joined()) {
-            return there.session() == null ? SEND_THE_LISTED_COMMAND : null;
+            return whatNext(there, reply.visit(), asked);
         }
         return reply.reason() != null
                 ? "The game was turned away: 'reason' is what the server or the game said, not "

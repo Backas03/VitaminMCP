@@ -29,6 +29,10 @@ class RejoinTest {
     private static final String LISTED = "No agent of an open session sees the player there. If "
             + "the game is on another server behind a proxy now, send the command that the person "
             + "listed for that in the mod's config, alone in its call.";
+    private static final String NOT_KNOWN = "Whether the player is on the server of an open "
+            + "session is not known, because an agent did not answer: 'couldNotAsk' says which. "
+            + "Make the same call again in a few seconds; it only looks while the game is "
+            + "connected.";
 
     @TempDir
     Path home;
@@ -66,6 +70,31 @@ class RejoinTest {
                 survival.online = true;
             }
         };
+    }
+
+    private void onceBack(Runnable then) {
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                mod.hello.put("phase", "play").put("visit", 5);
+                then.run();
+            }
+        };
+    }
+
+    private AtomicInteger atTheThird(String tool, Runnable then) {
+        AtomicInteger asked = new AtomicInteger();
+        survival.during = each -> {
+            if (tool.equals(each) && asked.incrementAndGet() == 3) {
+                then.run();
+            }
+        };
+        return asked;
+    }
+
+    private void assertTheWayBackIsKnown() {
+        cutOff();
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+        assertEquals(5, asked().getLast().path("visit").asLong());
     }
 
     private List<JsonNode> asked() {
@@ -110,6 +139,114 @@ class RejoinTest {
         assertTrue(answer.path("pairedBy").isNull() && answer.path("session").isNull(),
                 answer.toString());
         assertEquals(LISTED, answer.path("note").asText());
+    }
+
+    @Test
+    void aGameWhoseStateIsBehindItsAnswerIsLookedAtAgain() {
+        seenAndCutOff();
+        AtomicInteger hellos = new AtomicInteger();
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                hellos.set(1);
+                mod.hello.put("phase", "connecting").put("visit", 4);
+                survival.online = true;
+            } else if (ClientWire.HELLO.equals(path) && hellos.get() > 0
+                    && hellos.incrementAndGet() == 4) {
+                mod.hello.put("phase", "play").put("visit", 5);
+            }
+        };
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals("survival", answer.path("session").asText());
+        assertEquals("uuid", answer.path("pairedBy").asText());
+        assertEquals(false, answer.has("note"));
+        assertTheWayBackIsKnown();
+    }
+
+    @Test
+    void aGameThatIsNotSeenInTheWorldAfterwardsIsNotSentAnywhere() {
+        seenAndCutOff();
+        mod.during = path -> {
+            if (ClientWire.REJOIN.equals(path)) {
+                mod.hello.put("phase", "play").put("visit", 4);
+                survival.online = true;
+            }
+        };
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertTrue(answer.path("joined").asBoolean() && answer.path("session").isNull(),
+                answer.toString());
+        assertEquals("The game reached the world, but it was not seen there afterwards. Look at "
+                + "it with client_inspect.", answer.path("note").asText());
+    }
+
+    @Test
+    void anAgentThatAnswersLateIsAskedAgain() {
+        seenAndCutOff();
+        AtomicInteger looks = new AtomicInteger();
+        onceBack(() -> {
+            survival.online = true;
+            survival.broken = Set.of("state_query");
+            survival.during = tool -> {
+                if ("state_query".equals(tool) && looks.incrementAndGet() == 3) {
+                    survival.broken = Set.of();
+                }
+            };
+        });
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertEquals("survival", answer.path("session").asText());
+        assertEquals(false, answer.has("couldNotAsk") || answer.has("note"), answer.toString());
+        assertEquals(3, looks.get());
+        assertTheWayBackIsKnown();
+    }
+
+    @Test
+    void aPlayerTheAgentSeesOnlyLaterIsStillConfirmed() {
+        seenAndCutOff();
+        onceBack(() -> atTheThird("state_query", () -> survival.online = true));
+
+        assertEquals("survival", standIns.act(REJOIN).path("session").asText());
+        assertTheWayBackIsKnown();
+    }
+
+    @Test
+    void anAgentThatStaysSilentIsNamedInsteadOfAnotherServer() {
+        seenAndCutOff();
+        onceBack(() -> {
+            survival.online = true;
+            survival.broken = Set.of("state_query");
+        });
+
+        JsonNode answer = standIns.act(REJOIN);
+
+        assertTrue(answer.path("joined").asBoolean() && answer.path("session").isNull(),
+                answer.toString());
+        assertTrue(answer.path("couldNotAsk").has("survival"), answer.toString());
+        assertEquals(NOT_KNOWN, answer.path("note").asText());
+        assertEquals("The game is still connected, so nothing was done. " + NOT_KNOWN,
+                standIns.act(REJOIN).path("note").asText());
+
+        survival.broken = Set.of();
+        assertEquals("survival", standIns.act(REJOIN).path("session").asText());
+        assertEquals(1, asked().size());
+        assertTheWayBackIsKnown();
+    }
+
+    @Test
+    void aGameThatNoOpenSessionCanMatchIsLookedAtOnce() {
+        seenAndCutOff();
+        AtomicInteger looks = new AtomicInteger();
+        onceBack(() -> {
+            ((ObjectNode) mod.hello.path("server")).put("connected", "127.0.0.1:25599");
+            survival.during = tool -> looks.incrementAndGet();
+        });
+
+        assertEquals(LISTED, standIns.act(REJOIN).path("note").asText());
+        assertEquals(1, looks.get());
     }
 
     @Test

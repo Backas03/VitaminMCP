@@ -214,7 +214,7 @@ final class StandInMod implements AutoCloseable {
                 return;
             }
             ObjectNode sent = body.deepCopy();
-            if (body != hello) {
+            if (body != hello && body != rejoined) {
                 sent.put("phase", hello.path("phase").asText());
                 sent.put("visit", hello.path("visit").asLong() - visitsBehind);
             }
