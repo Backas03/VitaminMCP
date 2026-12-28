@@ -128,6 +128,9 @@ public final class Rejoin {
 
     public synchronized void escaped() {
         left = true;
+        if (attempt != null && attempt.end.isDone()) {
+            abort(null);
+        }
     }
 
     public synchronized void tick(Place now) {
@@ -155,12 +158,6 @@ public final class Rejoin {
                 abort(new Refusal(ClientError.INTERNAL,
                         "The mod failed to join the server again. The game log has the details."));
             }
-        }
-    }
-
-    public synchronized void personStopped() {
-        if (attempt != null && attempt.end.isDone()) {
-            abort(null);
         }
     }
 

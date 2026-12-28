@@ -223,7 +223,6 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     private void personStopped() {
         inUse.stopped();
-        rejoin.personStopped();
         if (launched != null) {
             launched.personStopped();
         }

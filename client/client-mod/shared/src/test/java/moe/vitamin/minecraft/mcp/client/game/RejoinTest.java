@@ -224,7 +224,6 @@ class RejoinTest {
     @Test
     void escOnTheDisconnectScreenCountsAsLeavingIt() {
         lose(false);
-        rejoin.escaped();
         assertFalse(escape());
         lose(false);
         assertEquals("cancelled", refused(3, ADDRESS, 0).code());
@@ -387,11 +386,15 @@ class RejoinTest {
         rejoin.tick(now);
         assertEquals("cancelled", refusal(end).code());
         nothingConnectsLater();
-        pass(58_000);
+        pass(60_000);
         assertEquals("cancelled", refused(3, ADDRESS, 0).code());
-        assertThrows(Refusal.class, () -> rejoin.begin(request(OTHER, 3, ADDRESS, 0), nanos.get(), now, input));
-        pass(1_000);
-        rejoin.begin(request(OTHER, 3, ADDRESS, 0), nanos.get(), now, input);
+        assertEquals("cancelled", assertThrows(Refusal.class,
+                () -> rejoin.begin(request(OTHER, 3, ADDRESS, 0), nanos.get(), now, input)).code());
+
+        visits += 2;
+        play();
+        lose(false);
+        rejoin.begin(request(OTHER, visits, ADDRESS, 0), nanos.get(), now, input);
     }
 
     @Test
@@ -400,6 +403,8 @@ class RejoinTest {
         CompletableFuture<Rejoin.End> end = begin(3, 0);
         connect();
         assertTrue(escape());
+        assertFalse(end.isDone());
+        assertEquals(2, did.size());
         rejoin.tick(now);
         assertEquals("cancelled", refusal(end).code());
         assertEquals("new abort", did.getLast());
@@ -416,10 +421,27 @@ class RejoinTest {
         assertFalse(ended(end).joined());
         assertFalse(input.held());
         pass(4_000);
-        escape();
+        assertFalse(escape());
         assertEquals("new abort", did.getLast());
         rejoin.tick(now);
         assertEquals(3, did.size());
+    }
+
+    @Test
+    void escStopsSuchAConnectionAtAnyTime() {
+        lose(false);
+        CompletableFuture<Rejoin.End> end = begin(3, 0);
+        connect();
+        pass(WAIT);
+        rejoin.tick(now);
+        assertFalse(ended(end).joined());
+        pass(600_000);
+        assertEquals(2, did.size());
+        assertFalse(escape());
+        assertEquals("new abort", did.getLast());
+        assertFalse(escape());
+        assertEquals(3, did.size());
+        assertEquals("cancelled", refused(3, ADDRESS, 0).code());
     }
 
     @Test
@@ -665,7 +687,9 @@ class RejoinTest {
     }
 
     private boolean escape() {
-        return input.escape(rejoin::personStopped);
+        rejoin.escaped();
+        return input.escape(() -> {
+        });
     }
 
     private CompletableFuture<Rejoin.End> begin(long asked, long uptimeMillis) {

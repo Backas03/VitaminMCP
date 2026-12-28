@@ -236,7 +236,14 @@ class LostConnectionTest {
         });
         assertFalse(end.join().joined());
         assertEquals(List.of("connect"), did);
-        control.dropsKey(ESCAPE, 1);
+        GameObjects.set(hidden(hidden("input"), "lease"), "lastEnd",
+                System.nanoTime() - Duration.ofMinutes(10).toNanos());
+        Object keys = hidden(hidden("hands"), "input");
+        GameObjects.set(keys, "dispatching", true);
+        assertFalse(control.dropsKey(ESCAPE, 1));
+        assertEquals(List.of("connect"), did);
+        GameObjects.set(keys, "dispatching", false);
+        assertFalse(control.dropsKey(ESCAPE, 1));
         assertEquals(List.of("connect", "abort"), did);
     }
 
@@ -327,9 +334,13 @@ class LostConnectionTest {
     }
 
     private Object hidden(String name) throws ReflectiveOperationException {
-        Field field = ClientControl.class.getDeclaredField(name);
+        return hidden(control, name);
+    }
+
+    private static Object hidden(Object owner, String name) throws ReflectiveOperationException {
+        Field field = owner.getClass().getDeclaredField(name);
         field.setAccessible(true);
-        return field.get(control);
+        return field.get(owner);
     }
 
     private void loseTheWorld() throws Exception {
