@@ -491,7 +491,7 @@ state the scenario never described makes those failures meaningless.
 | `assert_event` | `eventType` | `player`, `sinceSequence`, `timeoutMillis` |
 | `assert_inventory` | `bot` or `player` | `title`, `size`, `which`, `slots[]` (below) |
 | `assert_message` | `bot`, `contains` | whether what the server told that bot contains this string |
-| `screenshot` | | `annotate`: `none` (default) or `slots`; `client`, `timeoutMillis` |
+| `screenshot` | | `annotate`: `none` (default) or `slots`; `width` with `height`, `guiScale`; `client`, `timeoutMillis` |
 | `client_settled` | | waits until the real client's screen stops changing. `client`, `timeoutMillis` |
 | `client_pack_loaded` | | waits until every resource pack the server sent is loaded. `client`, `timeoutMillis` |
 | `client_screen_open` | | waits for an open screen. `title` (part of it, case-sensitive), `client`, `timeoutMillis` |
@@ -769,8 +769,8 @@ in `pairedBy` how the two were matched:
 
 | `pairedBy` | |
 |---|---|
-| `uuid` | the agent has the player of that game online |
-| `uuid_and_address` | several sessions have that player online, and the address decided |
+| `uuid` | the agent has the player of that game online, or sees in the server's log that they are joining |
+| `uuid_and_address` | that is so on several sessions, and the address decided |
 | `last_pair` | the game is not in play now, but it was paired with this session at the same address. An inference |
 | `address` | the game is not in play, and only the address fits. An inference |
 | `explicit` | you named the client |
@@ -793,18 +793,20 @@ tooltips, slots, packs, problems, log lines or long texts.
 client_inspect {}
 client_inspect {"annotate": "slots"}
 client_inspect {"region": {"x": 600, "y": 200, "width": 400, "height": 300}}
+client_inspect {"width": 2560, "height": 1440, "guiScale": 0}
 ```
 
 The answer carries the image, at most 1280 pixels on its long side, and these fields:
 
 | Field | Meaning |
 |---|---|
-| `settled` | `true` when the screen had stopped changing: resources loaded, terrain drawn. `false` when `timeoutMillis` ran out first |
+| `settled` | `true` when the screen had stopped changing: resources loaded, terrain drawn. `false` when `timeoutMillis` ran out first or, at another resolution, when the screen was still changing after 5 seconds, or the computer draws too slowly to tell |
 | `waitingFor` | what was still going on: `server`, `resource_reload`, `terrain`, `frames` |
 | `synced` | the game had handled everything the server sent before the call. If `false`, `syncSkipped` says why |
 | `phase` | `play`, `configuration`, `connecting`, `disconnected` |
 | `screen` | the title of the open screen |
 | `width`, `height` | the size of the original |
+| `guiScale` | the GUI Scale the game drew it with |
 | `file` | the original on disk |
 | `shown` | which `region` of the original the image is, and its `scale` |
 
@@ -813,6 +815,19 @@ The answer carries the image, at most 1280 pixels on its long side, and these fi
 - **`annotate: "slots"` outlines and numbers the slots** of the open menu on the image, and lists
   them in `slots`. The file on disk is not drawn on. Slots that are too small for a number are
   counted in `shown.slotsWithoutNumber`, and `shown.note` says what to do.
+- **`width` and `height` draw the picture at another resolution**, to see how a pack, HUD or menu
+  looks there. From 320x240 up to as many pixels as 3840x2160 has, in any shape, with no side over
+  7680. `guiScale`, from 0 to 24, draws it with another GUI Scale, where `0` is Auto. The game takes the
+  largest scale that fits when the one asked for is too large. All of it is for this one picture.
+- The window keeps its size and shows its last picture until that is over: usually a moment, about 5
+  seconds when the screen keeps changing, and longer on a computer that draws very slowly. Until then, clicks and scrolling in an open window do nothing.
+  Neither do keys in a menu with slots, except Esc and typing in a text field. With no window open, the
+  person's keys and mouse work as always. None of this needs `control=true`.
+- To the open screen, that is a resize of the window and back. The game's usual screens keep what is
+  typed, but the search of the recipe book has to be clicked again to go on typing. A screen of another
+  mod may lose the text.
+- Such a picture has `resized: true`, and `click_at` and `scroll` refuse a place in it, because its
+  buttons are not where the window has them. Take a normal one first.
 - `timeoutMillis` is 10000 by default and 60000 at most.
 - The window may be covered or in the background. It must not be minimized: that is
   `not_rendering`.
@@ -828,7 +843,8 @@ client_inspect {"what": "state"}
 ```
 
 - `screen` has the `title` and, for a menu, every slot: its item with `id`, `count`, `name` and
-  the `tooltip` as the player reads it, and its place in pixels of the original screenshot.
+  the `tooltip` as the player reads it, and its place in pixels of the original of a normal screenshot,
+  not of one at another resolution.
 - `slot` counts through the whole open menu, and is the number `click_slot` takes. `inventory`
   (`menu` or `player`) and `index` are the numbers to compare with
   `state_query kind="inventory"`.
@@ -896,7 +912,7 @@ fails instead of passing. In a game that `client_launch` started,
 | `wait_ticks` | `ticks` | |
 
 - In `click_at` and `scroll`, `x` and `y` are pixels of the **image** `client_inspect` returned, and
-  `picture` is its `file`.
+  `picture` is its `file`. It has to be a picture without `resized: true`.
 - `modifiers` is a list of `shift`, `control` and `alt`. `sneak: true` sneaks for that step only.
 - One call takes at most 200 inputs and 1200 ticks. 20 ticks are a second, and a `break_block` counts
   as 600 unless `ticks` says less.
@@ -904,6 +920,22 @@ fails instead of passing. In a game that `client_launch` started,
   console command, or hold a movement key: `{"action": "press_key", "key": "key.forward",
   "ticks": 20}`.
 - One caller at a time holds the controls. Another one gets `busy`.
+
+**While the game is still joining**, a window can be open already: the resource pack prompt, or a dialog
+of the server. `click_widget`, `click_at`, `press_key`, `type_text`, `scroll` and `wait_ticks` work on it.
+The other actions need the world, and are refused with `bad_request` until the player is in.
+
+```json
+{"steps": [{"action": "click_widget", "label": "Proceed"}]}
+```
+
+`label` is the text on the button in the language of the game; `client_inspect` shows it. The answer has
+`syncSkipped: "not_in_play"`, and says nothing about the pack: wait for the player with `wait_for`, or
+look at `packs` with `what: "diagnostics"`. Once the player is in, a key that is still held is let go, and
+only a `wait_ticks` goes on. Any other step after that is refused with `cancelled`.
+
+The agent has to see the player joining. It reads that from the server's log, from the line
+`UUID of player ... is ...`. Without that line the answer is `not_paired`, and someone has to click.
 
 **The answer says what each step was aimed at, not what came of it.** `steps` has the block, entity,
 slot or button of each step, and `verified: false` where even the input could not be confirmed.
@@ -921,8 +953,8 @@ that is set at once, where a player drags the mouse.
 
 What it cannot do:
 
-- The resource pack prompt that opens while joining cannot be answered. Someone has to click it. A game
-  that `client_launch` started accepts the pack without the prompt.
+- Windows without a server behind them, such as the title screen or the one of a failed connection,
+  cannot be clicked.
 - `break_block` in a mine that restores its blocks at once is answered as refused by the server,
   although the block did break.
 - `click_widget` does not find a multi-line text field whose label is hidden. Use `click_at`.

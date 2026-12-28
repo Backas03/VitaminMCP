@@ -10,8 +10,10 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,21 +31,27 @@ import moe.vitamin.minecraft.mcp.client.capture.CaptureQueue;
 import moe.vitamin.minecraft.mcp.client.capture.Check;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
 import moe.vitamin.minecraft.mcp.client.capture.Sighting;
+import moe.vitamin.minecraft.mcp.client.capture.View;
 import moe.vitamin.minecraft.mcp.client.control.ControlServer;
 import moe.vitamin.minecraft.mcp.client.control.GameControl;
 import moe.vitamin.minecraft.mcp.client.control.GameState;
 import moe.vitamin.minecraft.mcp.client.control.HandshakeKeeper;
+import moe.vitamin.minecraft.mcp.client.control.InUse;
 import moe.vitamin.minecraft.mcp.client.control.RecentUse;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.client.control.WindowPicture;
 import moe.vitamin.minecraft.mcp.client.diagnostics.Diagnosis;
 import moe.vitamin.minecraft.mcp.client.diagnostics.LogTap;
 import moe.vitamin.minecraft.mcp.client.diagnostics.PrivateFolders;
+import moe.vitamin.minecraft.mcp.client.game.Border;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.CursorGrab;
+import moe.vitamin.minecraft.mcp.client.game.DrawnView;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
 import moe.vitamin.minecraft.mcp.client.game.GameHands;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
 import moe.vitamin.minecraft.mcp.client.game.GraphicsCard;
+import moe.vitamin.minecraft.mcp.client.game.KeptPicture;
 import moe.vitamin.minecraft.mcp.client.game.Png;
 import moe.vitamin.minecraft.mcp.client.game.ScreenReader;
 import moe.vitamin.minecraft.mcp.client.game.ServerJoin;
@@ -76,8 +84,10 @@ import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
 import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
@@ -95,7 +105,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             ClientHello.FEATURE_STATE,
             ClientHello.FEATURE_DIAGNOSTICS,
             ClientHello.FEATURE_WAIT,
-            ClientHello.FEATURE_ACT);
+            ClientHello.FEATURE_ACT,
+            ClientHello.FEATURE_ACT_JOINING,
+            ClientHello.FEATURE_RESIZE);
     private static final String RECENTLY_USED = " [VitaminMCP]";
     private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
     private static final int RELEASE_SECONDS = 5;
@@ -113,10 +125,19 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final GameHands hands = new GameHands(
             GameHands::heldInWindow, button -> this.human.holding(button), System::nanoTime);
     private final InputRunner input = new InputRunner(hands, System::nanoTime);
-    private final HumanInput human = new HumanInput(hands::taken, () -> input.escape(this::personStopped));
+    private final HumanInput human = new HumanInput(hands::taken,
+            () -> this.view.changed() && Minecraft.getInstance().screen != null,
+            () -> this.view.changed() && Minecraft.getInstance().screen instanceof AbstractContainerScreen<?> menu
+                    && !(menu.getFocused() instanceof EditBox text && text.canConsumeInput()),
+            () -> input.escape(this::personStopped));
     private final CursorGrab cursor = new CursorGrab();
     private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
     private final RecentUse use = new RecentUse(System::nanoTime);
+    private final InUse inUse = new InUse(System::nanoTime);
+    private final Border border = new Border();
+    private final DrawnView view = new DrawnView();
+    private final KeptPicture kept = new KeptPicture();
+    private final Queue<CompletableFuture<WindowPicture>> windowPictures = new ConcurrentLinkedQueue<>();
     private final Terrain terrain = new Terrain();
     private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay, PrivateFolders.of(
             FabricLoader.getInstance().getGameDir(),
@@ -182,6 +203,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     private void personStopped() {
+        inUse.stopped();
         if (launched != null) {
             launched.personStopped();
         }
@@ -197,6 +219,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public void opened(Connection connection) {
         link.opened(connection);
+    }
+
+    public void configurationStarted() {
+        link.configurationStarted();
     }
 
     public boolean onAllowedServer() {
@@ -220,7 +246,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     public void frameStarted() {
-        input.frame();
+        view.frameStarted();
+        if (inputGoesOn()) {
+            input.frame();
+        }
         cursor.catchUp();
         Place now = link.look();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
@@ -260,6 +289,25 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         }
     }
 
+    public int guiScale(int chosen) {
+        return view.guiScale(chosen);
+    }
+
+    public void beforeFlip() {
+        if (view.changed()) {
+            kept.show();
+        } else if (captures.wantsView()) {
+            kept.keep();
+        } else {
+            kept.forget();
+        }
+        border.draw(inUse.glow(input.held(), place.allowed()));
+        for (CompletableFuture<WindowPicture> asked = windowPictures.poll(); asked != null;
+                asked = windowPictures.poll()) {
+            asked.complete(Border.picture(view.width(), view.height(), DrawnView.guiScale()));
+        }
+    }
+
     private GameState observe(boolean terrainReady) {
         Minecraft minecraft = Minecraft.getInstance();
         if (renderer == null) {
@@ -285,7 +333,17 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 launched.join(ServerJoin::to);
             }
         }
-        input.tick();
+        if (inputGoesOn()) {
+            input.tick();
+        }
+    }
+
+    private boolean inputGoesOn() {
+        return !view.changed() || GameWindow.minimized();
+    }
+
+    public boolean layingOut() {
+        return view.layingOut();
     }
 
     public void blockBroken(BlockPos position) {
@@ -302,6 +360,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public boolean dropsHumanInput() {
         return !hands.dispatching() && human.dropped();
+    }
+
+    public boolean dropsScroll() {
+        return !hands.dispatching() && human.dropsScroll();
     }
 
     public boolean dropsKey(int key, int action) {
@@ -362,7 +424,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     @Override
     public Screenshot screenshot(ScreenshotRequest request) {
         boolean slots = request.annotate().equals(ScreenshotRequest.ANNOTATE_SLOTS);
-        return whileAllowed(() -> captures.take(request.timeoutMillis(), slots));
+        View other = request.resized() ? new View(request.width(), request.height(), request.guiScale()) : null;
+        return whileAllowed(() -> captures.take(request.timeoutMillis(), slots, other));
     }
 
     @Override
@@ -397,7 +460,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     private <T> T whileAllowed(Supplier<T> answer) {
-        return whileAllowed(link.access(), () -> place, this::refusal, answer);
+        return whileAllowed(link.access(), () -> place, this::refusal, () -> inUse.during(answer));
     }
 
     static <T> T whileAllowed(
@@ -427,7 +490,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         }
         CompletableFuture<RunReport> run = input.submit(new InputOrder(request.holder(), request.holdMillis(),
                 arrivedAt, request.steps(), request.width(), request.height(), () -> interruption(request),
-                captures::synced));
+                () -> timeIsOver(link.look(), request), request.joining() ? null : captures::synced));
         LOGGER.info("VitaminMCP takes the keyboard and mouse for {} steps. Press Esc to stop it.",
                 request.steps().size());
         run.thenAccept(ClientControl::logEnd);
@@ -448,7 +511,9 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         boolean looked = request.steps().stream().anyMatch(step -> step instanceof ActStep.Look
                 || step instanceof ActStep.LookBlock || step instanceof ActStep.LookEntity);
         return new ActResult(report.ticks(), place.phase().wire(), request.visit(), report.synced(),
-                report.synced() ? null : Screenshot.SKIPPED_NO_REPLY, report.screen(), report.results(),
+                report.synced() ? null
+                        : request.joining() ? Screenshot.SKIPPED_NOT_IN_PLAY : Screenshot.SKIPPED_NO_REPLY,
+                report.screen(), report.results(),
                 looked ? List.of(ActResult.SHORTCUT_LOOK) : List.of());
     }
 
@@ -479,16 +544,28 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     private Refusal interruption(ActRequest request) {
-        Refusal barred = barred(link.look(), request);
+        Refusal barred = interruption(link.look(), request);
         return barred != null || !GameWindow.minimized() ? barred : new Refusal(ClientError.NOT_RENDERING,
                 "The game window is minimized. Restore the window and try again.");
     }
 
+    Refusal interruption(Place now, ActRequest request) {
+        return barred(now, hasJoined(now, request) ? null : elsewhere(now, request));
+    }
+
+    static Refusal timeIsOver(Place now, ActRequest request) {
+        return hasJoined(now, request) ? elsewhere(now, request) : null;
+    }
+
     Refusal barred(Place now, ActRequest request) {
+        return barred(now, elsewhere(now, request));
+    }
+
+    private Refusal barred(Place now, Refusal elsewhere) {
         if (!now.allowed()) {
             return refusal(now);
         }
-        return link.access().control() ? elsewhere(now, request) : new Refusal(ClientError.CONTROL_DISABLED,
+        return link.access().control() ? elsewhere : new Refusal(ClientError.CONTROL_DISABLED,
                 launched == null
                         ? "Control is off in this game. Only the person at the game may turn it on, with control=true in "
                                 + configFile + ". Ask them, and do not change it yourself."
@@ -501,13 +578,22 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     static Refusal elsewhere(Place now, ActRequest request) {
-        if (now.phase() == ClientPhase.PLAY && now.visitNumber() == request.visit()) {
+        ClientPhase wanted = request.joining() ? ClientPhase.CONFIGURATION : ClientPhase.PLAY;
+        if (now.phase() == wanted && now.visitNumber() == request.visit()) {
             return null;
+        }
+        if (hasJoined(now, request)) {
+            return new Refusal(ClientError.CANCELLED, "The player is in the world of the server now, and these steps "
+                    + "were for the time before that. Look at the game again before going on.");
         }
         return new Refusal(ClientError.CANCELLED, now.visitNumber() == request.visit()
                 ? "The player is not in the world of the server now; the phase is " + now.phase().wire() + "."
                 : "The game has joined a server again since the visit this request names. Check which server and "
                         + "player it is before going on.");
+    }
+
+    static boolean hasJoined(Place now, ActRequest request) {
+        return request.joining() && now.phase() == ClientPhase.PLAY && now.visitNumber() == request.visit() + 1;
     }
 
     @Override
@@ -534,7 +620,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     @Override
     public CompletableFuture<InputOutcome> input(InputScript script) {
         CompletableFuture<RunReport> run = input.submit(new InputOrder(UUID.randomUUID().toString(), 0,
-                System.nanoTime(), script.steps(), null, null, () -> null, null));
+                System.nanoTime(), script.steps(), null, null, () -> null, () -> null, null));
         CompletableFuture<InputOutcome> outcome = run.thenApply(report -> {
             if (report.failure() != null) {
                 throw report.failure() instanceof Refusal refusal
@@ -551,6 +637,13 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             }
         });
         return outcome;
+    }
+
+    @Override
+    public CompletableFuture<WindowPicture> window() {
+        CompletableFuture<WindowPicture> picture = new CompletableFuture<>();
+        windowPictures.add(picture);
+        return picture;
     }
 
     @Override
@@ -571,7 +664,23 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public void grab(Capture capture, CompletableFuture<Screenshot> result) {
-        FrameGrabber.grab(image -> writer.execute(() -> encode(image, capture, result)));
+        int guiScale = DrawnView.guiScale();
+        FrameGrabber.grab(image -> writer.execute(() -> encode(image, guiScale, capture, result)));
+    }
+
+    @Override
+    public boolean free() {
+        return !input.running() && (Minecraft.getInstance().screen == null || !GameHands.anyHeldInWindow());
+    }
+
+    @Override
+    public void show(View other) {
+        view.change(other);
+    }
+
+    @Override
+    public boolean shown() {
+        return view.shown();
     }
 
     @Override
@@ -622,14 +731,16 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         };
     }
 
-    private static void encode(NativeImage image, Capture capture, CompletableFuture<Screenshot> result) {
+    private static void encode(
+            NativeImage image, int guiScale, Capture capture, CompletableFuture<Screenshot> result) {
         try (image) {
-            Screenshot screenshot = capture.screenshot(Png.encode(image), image.getWidth(), image.getHeight());
+            Screenshot screenshot = capture.screenshot(
+                    Png.encode(image), image.getWidth(), image.getHeight(), guiScale);
             if (result.complete(screenshot)) {
                 LOGGER.info("VitaminMCP took a screenshot: {}x{}, frame {}, {}", screenshot.width(),
                         screenshot.height(), screenshot.frame(), screenshot.settled() ? "settled" : "not settled");
             }
-        } catch (IOException | RuntimeException failure) {
+        } catch (IOException | RuntimeException | Error failure) {
             result.completeExceptionally(failure);
         }
     }

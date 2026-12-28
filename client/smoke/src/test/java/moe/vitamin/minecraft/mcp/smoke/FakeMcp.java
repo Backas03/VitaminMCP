@@ -25,6 +25,9 @@ final class FakeMcp implements Mcp {
     private final Function<String, Seen> pairing;
     Function<String, Object> clients = session -> List.of();
     Function<String, Boolean> command = line -> true;
+    Function<Map<String, Object>, Reply> act = arguments -> {
+        throw new AssertionError(ActCalls.TOOL);
+    };
     Function<String, String> clientsNote = session -> null;
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
@@ -64,11 +67,12 @@ final class FakeMcp implements Mcp {
                         "output", List.of()));
             }
             case "client_inspect" -> inspect(session);
+            case ActCalls.TOOL -> act.apply(arguments);
             default -> throw new AssertionError(tool);
         };
     }
 
-    private static Reply text(Map<String, Object> payload) {
+    static Reply text(Map<String, Object> payload) {
         return new Reply(false, Json.write(payload), List.of());
     }
 

@@ -9,13 +9,18 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class PairingRunTest {
 
@@ -48,7 +53,21 @@ class PairingRunTest {
     private String behindProxyPrompt = "last_pair";
     private boolean claimsTheFirstServerAfterATransfer;
     private String unaskedAfterATransfer = "pack";
-    private String unaskedPairedBy = "address";
+    private String unaskedPairedBy = "uuid";
+    private final List<Launch> launches = new ArrayList<>();
+    private final Map<String, String> pairedAtThePrompt = new HashMap<>();
+    private final Map<String, String> pairedInTheWorld = new HashMap<>();
+    private String wrongAt = "";
+    private Wrong wrongClick;
+    private Map<String, Object> wrongAnswer = Map.of();
+
+    private enum Wrong {
+        DOES_WHAT_IT_SHOULD_REFUSE,
+        CLOSES_THE_PROMPT_THOUGH_IT_REFUSES,
+        REFUSES_THE_RIGHT_CLICK,
+        LEAVES_THE_PLAYER_BEHIND,
+        TAKES_THE_PLAYER_ELSEWHERE
+    }
 
     @AfterEach
     void stop() {
@@ -61,13 +80,13 @@ class PairingRunTest {
     private volatile String endsWith = "cancelled";
     private double walked;
 
-    private ModConfigFile config() {
-        return new ModConfigFile(out.resolve("config").resolve(ModConfigFile.NAME));
+    private ModConfigFile config(String run) {
+        return new ModConfigFile(out.resolve(run).resolve("config").resolve(ModConfigFile.NAME));
     }
 
-    private boolean control() {
+    private boolean control(String run) {
         try {
-            return Files.readString(config().file()).contains("control=true");
+            return Files.readString(config(run).file()).contains("control=true");
         } catch (IOException e) {
             return false;
         }
@@ -102,15 +121,19 @@ class PairingRunTest {
 
     private RunningClient start(Launch launch) {
         try {
+            launches.add(launch);
             FakeClient client = new FakeClient(number -> Screens.titleScreen());
             if (launch.username().equals(PairingRun.BEHIND_PROXY)) {
-                client.control = this::control;
                 client.onAct = this::act;
             }
             clients.put(launch.username(), client);
             where.put(launch.username(), "a");
+            client.control = () -> control(launch.run());
             if (launch.username().equals(PairingRun.DIRECT)) {
                 client.typed = "localhost";
+            } else if (launch.username().equals(PairingRun.PACKED)) {
+                where.put(PairingRun.PACKED, "pack");
+                client.phase = promptOpens ? "configuration" : "play";
             } else if (launch.username().equals(PairingRun.PROMPTED)) {
                 client.onInput = () -> {
                     if (promptOpens && client.inputs.getLast().contains("/server pack")) {
@@ -154,15 +177,52 @@ class PairingRunTest {
         };
     }
 
+    private boolean joining(String player) {
+        FakeClient client = clients.get(player);
+        return client != null && client.quits == 0 && client.phase.equals("configuration");
+    }
+
+    private Mcp.Reply click(Set<String> open, Map<String, Object> arguments) {
+        Launch launch = launches.getLast();
+        FakeClient client = clients.get(launch.username());
+        Object session = arguments.get("session");
+        Object action = Json.object(Json.array(arguments.get("steps")).getFirst()).get("action");
+        Wrong now = wrongAt.equals(launch.username()) ? wrongClick : null;
+        String refusal = action.equals("jump") ? "bad_request: there is no world for [jump]"
+                : !control(launch.run()) ? "control_disabled: ask for control=true in " + ModConfigFile.NAME
+                : !open.contains("pack") || session != null && !session.equals("pack")
+                        ? "not_paired: the game is still joining and session '" + session + "' does not show it"
+                : now == Wrong.REFUSES_THE_RIGHT_CLICK ? "input_ignored: the button is not there" : null;
+        if (refusal == null || now == Wrong.DOES_WHAT_IT_SHOULD_REFUSE
+                || now == Wrong.CLOSES_THE_PROMPT_THOUGH_IT_REFUSES) {
+            client.configurationScreen = "Joining world...";
+            client.phase = now == Wrong.LEAVES_THE_PLAYER_BEHIND ? "configuration" : "play";
+            where.put(launch.username(), now == Wrong.TAKES_THE_PLAYER_ELSEWHERE ? "a" : "pack");
+        }
+        if (refusal != null && now != Wrong.DOES_WHAT_IT_SHOULD_REFUSE) {
+            return new Mcp.Reply(true, refusal, List.of());
+        }
+        Map<String, Object> answer = new HashMap<>(Map.of("client", client.instanceId, "session", "pack",
+                "pairedBy", "uuid", "synced", false, "syncSkipped", "not_in_play"));
+        if (wrongAt.equals(launch.username())) {
+            answer.putAll(wrongAnswer);
+        }
+        return FakeMcp.text(answer);
+    }
+
     private FakeMcp.Seen rightly(String session) {
+        if (joining(PairingRun.PACKED)) {
+            return new FakeMcp.Seen(clients.get(PairingRun.PACKED).instanceId,
+                    pairedAtThePrompt.getOrDefault(PairingRun.PACKED, "uuid"), "configuration", Screens.titleScreen());
+        }
         FakeClient waiting = clients.get(PairingRun.PROMPTED);
-        if (waiting != null && waiting.quits == 0 && waiting.phase.equals("configuration")) {
+        if (joining(PairingRun.PROMPTED)) {
             return "a".equals(session) && behindProxyPrompt != null
                     ? new FakeMcp.Seen(waiting.instanceId, behindProxyPrompt, "configuration", Screens.titleScreen())
                     : null;
         }
         FakeClient moved = clients.get(PairingRun.TRANSFERRED);
-        if (moved != null && moved.quits == 0 && moved.phase.equals("configuration")) {
+        if (joining(PairingRun.TRANSFERRED)) {
             if ("a".equals(session) && claimsTheFirstServerAfterATransfer) {
                 return new FakeMcp.Seen(moved.instanceId, "last_pair", "configuration", Screens.titleScreen());
             }
@@ -172,7 +232,9 @@ class PairingRunTest {
                         : new FakeMcp.Seen(moved.instanceId, unaskedPairedBy, "configuration", Screens.titleScreen());
             }
             return session.equals("pack")
-                    ? new FakeMcp.Seen(moved.instanceId, "address", "configuration", Screens.titleScreen())
+                    ? new FakeMcp.Seen(moved.instanceId,
+                            pairedAtThePrompt.getOrDefault(PairingRun.TRANSFERRED, "uuid"), "configuration",
+                            Screens.titleScreen())
                     : null;
         }
         for (Map.Entry<String, FakeClient> entry : clients.entrySet()) {
@@ -185,7 +247,8 @@ class PairingRunTest {
             }
             String set = transports.get(session).shown;
             if (here && client.phase.equals("play")) {
-                return new FakeMcp.Seen(client.instanceId, "uuid", "play", Screens.normal(set));
+                return new FakeMcp.Seen(client.instanceId, pairedInTheWorld.getOrDefault(
+                        session + " " + entry.getKey(), "uuid"), "play", Screens.normal(set));
             }
             if (here && client.phase.equals("disconnected")) {
                 boolean remembered = moving ? !forgetsLastPair : !pairsKickedByAddress;
@@ -201,18 +264,42 @@ class PairingRunTest {
     }
 
     private Checks pairing() {
+        PairingRun run = prepared(new Checks());
+        run.run(new PairingRun.Backend("a", transports.get("a"), 25565, 25595, "a"),
+                new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"),
+                packed(), 25577, () -> {
+                    if (proxyStops) {
+                        clients.get(PairingRun.BEHIND_PROXY).phase = "disconnected";
+                        clients.get(PairingRun.BEHIND_PROXY).visit += disconnectCountsAsAVisit ? 1 : 0;
+                    }
+                });
+        return run.checks();
+    }
+
+    private PairingRun.Backend packed() {
+        return new PairingRun.Backend("pack", transports.get("pack"), 25567, 25597, "a");
+    }
+
+    private PairingRun prepared(Checks checks) {
         PairingRun run = new PairingRun(Screens.spec(), this::start, () -> {
             FakeMcp mcp = new FakeMcp(out.resolve("home/shots"), this::seen);
             mcp.settled = () -> unsettled-- <= 0;
             mcp.unasked = () -> unaskedAfterATransfer;
+            Set<String> open = new HashSet<>();
+            mcp.clients = session -> {
+                open.add(session);
+                return List.of();
+            };
+            mcp.act = arguments -> click(open, arguments);
             if (neverAnswersAfterArriving) {
                 mcp.refusal = "client_moved: the client changed";
             }
             opened.add(mcp);
             return mcp;
         }, out, Path.of("pack.zip"), new SmokeRun.Timeouts(
-                Duration.ofSeconds(5), joining, patient), launched -> config(), this::console,
-                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)), "1.21.8");
+                Duration.ofSeconds(5), joining, patient), this::config, this::console,
+                new Scene.Patience(Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(1)), "1.21.8",
+                checks);
         for (FakeTransport transport : transports.values()) {
             transport.whereabouts = () -> stands(transport);
             transport.onCommand = command -> {
@@ -231,25 +318,26 @@ class PairingRunTest {
                 }
             };
         }
-        run.run(new PairingRun.Backend("a", transports.get("a"), 25565, 25595, "a"),
-                new PairingRun.Backend("b", transports.get("b"), 25566, 25596, "b"),
-                new PairingRun.Backend("pack", transports.get("pack"), 25567, 25597, "a"), 25577, () -> {
-                    if (proxyStops) {
-                        clients.get(PairingRun.BEHIND_PROXY).phase = "disconnected";
-                        clients.get(PairingRun.BEHIND_PROXY).visit += disconnectCountsAsAVisit ? 1 : 0;
-                    }
-                });
-        return run.checks();
+        return run;
+    }
+
+    @Test
+    void clicksThePromptOfTheFirstServerWithoutAProxyForTheRunOfAnotherCheck() {
+        Checks shared = new Checks();
+        prepared(shared).promptOfTheFirstServer(packed());
+        assertEquals(Map.of("packPromptOfTheFirstServerIsClickedOnceControlIsOn", "passed"), shared.results());
+        assertEquals(List.of(PairingRun.PACKED), List.copyOf(clients.keySet()));
     }
 
     @Test
     void passesWhenEverySessionSeesItsOwnClient() {
         Checks checks = pairing();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
-        assertEquals(14, checks.results().size(), checks.results().toString());
-        assertEquals(4, opened.size());
+        assertEquals(17, checks.results().size(), checks.results().toString());
+        assertEquals(5, opened.size());
+        assertEquals(5, launches.size());
         assertEquals(8, switches);
-        assertTrue(control());
+        assertTrue(control("pairing-proxy"));
         List<?> moves = (List<?>) checks.notes().get("switchAnswers");
         assertEquals(4, moves.size());
         for (Object move : moves) {
@@ -424,7 +512,8 @@ class PairingRunTest {
         patient = Duration.ofMillis(1500);
         Checks checks = pairing();
         assertEquals(List.of("packScreenBehindTheProxyIsTheLastPair",
-                "packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(), checks.results().toString());
+                "packScreenOfAnotherAddressIsNotTheFirstServer",
+                "packPromptOfTheFirstServerIsClickedOnceControlIsOn"), checks.failed(), checks.results().toString());
         assertTrue(String.valueOf(checks.results().get("packScreenOfAnotherAddressIsNotTheFirstServer"))
                 .contains("phase play"), checks.results().toString());
     }
@@ -462,11 +551,112 @@ class PairingRunTest {
     }
 
     @Test
-    void failsWhenTheFirstQuestionAfterATransferIsNotPairedByAddress() {
-        unaskedPairedBy = "last_pair";
+    void failsWhenTheFirstQuestionAfterATransferIsNotPairedByUuid() {
+        unaskedPairedBy = "address";
         Checks checks = pairing();
         assertEquals(List.of("packScreenOfAnotherAddressIsNotTheFirstServer"), checks.failed(),
                 checks.results().toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({PairingRun.TRANSFERRED + ",packScreenOfAnotherAddressIsNotTheFirstServer",
+            PairingRun.PACKED + ",packPromptOfTheFirstServerIsClickedOnceControlIsOn"})
+    void failsWhenThePackScreenIsPairedOnlyByAddress(String player, String check) {
+        pairedAtThePrompt.put(player, "address");
+        failsOnly(check);
+    }
+
+    private static final Map<String, String> CLICKED = Map.of(
+            PairingRun.PROMPTED, "packPromptBehindTheProxyIsClickedOnlyForItsOwnServer",
+            PairingRun.TRANSFERRED, "packPromptAfterATransferTakesAClickButNoWorldStep",
+            PairingRun.PACKED, "packPromptOfTheFirstServerIsClickedOnceControlIsOn");
+
+    private static Set<String> clicked() {
+        return CLICKED.keySet();
+    }
+
+    private String failsOnly(String check) {
+        Checks checks = pairing();
+        assertEquals(List.of(check), checks.failed(), checks.results().toString());
+        return String.valueOf(checks.results().get(check));
+    }
+
+    private String failsWhen(String player, Wrong happens) {
+        wrongAt = player;
+        wrongClick = happens;
+        return failsOnly(CLICKED.get(player));
+    }
+
+    @Test
+    void reachesTheWorldOfThePackServerAfterEveryClick() {
+        pairing();
+        assertTrue(transports.get("pack").log.containsAll(
+                clicked().stream().map(player -> "await player " + player).toList()),
+                transports.get("pack").log.toString());
+        assertTrue(Files.isRegularFile(out.resolve("extra").resolve("pack-first-server.png")));
+    }
+
+    @Test
+    void startsEveryGameThatRemembersItsAnswerInAFreshDirectory() {
+        pairing();
+        assertEquals(List.of("pairing-proxy", "pairing-direct"),
+                launches.stream().map(Launch::run).filter(run -> !run.matches(".*-[0-9a-z]{8,}")).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource({PairingRun.PROMPTED + ",not_paired", PairingRun.TRANSFERRED + ",bad_request",
+            PairingRun.PACKED + ",control_disabled"})
+    void failsWhenTheGameDoesWhatItShouldRefuse(String player, String code) {
+        String said = failsWhen(player, Wrong.DOES_WHAT_IT_SHOULD_REFUSE);
+        assertTrue(said.contains("was meant to fail with " + code), said);
+    }
+
+    @ParameterizedTest
+    @MethodSource("clicked")
+    void failsWhenThePromptClosesThoughTheActIsRefused(String player) {
+        String said = failsWhen(player, Wrong.CLOSES_THE_PROMPT_THOUGH_IT_REFUSES);
+        assertTrue(said.contains("did not stay open"), said);
+    }
+
+    @ParameterizedTest
+    @MethodSource("clicked")
+    void failsWhenTheRightClickIsRefused(String player) {
+        String said = failsWhen(player, Wrong.REFUSES_THE_RIGHT_CLICK);
+        assertTrue(said.contains("input_ignored"), said);
+    }
+
+    @ParameterizedTest
+    @MethodSource("clicked")
+    void failsWhenThePlayerNeverArrivesAfterTheClick(String player) {
+        joining = Duration.ofSeconds(2);
+        String said = failsWhen(player, Wrong.LEAVES_THE_PLAYER_BEHIND);
+        assertTrue(said.contains("waiting for the client to be in the world"), said);
+    }
+
+    @ParameterizedTest
+    @MethodSource("clicked")
+    void failsWhenThePackServerDoesNotSeeThePlayerAfterTheClick(String player) {
+        String said = failsWhen(player, Wrong.TAKES_THE_PLAYER_ELSEWHERE);
+        assertTrue(said.contains("no_client"), said);
+    }
+
+    @ParameterizedTest
+    @MethodSource("clicked")
+    void failsWhenThePlayerIsNotPairedByUuidAfterTheClick(String player) {
+        pairedInTheWorld.put("pack " + player, "last_pair");
+        String said = failsOnly(CLICKED.get(player));
+        assertTrue(said.contains("pairedBy is last_pair, expected uuid"), said);
+    }
+
+    @ParameterizedTest
+    @CsvSource({PairingRun.PROMPTED + ",pairedBy,last_pair", PairingRun.TRANSFERRED + ",pairedBy,address",
+            PairingRun.PACKED + ",pairedBy,address", PairingRun.PROMPTED + ",syncSkipped,no_reply",
+            PairingRun.TRANSFERRED + ",session,a", PairingRun.PACKED + ",client,someone-else"})
+    void failsWhenTheAnswerOfTheClickSaysSomethingElse(String player, String field, String said) {
+        wrongAt = player;
+        wrongAnswer = Map.of(field, said);
+        String result = failsOnly(CLICKED.get(player));
+        assertTrue(result.contains("the " + field + " of the click"), result);
     }
 
     @Test

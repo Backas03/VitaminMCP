@@ -51,6 +51,8 @@ class WireFixturesTest {
     void readsTheAgreedRequest() throws IOException {
         assertEquals(new ScreenshotRequest(10_000, "none"),
                 ScreenshotBody.parse(read("screenshot-request.json").toString()));
+        assertEquals(new ScreenshotRequest(10_000, "none", 1920, 1080, 2),
+                ScreenshotBody.parse(read("screenshot-resized-request.json").toString()));
     }
 
     private static JsonElement again(String name, JsonElement written) {
@@ -74,12 +76,14 @@ class WireFixturesTest {
         if (name.startsWith("act-") && name.endsWith("request.json")) {
             return withTypes(ActBody.request(written.toString()));
         }
+        if (name.startsWith("screenshot-") && name.endsWith("request.json")) {
+            return new Gson().toJsonTree(ScreenshotBody.parse(written.toString()));
+        }
         Class<?> type = name.startsWith("hello-") ? ClientHello.class
                 : name.startsWith("state-") ? ClientState.class
                 : name.startsWith("diagnostics-") ? ClientDiagnostics.class
                 : name.startsWith("act-") ? ActResult.class
-                : name.startsWith("screenshot-")
-                        ? name.endsWith("request.json") ? ScreenshotRequest.class : Screenshot.class
+                : name.startsWith("screenshot-") ? Screenshot.class
                 : name.endsWith("request.json") ? WaitRequest.class : WaitReply.class;
         return JSON.toJsonTree(JSON.fromJson(written, type));
     }
@@ -94,6 +98,9 @@ class WireFixturesTest {
         }
         JsonObject json = JSON.toJsonTree(request).getAsJsonObject();
         json.add("steps", steps);
+        if (!request.joining()) {
+            json.remove("joining");
+        }
         return json;
     }
 

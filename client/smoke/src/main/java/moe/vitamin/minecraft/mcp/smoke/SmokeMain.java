@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -22,6 +23,7 @@ final class SmokeMain {
     private static final SmokeRun.Timeouts TIMEOUTS = new SmokeRun.Timeouts(
             Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3));
     private static final Duration PATIENCE = Duration.ofSeconds(8);
+    private static final Duration BORDER_FADES = Duration.ofSeconds(40);
     private static final Duration LISTED_WITHIN = Duration.ofSeconds(60);
     private static final Duration ANSWERS = Duration.ofMinutes(1);
     private static final Duration ACT_ANSWERS = Duration.ofSeconds(20);
@@ -157,9 +159,23 @@ final class SmokeMain {
                 : client.process().toHandle().descendants())) {
             ControlRun checks = new ControlRun(spec, transport, client.control(), desktop,
                     settings.out().resolve("extra"), run::takeAside, PATIENCE);
+            WindowRun window = new WindowRun(spec, new DirectCamera(spec, transport, client.control()),
+                    client.control(), settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
             run.report().put("control", checks.report());
-            int exit = judged(settings, run.run(settings.shots(), checks));
-            return exit == 0 && !checks.passed() ? 1 : exit;
+            run.report().put("window", window.report());
+            int exit = judged(settings, run.run(settings.shots(), new SmokeRun.Stage() {
+                @Override
+                public void beforeCaptures() {
+                    checks.beforeCaptures();
+                }
+
+                @Override
+                public void afterCaptures() {
+                    window.afterCaptures();
+                    checks.afterCaptures();
+                }
+            }));
+            return exit == 0 && !(checks.passed() && window.passed()) ? 1 : exit;
         }
     }
 
@@ -305,25 +321,40 @@ final class SmokeMain {
         if (trap != null) {
             trap.install();
         }
-        ActRun run = new ActRun(spec, new GradleLauncher(settings, TIMEOUTS.start(),
-                        trap == null ? null : trap.directory()),
-                () -> mcpServer(settings), settings.out(), settings.pack(),
-                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched),
+        Launcher launcher = new GradleLauncher(settings, TIMEOUTS.start(), trap == null ? null : trap.directory());
+        Function<String, ModConfigFile> configs =
+                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched);
+        Scene.Patience patience = new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE);
+        ActRun run = new ActRun(spec, launcher, () -> mcpServer(settings), settings.out(), settings.pack(), configs,
                 client -> new RealDesktop(() -> client.process() == null
                         ? Stream.empty()
                         : client.process().toHandle().descendants()),
                 plan.linux() ? new XdotoolHands() : null, trap, plan, ActAnswers.SHORTEST_LOCKOUT_SECONDS, TIMEOUTS,
-                new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE));
-        try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
-                "server-a.log", List.of(), false)) {
-            run.run(new DiagnoseRun.Site("act", first, port, agent), settings.out().resolve("server-a.log"),
-                    visit -> {
-                        try (Transport readOnly = paper(spec, settings, directory.resolve("read-only"),
-                                readOnlyPort, readOnlyAgent, "server-read-only.log",
-                                List.of("accepts-transfers=true"), true)) {
-                            visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort, readOnlyAgent));
-                        }
-                    });
+                patience);
+        PairingRun prompts = new PairingRun(spec, launcher, () -> mcpServer(settings), settings.out(),
+                settings.pack(), TIMEOUTS, configs, command -> {
+                }, patience, settings.mc(), run.checks());
+        int packPort = Guard.port(port + PACK_PORT_OFFSET);
+        int packAgent = Guard.port(agent + PACK_PORT_OFFSET);
+        try {
+            try (Transport first = paper(spec, settings, directory.resolve("a"), port, agent,
+                    "server-a.log", List.of(), false)) {
+                run.run(new DiagnoseRun.Site("act", first, port, agent), settings.out().resolve("server-a.log"),
+                        visit -> {
+                            try (Transport readOnly = paper(spec, settings, directory.resolve("read-only"),
+                                    readOnlyPort, readOnlyAgent, "server-read-only.log",
+                                    List.of("accepts-transfers=true"), true)) {
+                                visit.accept(new DiagnoseRun.Site("read-only", readOnly, readOnlyPort,
+                                        readOnlyAgent));
+                            }
+                        });
+            }
+            try (PackHost host = new PackHost(settings.pack());
+                    Transport packed = paper(spec, settings, directory.resolve("pack"), packPort, packAgent,
+                            "server-pack.log", List.of("require-resource-pack=true",
+                                    "resource-pack=" + host.url()), false)) {
+                prompts.promptOfTheFirstServer(new PairingRun.Backend("pack", packed, packPort, packAgent, "a"));
+            }
         } finally {
             summarize(settings, run.checks());
         }

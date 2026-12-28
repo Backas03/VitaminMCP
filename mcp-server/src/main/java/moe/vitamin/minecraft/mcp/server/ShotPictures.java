@@ -26,6 +26,11 @@ final class ShotPictures implements ClientActions.Pictures {
         } catch (IOException e) {
             throw unreadable(e);
         }
+        if (record.path("resized").asBoolean()) {
+            throw new IllegalArgumentException("that picture was drawn at another resolution or GUI "
+                    + "Scale than the window has, so what is at x and y there is somewhere else in "
+                    + "the window. Take one without width, height and guiScale with client_inspect.");
+        }
         int width = record.path("width").asInt();
         int height = record.path("height").asInt();
         JsonNode shown = record.has("shown") ? record.path("shown") : record;

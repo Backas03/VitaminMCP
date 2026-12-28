@@ -3,11 +3,13 @@
   "package": "moe.vitamin.minecraft.mcp.client.mixin",
   "compatibilityLevel": "JAVA_${java}",
   "client": [
+    "AnvilNameMixin",
     "BossBarsAccessor",
     "BrokenBlockMixin",
     "ClickLockAccessor",
     "ClipboardMixin",
     "ConfigurationProfileAccessor",
+    "ConfigurationStartMixin",
     "ConnectScreenMixin",
     "ConnectionMixin",
     "ContainerScreenAccessor",
@@ -18,7 +20,9 @@
     "DisconnectedScreenAccessor",
     "DrawnMixin",
     "EditBoxAccessor",
+    "FlipMixin",
     "FrameMixin",
+    "GuiScaleMixin",
     "HudAccessor",
     "HumanKeyboardMixin",
     "HumanMouseMixin",
@@ -47,7 +51,8 @@
     "ServerPackMixin",
     "SignEditAccessor",
     "TitleMixin",
-    "ToggleKeyAccessor"
+    "ToggleKeyAccessor",
+    "WindowInvoker"
   ],
   "injectors": {
     "defaultRequire": 1

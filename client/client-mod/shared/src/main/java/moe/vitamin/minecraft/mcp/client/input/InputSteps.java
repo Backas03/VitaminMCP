@@ -67,6 +67,10 @@ final class InputSteps {
         };
     }
 
+    boolean pressing() {
+        return !held.isEmpty();
+    }
+
     void releaseAll() {
         RuntimeException failure = null;
         LinkageError outdated = null;

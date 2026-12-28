@@ -14,5 +14,6 @@ public record InputOrder(
         Integer width,
         Integer height,
         Supplier<Refusal> guard,
+        Supplier<Refusal> timeIsOver,
         Supplier<CompletableFuture<Boolean>> sync) {
 }

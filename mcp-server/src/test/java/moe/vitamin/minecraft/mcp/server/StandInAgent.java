@@ -2,6 +2,7 @@ package moe.vitamin.minecraft.mcp.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -17,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 final class StandInAgent implements AutoCloseable {
 
@@ -29,6 +31,8 @@ final class StandInAgent implements AutoCloseable {
     volatile Boolean readOnly = false;
     volatile Set<String> broken = Set.of();
     volatile String serverInfoFailure;
+    final List<Line> log = Collections.synchronizedList(new ArrayList<>());
+    volatile int linesPerPage = 200;
     final AtomicInteger drops = new AtomicInteger();
     volatile boolean online = true;
     volatile boolean saysOnline = true;
@@ -38,6 +42,9 @@ final class StandInAgent implements AutoCloseable {
     volatile long stateQueryMillis;
     volatile boolean stallsInTheBody;
     volatile Consumer<String> during = tool -> { };
+
+    record Line(String logger, String message) {
+    }
 
     private final CountDownLatch closed = new CountDownLatch(1);
     private final HttpServer server;
@@ -124,11 +131,38 @@ final class StandInAgent implements AutoCloseable {
             case "command_exec" -> payload.put("dispatched", true).putArray("output").add("Done");
             case "events_query" -> payload.putArray("items").addObject()
                     .put("type", "PlayerJoinEvent");
-            case "logs_query" -> payload.putArray("items").addObject().put("message", "hello");
+            case "logs_query" -> logsQuery(payload, arguments);
             default -> {
             }
         }
         return payload;
+    }
+
+    void logged(String logger, String message) {
+        log.add(new Line(logger, message));
+    }
+
+    private void logsQuery(ObjectNode payload, JsonNode arguments) {
+        ArrayNode items = payload.putArray("items");
+        if (log.isEmpty()) {
+            items.addObject().put("message", "hello");
+            return;
+        }
+        search(List.copyOf(log), linesPerPage, arguments, payload);
+    }
+
+    static void search(List<Line> log, int most, JsonNode arguments, ObjectNode payload) {
+        ArrayNode items = payload.putArray("items");
+        Pattern pattern = Pattern.compile(arguments.path("pattern").asText(""));
+        int limit = Math.min(most, arguments.path("limit").asInt(most));
+        int at = arguments.path("cursor").asInt(0);
+        for (; at < log.size() && items.size() < limit; at++) {
+            Line line = log.get(at);
+            if (pattern.matcher(line.message()).find()) {
+                items.addObject().put("logger", line.logger()).put("message", line.message());
+            }
+        }
+        payload.put("nextCursor", at < log.size() ? String.valueOf(at) : null);
     }
 
     private void stateQuery(ObjectNode payload, JsonNode arguments) {

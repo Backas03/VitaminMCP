@@ -505,7 +505,8 @@ public final class ScenarioRunner {
                 }
                 yield ScenarioResult.StepResult.ok(index, action, clients.screenshot(
                         step.path("client").asText(""),
-                        new ScreenshotRequest(clientTimeout(step), annotate)));
+                        new ScreenshotRequest(clientTimeout(step), annotate, whole(step, "width"),
+                                whole(step, "height"), whole(step, "guiScale"))));
             }
 
             case "client_settled", "client_pack_loaded", "client_screen_open" ->
@@ -764,6 +765,17 @@ public final class ScenarioRunner {
         if (!given.isIntegralNumber() || !given.canConvertToInt()) {
             throw new IllegalArgumentException(
                     "'timeoutMillis' must be an integer but was " + given);
+        }
+        return given.asInt();
+    }
+
+    private static Integer whole(JsonNode step, String field) {
+        JsonNode given = step.path(field);
+        if (given.isMissingNode() || given.isNull()) {
+            return null;
+        }
+        if (!given.isIntegralNumber() || !given.canConvertToInt()) {
+            throw new IllegalArgumentException("'" + field + "' must be an integer but was " + given);
         }
         return given.asInt();
     }

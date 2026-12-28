@@ -45,7 +45,7 @@ class WaitAndReadTest implements CaptureQueue.Camera {
     @Test
     void settlesAfterTheSameFramesAsAPicture() throws Exception {
         CompletableFuture<WaitReply> settled = queue.settling(10_000).result;
-        CompletableFuture<Screenshot> picture = queue.picture(10_000, false).result;
+        CompletableFuture<Screenshot> picture = queue.picture(10_000, false, null).result;
         frames(5, SESSION, PLAY);
         answerPings();
         terrainReady = false;
@@ -228,13 +228,28 @@ class WaitAndReadTest implements CaptureQueue.Camera {
     }
 
     @Override
+    public boolean free() {
+        return true;
+    }
+
+    @Override
+    public void show(View view) {
+        throw new AssertionError("nothing here asks for another size");
+    }
+
+    @Override
+    public boolean shown() {
+        return true;
+    }
+
+    @Override
     public void ping(long id) {
         pings.add(id);
     }
 
     @Override
     public void grab(Capture capture, CompletableFuture<Screenshot> result) {
-        result.complete(capture.screenshot(new byte[0], 1, 1));
+        result.complete(capture.screenshot(new byte[0], 1, 1, 3));
     }
 
     @Override

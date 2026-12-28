@@ -190,10 +190,24 @@ public final class FakeTool implements AutoCloseable {
             line.close();
         }
         door.close();
-        gameLog().removeAppender(log.getName());
-        System.setProperty("user.home", homeBefore);
+        try {
+            Thread.getAllStackTraces().keySet().stream()
+                    .filter(thread -> thread.getName().equals("VitaminMCP-client-lifeline"))
+                    .forEach(FakeTool::waitForTheEndOf);
+        } finally {
+            gameLog().removeAppender(log.getName());
+            System.setProperty("user.home", homeBefore);
+        }
         for (String secret : List.of(TOKEN, ticket.gameSecret(), ticket.serverSecret())) {
             assertFalse(logged.toString().contains(secret), logged.toString());
+        }
+    }
+
+    private static void waitForTheEndOf(Thread lifeline) {
+        try {
+            assertTrue(lifeline.join(Duration.ofSeconds(SECONDS)), "A finished test still has its lifeline.");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 

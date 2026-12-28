@@ -158,6 +158,7 @@ class ScenarioRunnerTest {
         ScenarioResult result = runner(client, false).run("""
                 [{"action":"screenshot"},
                  {"action":"screenshot","client":"6f0f","annotate":"slots","timeoutMillis":2000},
+                 {"action":"screenshot","width":2560,"height":1440,"guiScale":0},
                  {"action":"client_settled","timeoutMillis":null},
                  {"action":"client_pack_loaded","client":"6f0f","timeoutMillis":3000},
                  {"action":"client_screen_open","title":"Shop"}]
@@ -167,6 +168,7 @@ class ScenarioRunnerTest {
         assertEquals(List.of(
                 "'' " + new ScreenshotRequest(15_000, "none"),
                 "'6f0f' " + new ScreenshotRequest(2_000, "slots"),
+                "'' " + new ScreenshotRequest(15_000, "none", 2560, 1440, 0),
                 "'' " + new WaitRequest("settled", null, 15_000),
                 "'6f0f' " + new WaitRequest("pack_loaded", null, 3_000),
                 "'' " + new WaitRequest("screen_open", "Shop", 15_000)), client.asked);
@@ -178,6 +180,10 @@ class ScenarioRunnerTest {
         for (String step : List.of(
                 "{\"action\":\"screenshot\",\"annotate\":\"all\"}",
                 "{\"action\":\"screenshot\",\"timeoutMillis\":0}",
+                "{\"action\":\"screenshot\",\"width\":1920}",
+                "{\"action\":\"screenshot\",\"width\":\"1920\",\"height\":1080}",
+                "{\"action\":\"screenshot\",\"width\":7680,\"height\":4320}",
+                "{\"action\":\"screenshot\",\"guiScale\":1.5}",
                 "{\"action\":\"screenshot\",\"timeoutMillis\":\"soon\"}",
                 "{\"action\":\"client_settled\",\"timeoutMillis\":60001}",
                 "{\"action\":\"client_settled\",\"title\":\"Shop\"}")) {

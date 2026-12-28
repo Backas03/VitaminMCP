@@ -138,17 +138,36 @@ class Matrix(unittest.TestCase):
 
     def test_a_check_that_does_not_exist_is_refused(self):
         tree(self.root, NINE)
-        self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_CHECK": '["act", "lunch"]'}, status=1)
+        for wanted in ({"WANTED_CHECK": '["act", "lunch"]'}, {"WANTED_CHECK": '["launch", "lunch"]'},
+                       {"WANTED_CHECK": '["launch"]', "WANTED_MC": '["1.21.8", "9.9.9"]'}):
+            with self.subTest(wanted):
+                self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", **wanted}, status=1)
+
+    def test_another_runner_is_taken_and_named_when_only_launch_checks_are_asked_for(self):
+        tree(self.root, NINE)
+        wanted = {"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_OS": '["ubuntu-24.04", "ubuntu-22.04"]'}
+        self.assertIn('"os":"ubuntu-22.04"', self.listed({**wanted, "WANTED_CHECK": '["capture"]'}))
+        said = io.StringIO()
+        self.listed({**wanted, "WANTED_CHECK": '["launch"]'}, said=said)
+        self.assertIn("ubuntu-22.04 does not run with these choices", said.getvalue())
+
+    def test_a_check_that_these_choices_leave_out_is_named(self):
+        tree(self.root, NINE)
+        said = io.StringIO()
+        self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_MC": '["1.21.1"]',
+                     "WANTED_CHECK": '["capture", "launch-ends"]'}, said=said)
+        self.assertIn("launch-ends does not run with these choices", said.getvalue())
+        self.assertNotIn("capture does not run", said.getvalue())
 
     def test_a_dispatch_that_runs_nothing_at_all_is_refused(self):
         tree(self.root, NINE)
         self.listed({"GITHUB_EVENT_NAME": "workflow_dispatch", "WANTED_OS": '["windows-2025"]',
                      "WANTED_CHECK": '["pairing"]'}, status=1)
 
-    def listed(self, environment, status=0):
+    def listed(self, environment, status=0, said=None):
         out = io.StringIO()
         with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(out), \
-                contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stderr(said or io.StringIO()), \
                 mock.patch.object(client_matrix, "problems", lambda root: []), \
                 mock.patch.object(client_matrix, "differences", lambda root: []):
             self.assertEqual(status, client_matrix.main(self.root))

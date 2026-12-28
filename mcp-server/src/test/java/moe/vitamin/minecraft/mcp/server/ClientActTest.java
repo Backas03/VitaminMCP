@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ class ClientActTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String JUMP = "[{\"action\":\"jump\"}]";
+    private static final String PROCEED = "[{\"action\":\"click_widget\",\"label\":\"Proceed\"}]";
 
     @TempDir
     Path home;
@@ -190,6 +193,192 @@ class ClientActTest {
         String hidden = refusal(act(server, JUMP));
         assertTrue(hidden.startsWith("server_not_allowed: "), hidden);
         assertEquals(before + 1, mod.asked("/v1/act").size());
+    }
+
+    @Test
+    void theWindowOfAGameThatIsStillJoiningIsClickedOnceTheServersLogShowsItsPlayer()
+            throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        agent.online = false;
+        start(server, "lobby", agent);
+        mod.hello.put("phase", "configuration");
+        mod.acted = (ObjectNode) MAPPER.readTree("""
+                {"ticks":1,"phase":"configuration","visit":3,"synced":false,
+                 "syncSkipped":"not_in_play","screen":null,"results":[{"type":"widget"}],
+                 "shortcuts":[]}""");
+
+        String unseen = refusal(act(server, PROCEED));
+        assertTrue(unseen.startsWith("not_paired: ") && unseen.contains("still joining")
+                && unseen.contains("'UUID of player Backas is ...'")
+                && !unseen.contains(StandInAgent.PLAYER_UUID),
+                unseen);
+        agent.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        for (String client : new String[] {null, StandInMod.FIRST}) {
+            for (String session : new String[] {null, "lobby"}) {
+                mod.requests.clear();
+                JsonNode clicked = text(act(server, PROCEED, client, session));
+                assertEquals("uuid", clicked.path("pairedBy").asText());
+                assertEquals("lobby", clicked.path("session").asText());
+                assertEquals("not_in_play", clicked.path("syncSkipped").asText());
+                JsonNode sent = acts(mod).get(0);
+                assertTrue(sent.path("joining").asBoolean(), sent.toString());
+                assertEquals(3, sent.path("visit").asInt());
+            }
+        }
+        mod.requests.clear();
+        assertTrue(scenario(server, "[{\"action\":\"click_widget\",\"label\":\"Proceed\","
+                + "\"client\":\"paired\"}]").path("passed").asBoolean());
+        assertTrue(acts(mod).get(0).path("joining").asBoolean());
+        mod.requests.clear();
+
+        String world = refusal(act(server, "[{\"action\":\"wait_ticks\",\"ticks\":2},"
+                + "{\"action\":\"jump\"},{\"action\":\"look_at\",\"x\":0,\"y\":0,\"z\":0}]"));
+        assertTrue(world.startsWith("bad_request: ") && world.contains("[jump, look_at]"), world);
+        agent.readOnly = true;
+        assertTrue(refusal(act(server, PROCEED)).startsWith("read_only: "));
+        agent.readOnly = false;
+        mod.hello.put("control", false);
+        assertTrue(refusal(act(server, PROCEED)).startsWith("control_disabled: "));
+        mod.hello.put("control", true);
+        ArrayNode features = (ArrayNode) mod.hello.path("features");
+        features.remove(features.size() - 1);
+        String old = refusal(act(server, PROCEED));
+        assertTrue(old.startsWith("wire_mismatch: ") && old.contains("update the mod"), old);
+        features.add("act_joining");
+
+        agent.logged("net.minecraft.server.network.ServerConfigurationPacketListenerImpl",
+                "Backas lost connection: Disconnected");
+        assertTrue(refusal(act(server, PROCEED)).startsWith("not_paired: "));
+        agent.broken = Set.of("logs_query");
+        assertTrue(refusal(act(server, PROCEED)).contains("Could not ask: {lobby="));
+        assertEquals(List.of(), acts(mod));
+
+        mod.hello.put("phase", "play");
+        mod.acted = null;
+        agent.online = true;
+        text(act(server, JUMP));
+        assertFalse(acts(mod).get(0).has("joining"));
+    }
+
+    @Test
+    void aJoiningGameThatNoOrSeveralServersSeeIsLeftAloneWithTheReason() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.hello.put("phase", "configuration");
+        StandInAgent one = agent();
+        start(server, "one", one, 25599);
+        for (String session : new String[] {null, "one"}) {
+            String elsewhere = refusal(act(server, PROCEED, null, session));
+            assertTrue(elsewhere.startsWith("not_paired: ") && elsewhere.contains("still joining")
+                    && elsewhere.endsWith("Nothing was pressed."), elsewhere);
+        }
+
+        StandInAgent two = agent();
+        start(server, "two", two, 25565);
+        StandInAgent three = agent();
+        start(server, "three", three, 25565);
+        String unseen = refusal(act(server, PROCEED));
+        assertTrue(unseen.startsWith("not_paired: ") && (unseen.contains("[three, two]")
+                || unseen.contains("[two, three]")), unseen);
+        for (StandInAgent agent : List.of(one, two, three)) {
+            agent.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        }
+        String several = refusal(act(server, PROCEED));
+        assertTrue(several.startsWith("not_paired: ") && several.contains("cannot be told")
+                && several.endsWith("Nothing was pressed."), several);
+        assertEquals(List.of(), acts(mod));
+    }
+
+    @Test
+    void aPlayerWhoLeavesWhileTheServerCatchesUpIsNotClickedFor() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.hello.put("phase", "configuration");
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        agent.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+
+        agent.broken = Set.of("wait_for");
+        String behind = refusal(act(server, PROCEED));
+        assertTrue(behind.startsWith("cancelled: ") && behind.contains("could not be confirmed")
+                && behind.endsWith("Nothing was pressed."), behind);
+        agent.broken = Set.of();
+        agent.during = tool -> {
+            if ("wait_for".equals(tool)) {
+                agent.logged(JoinLog.LOGIN, "Backas lost connection: Disconnected");
+            }
+        };
+        String left = refusal(act(server, PROCEED));
+        assertTrue(left.startsWith("not_paired: "), left);
+        assertEquals(List.of(), acts(mod));
+    }
+
+    @Test
+    void whatWasMeantForTheWindowIsNotPressedOnceTheGameHasGoneOn() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        agent.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        for (String phase : List.of("play", "configuration")) {
+            mod.hello.put("phase", "configuration").put("visit", 3);
+            agent.during = tool -> {
+                if ("wait_for".equals(tool)) {
+                    mod.hello.put("phase", phase).put("visit", 4);
+                }
+            };
+            String moved = refusal(act(server, PROCEED));
+            assertTrue(moved.startsWith("cancelled: ") && moved.endsWith("Nothing was pressed."),
+                    moved);
+        }
+        assertEquals(List.of(), acts(mod));
+    }
+
+    @Test
+    void aSlowLogIsNotReadWithoutEnd() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        mod.hello.put("phase", "configuration");
+        StandInAgent agent = agent();
+        start(server, "lobby", agent);
+        for (int line = 0; line < 9; line++) {
+            agent.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        }
+        agent.linesPerPage = 1;
+        agent.during = tool -> {
+            if ("logs_query".equals(tool)) {
+                LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
+            }
+        };
+        String slow = refusal(act(server, PROCEED));
+        assertTrue(slow.startsWith("not_paired: ") && slow.contains("Could not ask: {lobby="),
+                slow);
+        assertEquals(List.of(), acts(mod));
+    }
+
+    @Test
+    void theServerAGameIsJoiningIsNotTheOneItWasOnBefore() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        StandInAgent before = agent();
+        before.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        before.logged("net.minecraft.server.players.PlayerList",
+                "Backas[/127.0.0.1:50348] logged in with entity id 7 at (0, 64, 0)");
+        start(server, "before", before);
+        assertEquals("before", text(act(server, JUMP)).path("session").asText());
+        mod.requests.clear();
+
+        mod.hello.put("phase", "configuration");
+        String unseen = refusal(act(server, PROCEED));
+        assertTrue(unseen.startsWith("not_paired: "), unseen);
+        StandInAgent next = agent();
+        next.logged(JoinLog.LOGIN, "UUID of player Backas is " + StandInAgent.PLAYER_UUID);
+        start(server, "next", next);
+        assertEquals("next", text(act(server, PROCEED)).path("session").asText());
+        assertTrue(refusal(act(server, PROCEED, null, "before")).startsWith("not_paired: "));
+        assertEquals(1, acts(mod).size());
     }
 
     @Test
@@ -543,6 +732,23 @@ class ClientActTest {
         String said = refusal(act(server, click(anothers, 1, 1)));
         assertTrue(said.contains("shows client '" + StandInMod.FIRST), said);
         assertEquals(List.of(), second.asked("/v1/act"));
+    }
+
+    @Test
+    void aPictureOfAnotherSizeIsNotOneToClickOn() throws Exception {
+        VitaminMcpServer server = server(true);
+        StandInMod mod = mod(StandInMod.FIRST);
+        start(server, "lobby", agent());
+
+        for (String size : List.of("{\"guiScale\":1}", "{\"width\":1920,\"height\":1080}")) {
+            String file = text(call(server, "client_inspect", (ObjectNode) MAPPER.readTree(size)))
+                    .path("file").asText();
+            String said = refusal(act(server, click(file, 1, 1)));
+            assertTrue(said.startsWith("bad_request: step 1 ('click_at'): "), said);
+            assertTrue(said.contains("another resolution or GUI Scale"), said);
+        }
+        assertEquals(List.of(), mod.asked("/v1/act"));
+        text(act(server, click(picture(server, null), 1, 1)));
     }
 
     @Test

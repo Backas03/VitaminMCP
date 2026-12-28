@@ -11,12 +11,17 @@ public final class HumanInput {
     private static final int PRESS = 1;
 
     private final BooleanSupplier running;
+    private final BooleanSupplier unseenLayout;
+    private final BooleanSupplier unseenSlots;
     private final BooleanSupplier stop;
     private final Set<Integer> buttons = new HashSet<>();
     private boolean escaped;
 
-    public HumanInput(BooleanSupplier running, BooleanSupplier stop) {
+    public HumanInput(BooleanSupplier running, BooleanSupplier unseenLayout, BooleanSupplier unseenSlots,
+            BooleanSupplier stop) {
         this.running = running;
+        this.unseenLayout = unseenLayout;
+        this.unseenSlots = unseenSlots;
         this.stop = stop;
     }
 
@@ -24,9 +29,13 @@ public final class HumanInput {
         return running.getAsBoolean();
     }
 
+    public boolean dropsScroll() {
+        return dropped() || unseenLayout.getAsBoolean();
+    }
+
     public boolean dropsKey(int key, int action) {
         if (key != ESCAPE) {
-            return dropped();
+            return dropped() || action != RELEASE && unseenSlots.getAsBoolean();
         }
         if (action == PRESS) {
             escaped = stop.getAsBoolean();
@@ -42,7 +51,7 @@ public final class HumanInput {
         if (action == RELEASE) {
             return buttons.remove(button) || dropped();
         }
-        if (dropped()) {
+        if (dropped() || unseenLayout.getAsBoolean()) {
             buttons.add(button);
             return true;
         }

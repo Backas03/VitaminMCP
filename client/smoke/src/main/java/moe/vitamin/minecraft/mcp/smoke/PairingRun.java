@@ -25,9 +25,10 @@ final class PairingRun {
 
     static final String BEHIND_PROXY = "PairingProxy";
     static final String DIRECT = "PairingDirect";
+    static final String PACKED = "PairingPacked";
     static final String PROMPTED = "PairingPrompt";
     static final String TRANSFERRED = "PairingTransfer";
-    private static final String PACK_PROMPT = "requires the use of a custom resource pack";
+    static final String PACK_PROMPT = "requires the use of a custom resource pack";
 
     private static final long PAUSE_MILLIS = 50;
     private static final String RESPAWN_AT = "32 -60 32";
@@ -43,13 +44,20 @@ final class PairingRun {
     private final Consumer<String> proxyConsole;
     private final Scene.Patience patience;
     private final String mc;
-    private final Checks checks = new Checks();
+    private final Checks checks;
     private int unsettledRetries;
     private final List<Object> switchAnswers = new ArrayList<>();
 
     PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
             SmokeRun.Timeouts timeouts, Function<String, ModConfigFile> configs, Consumer<String> proxyConsole,
             Scene.Patience patience, String mc) {
+        this(spec, launcher, servers, out, pack, timeouts, configs, proxyConsole, patience, mc, new Checks());
+    }
+
+    PairingRun(Spec spec, Launcher launcher, Supplier<Mcp> servers, Path out, Path pack,
+            SmokeRun.Timeouts timeouts, Function<String, ModConfigFile> configs, Consumer<String> proxyConsole,
+            Scene.Patience patience, String mc, Checks checks) {
+        this.checks = checks;
         this.mc = mc;
         this.configs = configs;
         this.proxyConsole = proxyConsole;
@@ -178,7 +186,12 @@ final class PairingRun {
             }
             checks.run("packScreenOfAnotherAddressIsNotTheFirstServer",
                     () -> packAfterATransfer(first, packed));
+            promptOfTheFirstServer(packed);
         });
+    }
+
+    void promptOfTheFirstServer(Backend packed) {
+        checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed));
     }
 
     private void switchStopsTheAction(RunningClient moving, Backend origin, Backend target) {
@@ -193,9 +206,14 @@ final class PairingRun {
         to.standsStill("the player to stand still on " + target.session() + " after the switch");
     }
 
+    private static String fresh(String run) {
+        return run + "-" + Long.toString(System.currentTimeMillis(), 36);
+    }
+
     private void packBehindTheProxy(Mcp mcp, Backend home, Backend packed, int proxyPort) throws IOException {
+        String run = fresh("pairing-pack-proxy");
         try (RunningClient client = launcher.start(new Launch(
-                "pairing-pack-proxy", PROMPTED, "127.0.0.1:" + proxyPort, pack, null))) {
+                run, PROMPTED, "127.0.0.1:" + proxyPort, pack, null))) {
             SmokeRun game = game(home, client);
             game.join(PROMPTED);
             show(home, PROMPTED, game);
@@ -203,12 +221,21 @@ final class PairingRun {
             switchServer(client, packed);
             awaitPackPrompt(client);
             packPrompt(paired(mcp, home, client, "last_pair", "configuration", null), "pack-behind-proxy");
+            checks.run("packPromptBehindTheProxyIsClickedOnlyForItsOwnServer", () -> {
+                configs.apply(run).apply(true, client, patience);
+                PackPrompt prompt = new PackPrompt(mcp, client);
+                prompt.refuses(home.session(), PackPrompt.PROCEED, ActAnswers.NOT_PAIRED, ActAnswers.STILL_JOINING);
+                open(mcp, packed);
+                prompt.proceed(packed.session());
+                entered(mcp, packed, client, PROMPTED);
+            });
         }
     }
 
     private void packAfterATransfer(Backend home, Backend packed) throws IOException {
+        String run = fresh("pairing-transfer");
         try (RunningClient client = launcher.start(new Launch(
-                "pairing-transfer", TRANSFERRED, "localhost:" + home.gamePort(), pack, null));
+                run, TRANSFERRED, "localhost:" + home.gamePort(), pack, null));
                 Mcp mcp = servers.get()) {
             SmokeRun game = game(home, client);
             game.join(TRANSFERRED);
@@ -219,9 +246,41 @@ final class PairingRun {
             awaitPackPrompt(client);
             pairedUnasked(mcp, packed, client);
             noClient(mcp, home);
-            packPrompt(paired(mcp, packed, client, "address", "configuration", null), "pack-after-transfer");
+            packPrompt(paired(mcp, packed, client, "uuid", "configuration", null), "pack-after-transfer");
             awaitPackPrompt(client);
+            checks.run("packPromptAfterATransferTakesAClickButNoWorldStep", () -> {
+                configs.apply(run).apply(true, client, patience);
+                PackPrompt prompt = new PackPrompt(mcp, client);
+                prompt.refuses(packed.session(), ActCalls.jump(), ActAnswers.BAD_REQUEST, ActAnswers.NO_WORLD_YET);
+                prompt.proceedUnasked(packed.session());
+                entered(mcp, packed, client, TRANSFERRED);
+            });
         }
+    }
+
+    private void packOfTheFirstServer(Backend packed) throws IOException {
+        String run = fresh("pairing-packed");
+        try (RunningClient client = launcher.start(new Launch(
+                run, PACKED, "localhost:" + packed.gamePort(), pack, null));
+                Mcp mcp = servers.get()) {
+            awaitPackPrompt(client);
+            open(mcp, packed);
+            packPrompt(paired(mcp, packed, client, "uuid", "configuration", null), "pack-first-server");
+            PackPrompt prompt = new PackPrompt(mcp, client);
+            configs.apply(run).apply(false, client, patience);
+            prompt.refuses(packed.session(), PackPrompt.PROCEED,
+                    ActAnswers.CONTROL_DISABLED, ActAnswers.CONTROL_REASON);
+            configs.apply(run).apply(true, client, patience);
+            prompt.proceed(packed.session());
+            entered(mcp, packed, client, PACKED);
+        }
+    }
+
+    private void entered(Mcp mcp, Backend backend, RunningClient client, String player) throws IOException {
+        SmokeRun game = game(backend, client);
+        game.join(player);
+        show(backend, player, game);
+        paired(mcp, backend, client, "uuid", "play", null);
     }
 
     private void pairedUnasked(Mcp mcp, Backend expected, RunningClient client) {
@@ -232,8 +291,8 @@ final class PairingRun {
         Map<String, Object> facts = inspection.facts();
         require(client.instanceId().equals(facts.get("client"))
                         && expected.session().equals(facts.get("session"))
-                        && "address".equals(facts.get("pairedBy")),
-                "without a session expected " + expected.session() + " by address, got session "
+                        && "uuid".equals(facts.get("pairedBy")),
+                "without a session expected " + expected.session() + " by uuid, got session "
                         + facts.get("session") + " by " + facts.get("pairedBy") + " for " + facts.get("client"));
         packPrompt(inspection, "pack-after-transfer-unasked");
     }
@@ -246,9 +305,7 @@ final class PairingRun {
                 String phase = client.control().phase();
                 Object screen = client.control().state().get("screen");
                 last[0] = "phase " + phase + ", screen " + screen;
-                return "configuration".equals(phase) && String.valueOf(screen).contains(PACK_PROMPT)
-                        ? true
-                        : null;
+                return PackPrompt.isOpen(phase, screen) ? true : null;
             });
         } catch (Await.TimedOut e) {
             throw new SmokeException(e.getMessage() + "; last seen " + last[0]);
@@ -498,8 +555,8 @@ final class PairingRun {
         new DirectCamera(spec, backend.transport(), null).change(backend.set());
     }
 
-    private void open(Mcp mcp, Backend first, Backend second) {
-        for (Backend backend : List.of(first, second)) {
+    private void open(Mcp mcp, Backend... backends) {
+        for (Backend backend : backends) {
             Map<String, Object> started = Sessions.open(mcp, backend.session(), backend.agentPort());
             require(started.get("clients") != null, "session_start answered without 'clients'");
         }

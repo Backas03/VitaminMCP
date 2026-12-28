@@ -14,6 +14,7 @@ import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActResult;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 import moe.vitamin.minecraft.mcp.testkit.ClientLink;
 
@@ -60,6 +61,7 @@ final class ClientControl {
 
         ActResult act(ClientLink.Client client, ClientActions.Plan plan, int holdMillis) {
             ActRequest request = new ActRequest(holder, holdMillis, client.hello().visit(),
+                    client.hello().in(ClientPhase.CONFIGURATION),
                     plan.width(), plan.height(), plan.inputs());
             String id = client.handshake().instanceId();
             synchronized (ClientControl.this) {

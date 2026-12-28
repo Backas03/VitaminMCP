@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
 import java.util.function.LongSupplier;
+import java.util.stream.IntStream;
 import moe.vitamin.minecraft.mcp.client.capture.Conditions;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.input.Hands;
@@ -69,6 +70,10 @@ public final class GameHands implements Hands {
 
     public static boolean heldInWindow(int button) {
         return GLFW.glfwGetMouseButton(GameWindow.handle(), button) == GLFW.GLFW_PRESS;
+    }
+
+    public static boolean anyHeldInWindow() {
+        return IntStream.rangeClosed(0, GLFW.GLFW_MOUSE_BUTTON_LAST).anyMatch(GameHands::heldInWindow);
     }
 
     public void frameDrawn() {

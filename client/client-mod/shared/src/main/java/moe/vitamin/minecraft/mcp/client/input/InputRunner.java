@@ -65,6 +65,10 @@ public final class InputRunner {
         return lease.holder() != null;
     }
 
+    public synchronized boolean running() {
+        return current != null;
+    }
+
     private synchronized Run current() {
         return current;
     }
@@ -140,10 +144,18 @@ public final class InputRunner {
             }
             steps.tick();
             while (results.size() < order.steps().size()) {
-                if (action == null) {
-                    action = steps.start(order.steps().get(results.size()));
+                ActStep step = order.steps().get(results.size());
+                Refusal late = step instanceof ActStep.Wait ? null : order.timeIsOver().get();
+                if (late != null && (action == null || !steps.pressing())) {
+                    throw late;
                 }
-                boolean over = action.advance();
+                if (action == null) {
+                    action = steps.start(step);
+                }
+                boolean over = late != null || action.advance();
+                if (late != null) {
+                    steps.releaseAll();
+                }
                 hands.requireNothingOpened();
                 if (!over) {
                     return false;

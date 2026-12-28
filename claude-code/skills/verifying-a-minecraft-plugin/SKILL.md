@@ -325,6 +325,11 @@ screen, so use it for what only a real client shows, and a bot for everything el
   changing, and `waitingFor` says what for. Take it again rather than judging that one
 - `region` cuts out a part before shrinking. Use it for small text instead of guessing at a blurred
   word. `annotate="slots"` numbers the slots of a menu
+- `width` with `height`, and `guiScale`, draw this one picture at another resolution. Use them to check a
+  pack, HUD or menu at the sizes players have, such as 1920x1080 and 2560x1440 with `guiScale` 0 (Auto),
+  2 and 3, and 854x480. The user's window keeps its size, but it stands still while the picture is drawn,
+  and their clicks in an open window do nothing until it is done. If they are playing, ask before you take
+  several. `click_at` and `scroll` refuse a place in such a picture: take a normal one for them
 - `what="state"` reads the open menu with items and tooltips, the boss bars, action bar, title and
   sidebar as text. It is cheaper and more exact than reading them off a picture
 - `what="diagnostics"` says why something looks wrong: the status of each resource pack, missing
@@ -349,6 +354,9 @@ the game's `logs/latest.log` then names the address, and the user can add it.
 - The answer says what each step was aimed at, not what came of it. Check with `client_inspect`,
   `state_query` or `events_query`
 - When a step fails, the ones before it stay done. Look before repeating anything
+- **A window that opens while the game is joining** (`phase` is `configuration`), such as the resource
+  pack prompt, can be clicked with `click_widget`. Its label is in the language of the game, so read it
+  with `client_inspect` first. Actions that need the world work once the player is in
 - **`cancelled` says why in its message.** If the user pressed Esc, stop, and ask before going on;
   control is refused for 60 seconds. If the game changed servers or left the world, look where the
   player is now before you send anything more. That case has no wait

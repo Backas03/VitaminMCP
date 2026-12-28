@@ -25,11 +25,13 @@ public final class ActBody {
         String holder = fields.text("holder");
         int holdMillis = fields.whole("holdMillis", 0);
         long visit = fields.count("visit");
+        boolean joining = Boolean.TRUE.equals(fields.flag("joining"));
         Integer width = fields.whole("width", null);
         Integer height = fields.whole("height", null);
         List<ActStep> steps = steps(fields.list("steps"));
         fields.noOthers();
-        ActRequest request = valid("", () -> new ActRequest(holder, holdMillis, visit, width, height, steps));
+        ActRequest request = valid("", () -> new ActRequest(
+                holder, holdMillis, visit, joining, width, height, steps));
         for (ActStep step : steps) {
             if (step instanceof ActStep.Move move
                     && (move.x() < 0 || move.y() < 0 || move.x() >= width || move.y() >= height)) {

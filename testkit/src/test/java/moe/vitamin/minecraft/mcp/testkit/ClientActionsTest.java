@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.testkit;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
+import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActStep;
 import moe.vitamin.minecraft.mcp.contract.client.ActStepResult;
 import org.junit.jupiter.api.Test;
@@ -92,6 +94,27 @@ class ClientActionsTest {
             assertTrue(action.equals("click_slot") || action.equals("wait_ticks") || expected.keySet()
                     .stream().anyMatch(step -> step.contains("'action':'" + action + "'")), action);
         }
+    }
+
+    @Test
+    void everyActionForAScreenCanBeSentWhileThePlayerIsJoining() {
+        Map<String, JsonNode> steps = new LinkedHashMap<>();
+        for (JsonNode step : array(
+                "{'action':'press_key','key':'key.keyboard.enter','ticks':2,'modifiers':['shift']}",
+                "{'action':'type_text','text':'yes'}",
+                "{'action':'click_widget','label':'Proceed'}",
+                "{'action':'click_at','x':10,'y':20,'picture':'p','button':'right'}",
+                "{'action':'scroll','amount':-1,'x':10,'y':20,'picture':'p'}",
+                "{'action':'wait_ticks','ticks':5}")) {
+            steps.put(step.path("action").asText(), step);
+        }
+        assertEquals(List.copyOf(steps.keySet()), ClientActions.onAScreen());
+        steps.forEach((action, step) -> {
+            ClientActions.Plan plan =
+                    ClientActions.all(MAPPER.createArrayNode().add(step), DOUBLED);
+            assertDoesNotThrow(() -> new ActRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3,
+                    true, plan.width(), plan.height(), plan.inputs()), action);
+        });
     }
 
     @Test

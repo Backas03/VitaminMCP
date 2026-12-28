@@ -12,7 +12,7 @@ rejects a `server.json` naming an npm package that does not exist or does not cl
 name. Why it is built this way at all is [design.md §16](design.md).
 
 The client mod jars are named `vitaminmcp-client-mod-<minecraft version>.jar`, one for each folder in
-`client/client-mod/versions/`: 1.21.1, 1.21.3 to 1.21.8, 1.21.11 and 26.1.2 in 4.1.0. They are on the
+`client/client-mod/versions/`: 1.21.1, 1.21.3 to 1.21.8, 1.21.11 and 26.1.2 in 4.2.0. They are on the
 GitHub release only, and Modrinth does not carry them. The npm package pins their sha256 too:
 `client_launch` downloads the one it needs and checks it against that.
 

@@ -46,6 +46,10 @@ public final class ServerLink {
         whereabouts.opened(new GameConnection(connection));
     }
 
+    public void configurationStarted() {
+        whereabouts.configurationStarted();
+    }
+
     public boolean onAllowedServer() {
         return whereabouts.onAllowedServer();
     }

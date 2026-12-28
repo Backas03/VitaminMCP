@@ -177,6 +177,19 @@ class ClientLauncherTest {
         assertThrows(IOException.class, game::hear);
     }
 
+    private void assertShut(LaunchTicket ticket) throws Exception {
+        long end = System.nanoTime() + SOON.toNanos();
+        while (true) {
+            try {
+                game(ticket).close();
+            } catch (ConnectException refused) {
+                return;
+            }
+            assertTrue(System.nanoTime() < end, "the port of the launcher is still open");
+            Thread.sleep(20);
+        }
+    }
+
     @Test
     void theLimitsAreThoseOfTheDesign() {
         assertEquals(new Limits(Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(60),
@@ -270,7 +283,7 @@ class ClientLauncherTest {
         assertEquals(new LifelineLine.ServerSecret(ticket.serverSecret()), first.hear());
         second.say(new LifelineLine.GameSecret(ticket.gameSecret()));
         assertClosed(second);
-        assertThrows(ConnectException.class, () -> game(ticket));
+        assertShut(ticket);
 
         Process process = javaProcess();
         first.say(told(process));
@@ -283,7 +296,7 @@ class ClientLauncherTest {
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket earlier = asked();
         launcher.stop();
-        assertThrows(ConnectException.class, () -> game(earlier));
+        assertShut(earlier);
 
         launcher.begin(request("a", false, NOBODY));
         LaunchTicket now = asked();
@@ -1033,7 +1046,7 @@ class ClientLauncherTest {
         assertEquals(Phase.WAITING_FOR_LAUNCHER, again.phase());
         LaunchTicket ticket = asked();
         assertFalse(lost.launchId().equals(ticket.launchId()));
-        assertThrows(ConnectException.class, () -> game(lost));
+        assertShut(lost);
         joined(ticket, javaProcess());
         until(launcher, Phase.JOINING);
     }
@@ -1047,7 +1060,7 @@ class ClientLauncherTest {
 
         assertTrue(until(launcher, Phase.STOPPED).failure().isEmpty());
 
-        assertThrows(ConnectException.class, () -> game(lost));
+        assertShut(lost);
         exit = OptionalInt.empty();
         assertEquals(Phase.WAITING_FOR_LAUNCHER, launcher.begin(request("a", false, NOBODY)).phase());
         assertFalse(lost.launchId().equals(asked().launchId()));

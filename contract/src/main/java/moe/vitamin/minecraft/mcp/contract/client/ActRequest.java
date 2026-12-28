@@ -5,7 +5,13 @@ import java.util.Objects;
 import java.util.UUID;
 
 public record ActRequest(
-        String holder, int holdMillis, long visit, Integer width, Integer height, List<ActStep> steps) {
+        String holder,
+        int holdMillis,
+        long visit,
+        boolean joining,
+        Integer width,
+        Integer height,
+        List<ActStep> steps) {
 
     public static final int MAX_HOLD_MILLIS = 60_000;
     public static final int MAX_STEPS = 200;
@@ -29,6 +35,11 @@ public record ActRequest(
             throw new IllegalArgumentException(
                     "The steps ask for " + ticks + " ticks together. The most is " + MAX_TICKS + ".");
         }
+        if (joining && !steps.stream().allMatch(ActRequest::onAScreen)) {
+            throw new IllegalArgumentException("While the player is still joining there is only a screen. "
+                    + "Only text, move, scroll, widget, wait and a press that expects no block, no entity and no "
+                    + "closed screen can be used on it.");
+        }
         boolean moves = steps.stream().anyMatch(ActStep.Move.class::isInstance);
         if (moves != (width != null) || moves != (height != null)) {
             throw new IllegalArgumentException(
@@ -39,6 +50,14 @@ public record ActRequest(
             throw new IllegalArgumentException(
                     "width and height must be positive but were: " + width + "x" + height);
         }
+    }
+
+    private static boolean onAScreen(ActStep step) {
+        return step instanceof ActStep.Press press
+                ? press.expect() == null || press.expect().screen() != null
+                        || Boolean.TRUE.equals(press.expect().screenOpen())
+                : step instanceof ActStep.Text || step instanceof ActStep.Move || step instanceof ActStep.Scroll
+                        || step instanceof ActStep.Widget || step instanceof ActStep.Wait;
     }
 
     static void requireHolder(String holder) {

@@ -65,6 +65,7 @@ final class ClientTools {
     private static final List<String> READINGS = List.of(SCREENSHOT, STATE, DIAGNOSTICS);
     private static final Map<String, String> BELONGS_TO = Map.of(
             "timeoutMillis", SCREENSHOT, "region", SCREENSHOT, "annotate", SCREENSHOT,
+            "width", SCREENSHOT, "height", SCREENSHOT, "guiScale", SCREENSHOT,
             "cursor", DIAGNOSTICS, "limit", DIAGNOSTICS);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -180,7 +181,9 @@ final class ClientTools {
                 + "VitaminMCP mod — for what only a real player's input can test: resource pack "
                 + "GUIs, key binds, text fields. OFF BY DEFAULT: the person at the game has to "
                 + "allow it in the mod's config, and it works only while that client plays on an "
-                + "open session's server whose agent is not read-only. The input goes through "
+                + "open session's server whose agent is not read-only. While the client is still "
+                + "joining, the window that is open then, such as the resource pack prompt, takes "
+                + "click_widget, click_at, press_key, type_text and scroll. The input goes through "
                 + "the game itself, so what the game would ignore fails instead of passing. The "
                 + "answer says what each step was aimed at, not what came of it: check that with "
                 + "client_inspect, state_query or events_query. 'verified':false means not even "
@@ -222,6 +225,21 @@ final class ClientTools {
                 + "'slots'. The file on disk is never drawn on. Default none.");
         annotate.putArray("enum").add(ScreenshotRequest.ANNOTATE_NONE)
                 .add(ScreenshotRequest.ANNOTATE_SLOTS);
+        properties.putObject("width")
+                .put("type", "integer")
+                .put("description", "For what='screenshot', with 'height': draw this picture at "
+                        + "another resolution, to see how a pack, HUD or GUI looks there. Up to "
+                        + "3840x2160, or as many pixels in another shape. The window keeps its "
+                        + "size.");
+        properties.putObject("height")
+                .put("type", "integer")
+                .put("description", "See 'width'.");
+        properties.putObject("guiScale")
+                .put("type", "integer")
+                .put("description", "For what='screenshot': draw this picture with another GUI "
+                        + "Scale; 0 is Auto. The game takes the largest that fits when it is too "
+                        + "large, so read 'guiScale' in the answer. Default: the person's "
+                        + "setting.");
         properties.putObject("cursor")
                 .put("type", "string")
                 .put("description", "For what='diagnostics': log.nextCursor from an earlier "
@@ -355,10 +373,13 @@ final class ClientTools {
 
     private Taken<ActResult> press(Asked asked, ClientActions.Plan plan, ShotPictures pictures,
             ClientControl.Hold hold, int holdMillis) {
-        Chosen chosen = controllable(asked);
+        Chosen chosen = controllable(asked, plan.actions());
         pictures.requireOf(chosen.client().hello().instanceId());
         Session session = asked.sessions().get(chosen.session());
         String skipped = catchUp(session);
+        if (chosen.client().hello().in(ClientPhase.CONFIGURATION)) {
+            chosen = stillThere(chosen, skipped, asked, plan.actions());
+        }
         String readOnly = session.whyReadOnly();
         if (readOnly != null) {
             throw untouched(List.of(readOnly(chosen.session(), readOnly)), asked);
@@ -369,6 +390,23 @@ final class ClientTools {
             throw new IllegalStateException(ClientReport.printable(e.code(), MAX_CODE_CHARS)
                     + ": " + failure(e, plan, holdMillis == 0), e);
         }
+    }
+
+    private Chosen stillThere(
+            Chosen before, String skipped, Asked asked, List<String> actions) {
+        if (skipped == null) {
+            Chosen now = controllable(asked, actions);
+            ClientHello then = before.client().hello();
+            ClientHello hello = now.client().hello();
+            if (now.session().equals(before.session())
+                    && hello.instanceId().equals(then.instanceId())
+                    && hello.in(ClientPhase.CONFIGURATION) && hello.visit() == then.visit()) {
+                return now;
+            }
+        }
+        throw untouched(List.of(ClientError.CANCELLED.wire() + ": the game was joining the server "
+                + "of session '" + before.session() + "', and whether it still is could not be "
+                + "confirmed. Look at the game with client_inspect and try again."), asked);
     }
 
     private record Fit(ClientLink.Client client, ClientPairing.Decision decision) {
@@ -382,7 +420,7 @@ final class ClientTools {
         }
     }
 
-    private Chosen controllable(Asked asked) {
+    private Chosen controllable(Asked asked, List<String> actions) {
         ClientLink.Discovery found = discover();
         String wanted = asked.session();
         List<Fit> fits = (asked.client().isEmpty()
@@ -415,6 +453,20 @@ final class ClientTools {
             reasons.add(ClientLink.WIRE_MISMATCH + ": the client mod in that game (version "
                     + ClientReport.printable(hello.modVersion(), MAX_CODE_CHARS) + ") is too old "
                     + "to be controlled. Ask the user to update it and restart the game.");
+        } else if (hello.in(ClientPhase.CONFIGURATION)
+                && !hello.features().contains(ClientHello.FEATURE_ACT_JOINING)) {
+            reasons.add(ClientLink.WIRE_MISMATCH + ": the client mod in that game (version "
+                    + ClientReport.printable(hello.modVersion(), MAX_CODE_CHARS) + ") can be "
+                    + "controlled only once the player is in the world, and the game is still "
+                    + "joining. Ask the user to click this window themselves, or to update the "
+                    + "mod and restart the game.");
+        }
+        List<String> tooEarly = hello.in(ClientPhase.CONFIGURATION) ? actions.stream().distinct()
+                .filter(action -> !ClientActions.onAScreen().contains(action)).toList() : List.of();
+        if (!tooEarly.isEmpty()) {
+            reasons.add(ClientError.BAD_REQUEST.wire() + ": the game is still joining the server, "
+                    + "so there is only the open screen and no world for " + tooEarly
+                    + ". Until the player is in, use " + ClientActions.onAScreen() + ".");
         }
         if (!hello.control()) {
             reasons.add(ClientError.CONTROL_DISABLED.wire() + ": " + CONTROL_IS_OFF);
@@ -495,9 +547,12 @@ final class ClientTools {
         String why;
         if (asked.sessions().isEmpty()) {
             why = "no session is open. Call session_start for the server the game is on.";
-        } else if (!hello.in(ClientPhase.PLAY) || hello.player() == null) {
+        } else if (!mayBeOnAServer(hello)) {
             why = "the game is not in play on a server now (phase="
                     + ClientReport.printable(hello.phase(), MAX_CODE_CHARS) + ").";
+        } else if (hello.in(ClientPhase.CONFIGURATION) && doubt == null
+                && (decision.session() == null || !BY_UUID.contains(decision.pairedBy()))) {
+            why = whyNotSeenJoining(asked, hello, decision);
         } else if (!decision.ambiguous().isEmpty()) {
             why = "the agents of sessions " + decision.ambiguous() + " all have its player online, "
                     + "so which server it is on cannot be told.";
@@ -514,6 +569,26 @@ final class ClientTools {
         }
         return NOT_PAIRED + ": a client is controlled only while an agent confirms that its player "
                 + "is on that session's server, and " + why;
+    }
+
+    private static String whyNotSeenJoining(
+            Asked asked, ClientHello hello, ClientPairing.Decision decision) {
+        return "the game is still joining (phase=configuration). Until the player is in, the log "
+                + "of that server has to show the login, as the line 'UUID of player "
+                + ClientReport.printable(hello.player().name(), MAX_NAME_CHARS)
+                + " is ...' with nothing after it about the player entering or leaving. "
+                + (decision.ambiguous().size() > 1
+                        ? "None or more than one of the sessions " + decision.ambiguous()
+                                + " shows that, so which one the game joins cannot be told."
+                        : asked.session().isEmpty() ? "No open session shows that."
+                                : "Session '" + asked.session() + "' does not show that.")
+                + " Ask the user to click this window themselves, or open a session for the "
+                + "server the game joins.";
+    }
+
+    private static boolean mayBeOnAServer(ClientHello hello) {
+        return hello.player() != null
+                && (hello.in(ClientPhase.PLAY) || hello.in(ClientPhase.CONFIGURATION));
     }
 
     private static String failure(
@@ -740,7 +815,8 @@ final class ClientTools {
                     + ": " + ClientReport.printable(e.getMessage(), MAX_MESSAGE_CHARS), e);
         } catch (OutOfMemoryError e) {
             throw new IllegalStateException("image_too_large: this MCP server ran out of memory "
-                    + "handling the screenshot. Make the game window smaller.", e);
+                    + "handling the screenshot. Make the game window smaller, or ask for a smaller "
+                    + "width and height.", e);
         }
     }
 
@@ -944,6 +1020,12 @@ final class ClientTools {
         }
         result.put("width", original.getWidth());
         result.put("height", original.getHeight());
+        if (shot.guiScale() != null) {
+            result.put("guiScale", shot.guiScale());
+        }
+        if (request.resized()) {
+            result.put("resized", true);
+        }
         result.put("frame", shot.frame());
         result.put("settled", shot.settled());
         ArrayNode waiting = result.putArray("waitingFor");
@@ -1376,7 +1458,7 @@ final class ClientTools {
             Map<String, Session> sessions, Map<String, String> failures) {
         boolean playing = hello.in(ClientPhase.PLAY) && hello.player() != null;
         Map<String, Boolean> answers = new HashMap<>();
-        if (playing) {
+        if (mayBeOnAServer(hello)) {
             sessions.forEach((name, session) -> {
                 if (wanted.isEmpty() || wanted.equals(name)) {
                     ask(hello, name, session, answers, failures);
@@ -1416,6 +1498,18 @@ final class ClientTools {
             return;
         }
         try {
+            if (hello.in(ClientPhase.CONFIGURATION)) {
+                long end = System.nanoTime() + LOOKUP_TIMEOUT.toNanos();
+                answers.put(name, JoinLog.saysJoining(hello.player(), lines -> {
+                    Duration left = Duration.ofNanos(end - System.nanoTime());
+                    if (left.toMillis() < 1) {
+                        throw new IllegalStateException(NO_TIME_LEFT);
+                    }
+                    return session.agent().call(
+                            "logs_query", lines, within(left, HURRIED_LOOKUP));
+                }));
+                return;
+            }
             ObjectNode query = AgentClient.arguments();
             query.put("kind", "player");
             query.put("target", hello.player().name());
@@ -1455,23 +1549,31 @@ final class ClientTools {
     }
 
     private static ScreenshotRequest request(JsonNode args) {
-        JsonNode timeout = args.get("timeoutMillis");
-        int millis = ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS;
-        if (timeout != null && !timeout.isNull()) {
-            if (!timeout.isIntegralNumber() || !timeout.canConvertToInt() || timeout.asInt() < 1
-                    || timeout.asInt() > ScreenshotRequest.MAX_TIMEOUT_MILLIS) {
-                throw new IllegalArgumentException("bad_request: 'timeoutMillis' must be an "
-                        + "integer from 1 to " + ScreenshotRequest.MAX_TIMEOUT_MILLIS + ".");
-            }
-            millis = timeout.asInt();
-        }
+        Integer timeout = whole(args, "timeoutMillis");
+        int millis = timeout == null ? ScreenshotRequest.DEFAULT_TIMEOUT_MILLIS : timeout;
         String annotate = args.path("annotate").asText(ScreenshotRequest.ANNOTATE_NONE);
         if (!annotate.equals(ScreenshotRequest.ANNOTATE_NONE)
                 && !annotate.equals(ScreenshotRequest.ANNOTATE_SLOTS)) {
             throw new IllegalArgumentException(
                     "bad_request: 'annotate' must be none or slots but was '" + annotate + "'.");
         }
-        return new ScreenshotRequest(millis, annotate);
+        try {
+            return new ScreenshotRequest(millis, annotate, whole(args, "width"),
+                    whole(args, "height"), whole(args, "guiScale"));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("bad_request: " + e.getMessage(), e);
+        }
+    }
+
+    private static Integer whole(JsonNode args, String argument) {
+        if (!args.hasNonNull(argument)) {
+            return null;
+        }
+        JsonNode given = args.get(argument);
+        if (!given.isIntegralNumber() || !given.canConvertToInt()) {
+            throw new IllegalArgumentException("bad_request: '" + argument + "' must be an integer.");
+        }
+        return given.asInt();
     }
 
     private static DiagnosticsQuery query(JsonNode args) {

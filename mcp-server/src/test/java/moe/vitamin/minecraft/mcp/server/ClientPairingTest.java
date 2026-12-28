@@ -72,6 +72,20 @@ class ClientPairingTest {
     }
 
     @Test
+    void whileJoiningAServerThatSeesThePlayerCountsMoreThanTheLastPairAndTheAddress() {
+        ClientPairing.Remembered withA = new ClientPairing.Remembered(A, "127.0.0.1:25565");
+
+        assertPaired(ClientPairing.decide(hello("configuration", "127.0.0.1:25565"),
+                List.of(a(25565, false), b(25566, true)), withA), "b", ClientPairing.UUID);
+        assertPaired(ClientPairing.decide(hello("configuration", "127.0.0.1:25566"),
+                List.of(a(25565, true), b(25566, true)), null),
+                "b", ClientPairing.UUID_AND_ADDRESS);
+        assertEquals(List.of("a", "b"), ClientPairing.decide(
+                hello("configuration", "127.0.0.1:25599"),
+                List.of(a(25565, true), b(25566, true)), withA).ambiguous());
+    }
+
+    @Test
     void outOfPlayTheLastPairHoldsOnlyAtTheSameAddress() {
         ClientPairing.Remembered withA = new ClientPairing.Remembered(A, "127.0.0.1:25565");
 

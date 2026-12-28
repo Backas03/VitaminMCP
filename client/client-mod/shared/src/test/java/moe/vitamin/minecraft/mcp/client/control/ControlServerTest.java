@@ -46,8 +46,9 @@ import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.LoggerConfig;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,6 +109,18 @@ class ControlServerTest {
         String body = WireFixturesTest.read("screenshot-slots-request.json").toString();
         assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, body).status);
         assertEquals(new ScreenshotRequest(10_000, "slots"), game.requested);
+    }
+
+    @Test
+    void passesOnTheSizeToDraw() throws IOException {
+        String body = WireFixturesTest.read("screenshot-resized-request.json").toString();
+        assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, body).status);
+        assertEquals(new ScreenshotRequest(10_000, "none", 1920, 1080, 2), game.requested);
+        assertEquals(200, authorized("POST", ClientWire.SCREENSHOT,
+                "{\"width\":3840,\"height\":2160,\"guiScale\":null}").status);
+        assertEquals(new ScreenshotRequest(10_000, "none", 3840, 2160, null), game.requested);
+        assertEquals(200, authorized("POST", ClientWire.SCREENSHOT, "{\"guiScale\":0}").status);
+        assertEquals(new ScreenshotRequest(10_000, "none", null, null, 0), game.requested);
     }
 
     @Test
@@ -209,7 +222,7 @@ class ControlServerTest {
                     .toString());
             assertEquals(200, response.status);
             assertEquals(fixture.toString(), response.json().toString(), name);
-            assertEquals(new ActRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3, null, null, List.of(
+            assertEquals(new ActRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3, false, null, null, List.of(
                     new ActStep.LookBlock("0 151 2", null),
                     new ActStep.Press("key.attack", 600, List.of(), "broken", ActExpect.ofBlock("0 151 2", null)))),
                     game.toDo);
@@ -268,7 +281,12 @@ class ControlServerTest {
         for (String body : List.of("{\"region\":1}", "{\"timeoutMillis\":0}", "{\"timeoutMillis\":60001}",
                 "{\"timeoutMillis\":-5}", "{\"timeoutMillis\":1.5}", "{\"timeoutMillis\":\"10\"}",
                 "{\"timeoutMillis\":null}", "{\"timeoutMillis\":4294967297}", "{\"annotate\":\"Slots\"}",
-                "{\"annotate\":null}", "{\"annotate\":true}", "[]", "1", "null", "{", "not json")) {
+                "{\"annotate\":null}", "{\"annotate\":true}", "[]", "1", "null", "{", "not json",
+                "{\"width\":1920}", "{\"height\":1080}", "{\"width\":319,\"height\":240}",
+                "{\"width\":320,\"height\":239}", "{\"width\":7681,\"height\":240}",
+                "{\"width\":3841,\"height\":2160}", "{\"width\":1920.5,\"height\":1080}",
+                "{\"width\":\"1920\",\"height\":1080}", "{\"width\":4294968576,\"height\":1080}",
+                "{\"guiScale\":-1}", "{\"guiScale\":25}", "{\"guiScale\":\"auto\"}")) {
             Response response = authorized("POST", ClientWire.SCREENSHOT, body);
             assertEquals(400, response.status, body);
             assertEquals("bad_request", response.error(), body);
@@ -291,7 +309,7 @@ class ControlServerTest {
     @Test
     void refusesAPictureTheResponseCannotHold() throws IOException {
         game.screenshot = new Screenshot("A".repeat(ClientWire.MAX_RESPONSE_BYTES), 1, 1, 1, true, null, true,
-                List.of(), 3, 60, "play", 1, null, true, "gpu", null);
+                List.of(), 3, 60, "play", 1, null, true, "gpu", null, 3);
         Response response = authorized("POST", ClientWire.SCREENSHOT, "");
         assertEquals(409, response.status);
         assertEquals("image_too_large", response.error());
@@ -459,14 +477,14 @@ class ControlServerTest {
         AbstractAppender appender = new AbstractAppender("warnings", null, null, true, Property.EMPTY_ARRAY) {
             @Override
             public void append(LogEvent event) {
-                if (event.getLevel() == Level.WARN) {
+                if (event.getLevel() == Level.WARN && event.getLoggerName().equals("vitaminmcp-client")) {
                     warnings.add(event.getMessage().getFormattedMessage());
                 }
             }
         };
         appender.start();
-        Logger logger = (Logger) LogManager.getLogger("vitaminmcp-client");
-        logger.addAppender(appender);
+        LoggerConfig log = ((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger();
+        log.addAppender(appender, null, null);
         try {
             restart(false);
             assertEquals(List.of(), warnings);
@@ -474,7 +492,7 @@ class ControlServerTest {
             assertEquals(1, warnings.size());
             assertTrue(warnings.getFirst().startsWith("The test harness is open."), warnings.toString());
         } finally {
-            logger.removeAppender(appender);
+            log.removeAppender("warnings");
         }
     }
 
@@ -482,7 +500,7 @@ class ControlServerTest {
     void keepsTheHarnessClosedUnlessTheGameWasStartedWithIt() throws IOException {
         String input = "{\"steps\":[{\"type\":\"wait\",\"ticks\":1}]}";
         for (String[] route : new String[][] {{"GET", "/harness/state", ""}, {"POST", "/harness/input", input},
-                {"POST", "/harness/quit", ""}}) {
+                {"GET", "/harness/window", ""}, {"POST", "/harness/quit", ""}}) {
             Response response = authorized(route[0], route[1], route[2]);
             assertEquals(404, response.status, route[1]);
             assertEquals("not_found", response.error(), route[1]);
@@ -508,6 +526,19 @@ class ControlServerTest {
                 "{\"steps\":[{\"type\":\"press\",\"key\":\"key.keyboard.w\",\"ticks\":3}]}");
         assertEquals("{\"ticks\":3,\"screen\":\"Crafting\",\"mouseGrabbed\":false}", response.body);
         assertEquals(400, authorized("POST", "/harness/input", "not json").status);
+    }
+
+    @Test
+    void theHarnessShowsTheWindowAndSaysWhenNoFrameCame() throws IOException {
+        restart(true);
+        Response late = authorized("GET", "/harness/window", "");
+        assertEquals(409, late.status);
+        assertTrue(late.body.contains("the game showed no frame"), late.body);
+        game.window = CompletableFuture.completedFuture(new WindowPicture(2, 1, 1920, 1080, 4, "AAAA"));
+        Response shown = authorized("GET", "/harness/window", "");
+        assertEquals(200, shown.status);
+        assertEquals("{\"width\":2,\"height\":1,\"drawnWidth\":1920,\"drawnHeight\":1080,\"drawnGuiScale\":4,"
+                + "\"rgbFromTheBottom\":\"AAAA\"}", shown.body);
     }
 
     @Test
@@ -618,7 +649,7 @@ class ControlServerTest {
         private volatile ClientHello hello =
                 new ClientHello(1, "id", "0", "0", List.of(), "title", 0, null, null, false);
         private volatile Screenshot screenshot =
-                new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 1, null, true, "gpu", null);
+                new Screenshot("", 1, 1, 1, true, null, true, List.of(), 3, 60, "play", 1, null, true, "gpu", null, 3);
         private volatile ScreenshotRequest requested;
         private volatile Refusal refusal;
         private volatile RuntimeException failure;
@@ -630,6 +661,7 @@ class ControlServerTest {
         private volatile ActRequest toDo;
         private volatile ActResult done;
         private volatile ActRelease released;
+        private volatile CompletableFuture<WindowPicture> window = new CompletableFuture<>();
 
         @Override
         public void authenticated() {
@@ -708,6 +740,11 @@ class ControlServerTest {
         public CompletableFuture<InputOutcome> input(InputScript script) {
             inputs.incrementAndGet();
             return CompletableFuture.completedFuture(new InputOutcome(script.ticks(), "Crafting", false));
+        }
+
+        @Override
+        public CompletableFuture<WindowPicture> window() {
+            return window;
         }
 
         @Override
