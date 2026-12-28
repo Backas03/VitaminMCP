@@ -29,14 +29,18 @@ import moe.vitamin.minecraft.mcp.client.ClientMod;
 import moe.vitamin.minecraft.mcp.client.access.ModConfig;
 import moe.vitamin.minecraft.mcp.client.access.Place;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
+import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
+import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
@@ -44,6 +48,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.junit.jupiter.api.AfterEach;
@@ -92,18 +97,26 @@ class LostConnectionTest {
 
         control.connecting(null, ServerAddress.parseString("127.0.0.1:25577"),
                 new ServerData("Mine", "127.0.0.1:25577", ServerData.Type.OTHER));
+        reachTheServer();
+        enterTheWorld();
+        standOn(ClientPhase.PLAY);
+        control.tick();
+    }
+
+    private void reachTheServer() throws ReflectiveOperationException {
         connection = new Connection(PacketFlow.CLIENTBOUND);
         ((DialedConnection) connection).vitaminmcp$dial(SERVER);
         channel = new EmbeddedChannel(connection);
         GameObjects.set(connection, "address", SERVER);
+        control.opened(connection);
+    }
+
+    private void enterTheWorld() throws ReflectiveOperationException {
         listener = GameObjects.withoutConstructor(ClientPacketListener.class);
         GameObjects.set(listener, "connection", connection);
         GameObjects.set(listener, "localGameProfile", new GameProfile(new UUID(0, 1), "Player"));
         GameObjects.set(connection, "packetListener", listener);
-        control.opened(connection);
         fake.play();
-        standOn(ClientPhase.PLAY);
-        control.tick();
     }
 
     @AfterEach
@@ -225,6 +238,73 @@ class LostConnectionTest {
         assertEquals(List.of("connect"), did);
         control.dropsKey(ESCAPE, 1);
         assertEquals(List.of("connect", "abort"), did);
+    }
+
+    @Test
+    void theNewWorldIsShownWhenARejoinIsAnswered() throws Exception {
+        CompletableFuture<String> shown = joinAgain();
+        reachTheServer();
+        control.tick();
+        assertFalse(shown.isDone());
+        enterTheWorld();
+        fake.game.screen = null;
+        control.tick();
+        assertEquals("joined, then play 4", shown.getNow(null));
+    }
+
+    @Test
+    void theDisconnectScreenIsShownWhenARejoinThatWasTurnedAwayIsAnswered() throws Exception {
+        CompletableFuture<String> shown = joinAgain();
+        reachTheServer();
+        control.tick();
+        assertFalse(shown.isDone());
+        ClientHandshakePacketListenerImpl joining =
+                GameObjects.withoutConstructor(ClientHandshakePacketListenerImpl.class);
+        GameObjects.set(joining, "connection", connection);
+        joining.handleDisconnect(new ClientboundLoginDisconnectPacket(Component.literal("Starting")));
+        fake.show(DisconnectedScreen.class, "Failed to connect to the server");
+        control.tick();
+        assertEquals("not joined, then disconnected 3", shown.getNow(null));
+    }
+
+    @Test
+    void theNewStateIsShownWhenARejoinIsStopped() throws Exception {
+        CompletableFuture<String> shown = joinAgain();
+        Files.writeString(CONFIG, "allowed-servers=127.0.0.1\n");
+        control.hello();
+        control.tick();
+        assertEquals("control_disabled, then connecting 3", shown.getNow(null));
+    }
+
+    private CompletableFuture<String> joinAgain() throws Exception {
+        Rejoin rejoin = (Rejoin) hidden("rejoin");
+        ServerLink link = (ServerLink) hidden("link");
+        List<String> did = new CopyOnWriteArrayList<>();
+        channel.close();
+        fake.game.level = null;
+        fake.game.player = null;
+        fake.show(DisconnectedScreen.class, "Connection Lost");
+        Place lost = link.look();
+        rejoin.seen(lost, Place.ScreenKind.DISCONNECTED, false,
+                new Rejoin.Trip(new Road(rejoin, did), true, Rejoin.Cause.LOST));
+        CompletableFuture<String> shown = rejoin.begin(
+                new RejoinRequest(HOLDER, 0, 2, "127.0.0.1:25577", 0, 60_000), System.nanoTime(), lost,
+                (InputRunner) hidden("input")).handle((end, failure) -> {
+                    ClientHello hello = control.hello();
+                    String answer = failure instanceof Refusal refusal ? refusal.code()
+                            : end.joined() ? "joined" : "not joined";
+                    return answer + ", then " + hello.phase() + " " + hello.visit();
+                });
+        long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (did.isEmpty() && System.nanoTime() - until < 0) {
+            control.tick();
+            Thread.sleep(5);
+        }
+        assertEquals(List.of("connect"), did);
+        link.connecting(new ServerWay(null, ServerAddress.parseString("127.0.0.1:25577"), null));
+        fake.show(ConnectScreen.class, "Connecting");
+        assertFalse(shown.isDone());
+        return shown;
     }
 
     private record Road(Rejoin rejoin, List<String> did) implements Rejoin.Way {
