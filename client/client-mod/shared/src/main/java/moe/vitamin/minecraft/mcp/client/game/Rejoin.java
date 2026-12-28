@@ -38,7 +38,9 @@ public final class Rejoin {
         String reason();
     }
 
-    public record Trip(Way way, boolean played, boolean kicked) {
+    public enum Cause { LOST, KICKED, LEFT, UNREACHED, UNKNOWN }
+
+    public record Trip(Way way, boolean played, Cause cause) {
     }
 
     public record End(boolean joined, Place place, String screen, String reason) {
@@ -99,23 +101,33 @@ public final class Rejoin {
             if (attempt != null) {
                 over(new End(true, now, game.screen(), null));
             }
-        } else if (screen == Place.ScreenKind.DISCONNECTED) {
+        } else if (screen == Place.ScreenKind.DISCONNECTED && trip.cause() != Cause.UNKNOWN) {
             if (trip.played() && (lost == null || lost.visit() != now.visitNumber())) {
                 lost = trip.way() == null || now.visit() == null ? null : new Lost(trip.way(), now.visit().remote(),
-                        now.visitNumber(), nanos.getAsLong(), trip.kicked());
+                        now.visitNumber(), nanos.getAsLong(), trip.cause() == Cause.KICKED);
                 left = false;
                 attempts = 0;
             }
-            if (attempt != null && attempt.way != null) {
+            if (trip.cause() == Cause.LEFT) {
+                left();
+            } else if (attempt != null && attempt.way != null) {
                 pause();
                 over(new End(false, now, game.screen(), game.reason()));
             }
         } else if (screen == Place.ScreenKind.MENU) {
-            left = true;
-            if (attempt != null) {
-                over(leftByThePerson());
-            }
+            left();
         }
+    }
+
+    private void left() {
+        left = true;
+        if (attempt != null) {
+            over(leftByThePerson());
+        }
+    }
+
+    public synchronized void escaped() {
+        left = true;
     }
 
     public synchronized void tick(Place now) {
@@ -213,8 +225,8 @@ public final class Rejoin {
     }
 
     private static Refusal leftByThePerson() {
-        return cancelled("The disconnect screen of that server was left, or joining was stopped, so only the person at the "
-                + "game joins it again. Ask them.");
+        return cancelled("The game ended the connection itself, its disconnect screen was left, or joining was stopped, "
+                + "so only the person at the game joins that server again. Ask them.");
     }
 
     private static Refusal cancelled(String message) {

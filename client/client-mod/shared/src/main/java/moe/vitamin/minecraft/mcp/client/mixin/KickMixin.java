@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.mixin;
 
-import moe.vitamin.minecraft.mcp.client.ClientControl;
+import moe.vitamin.minecraft.mcp.client.game.EndedConnection;
+import moe.vitamin.minecraft.mcp.client.game.Rejoin;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
@@ -22,9 +23,6 @@ abstract class KickMixin {
             method = "handleDisconnect(Lnet/minecraft/network/protocol/common/ClientboundDisconnectPacket;)V",
             at = @At("HEAD"))
     private void vitaminmcp$kicked(ClientboundDisconnectPacket message, CallbackInfo callback) {
-        ClientControl control = ClientControl.active();
-        if (control != null) {
-            control.kicked(connection);
-        }
+        ((EndedConnection) connection).vitaminmcp$end(Rejoin.Cause.KICKED);
     }
 }

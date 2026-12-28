@@ -143,7 +143,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             () -> this.view.changed() && Minecraft.getInstance().screen != null,
             () -> this.view.changed() && Minecraft.getInstance().screen instanceof AbstractContainerScreen<?> menu
                     && !(menu.getFocused() instanceof EditBox text && text.canConsumeInput()),
-            () -> input.escape(this::personStopped));
+            this::escaped);
     private final CursorGrab cursor = new CursorGrab();
     private final CaptureQueue captures = new CaptureQueue(this, System::nanoTime);
     private final RecentUse use = new RecentUse(System::nanoTime);
@@ -216,6 +216,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         return launched == null ? new HandshakeKeeper(handshake) : new HandshakeKeeper(handshake, launched.home());
     }
 
+    private boolean escaped() {
+        rejoin.escaped();
+        return input.escape(this::personStopped);
+    }
+
     private void personStopped() {
         inUse.stopped();
         rejoin.personStopped();
@@ -236,10 +241,6 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public void opened(Connection connection) {
         link.opened(connection);
-    }
-
-    public void kicked(Connection connection) {
-        link.kicked(connection);
     }
 
     public void configurationStarted() {

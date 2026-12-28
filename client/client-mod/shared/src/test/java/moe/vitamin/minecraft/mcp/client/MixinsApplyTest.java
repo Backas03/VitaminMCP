@@ -46,6 +46,7 @@ import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookPage;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
+import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
@@ -71,7 +72,8 @@ class MixinsApplyTest {
         for (Class<?> target : List.of(Minecraft.class, InputConstants.class, MouseHandler.class, Window.class,
                 Connection.class, ConnectScreen.class, ClientPacketListener.class, GameRenderer.class,
                 MultiPlayerGameMode.class, RenderSystem.class, AnvilScreen.class,
-                ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class, FontManager.class, FontSet.class,
+                ResourceLoadStateTracker.class, ClientCommonPacketListenerImpl.class,
+                ClientHandshakePacketListenerImpl.class, FontManager.class, FontSet.class,
                 Font.class, itemModels, KeyboardHandler.class, QuickPlay.class, ServerNameResolver.class,
                 Class.forName(GameVersion.atLeast("1.21.11")
                         ? "net.minecraft.util.Util$OS" : "net.minecraft.Util$OS"))) {
@@ -82,13 +84,14 @@ class MixinsApplyTest {
                 }
             }
         }
-        Set<String> expected = new TreeSet<>(Set.of("acceptPack", "beforeFlip", "blockBroken", "connecting", "copyOwn",
+        Set<String> expected = new TreeSet<>(Set.of("acceptPack", "beforeFlip", "blockBroken", "closedByTheOtherSide",
+                "connecting", "copyOwn", "endedHere", "failed",
                 "dropForeignButton", "dropForeignFiles", "dropForeignKey", "dropForeignMove", "dropForeignScroll", "dropForeignText",
                 "keepTheLook", "keepTheName", "leaveTheCursorOfOthers", "pasteOwn", "fontLookedUp", "fontsReplaced",
                 "frameDrawn", "frameFinished", "frameStarted", "glyphDrawn", "guiScaleAskedFor",
                 "heldByControl", "joinOfTheTicket", "kicked", "markTitle", "opened", "openNothingOutside",
                 "packPopped", "packPushed", "packReported", "reloadFailed", "reloadStarted", "rememberDialed",
-                "serverOfTheRejoin", "serverOfTheTicket", "staysActive", "takeOwnPong", "tick"));
+                "serverOfTheRejoin", "serverOfTheTicket", "staysActive", "takeOwnPong", "tick", "turnedAway"));
         if (GameVersion.atLeast("1.21.3")) {
             expected.addAll(Set.of("itemModelAsked", "modelsReplaced"));
         }

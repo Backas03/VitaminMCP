@@ -26,6 +26,7 @@ import moe.vitamin.minecraft.mcp.client.access.Place.ScreenKind;
 import moe.vitamin.minecraft.mcp.client.access.ServerAccess;
 import moe.vitamin.minecraft.mcp.client.access.Visit;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
+import moe.vitamin.minecraft.mcp.client.game.Rejoin.Cause;
 import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
@@ -95,7 +96,7 @@ class RejoinTest {
 
     @Test
     void refusesAnotherVisitAndAnotherAddress() {
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals("not_paired", refused(3, ADDRESS, 0).code());
         lose(false);
         assertEquals("not_paired", refused(2, ADDRESS, 0).code());
@@ -121,8 +122,8 @@ class RejoinTest {
     @Test
     void doesNotJoinAfterADisconnectBeforeTheWorld() {
         visits++;
-        show(ClientPhase.CONFIGURATION, ScreenKind.CONNECTING, new Rejoin.Trip(way, false, false));
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, false, true));
+        show(ClientPhase.CONFIGURATION, ScreenKind.CONNECTING, new Rejoin.Trip(way, false, Cause.LEFT));
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, false, Cause.KICKED));
         assertEquals("not_paired", refused(4, ADDRESS, 0).code());
         assertEquals("not_paired", refused(3, ADDRESS, 0).code());
     }
@@ -152,13 +153,99 @@ class RejoinTest {
     }
 
     @Test
+    void aDisconnectThatTheGameMadeItselfCountsAsLeftByThePerson() {
+        end(true, Cause.LEFT);
+        assertEquals("cancelled", refused(3, ADDRESS, 0).code());
+        end(true, Cause.LEFT);
+        pass(600_000);
+        assertEquals("cancelled", refused(3, ADDRESS, 0).code());
+        assertEquals(0, lookups.size());
+
+        visits += 2;
+        play();
+        lose(false);
+        begin(visits, 0);
+    }
+
+    @Test
+    void aDisconnectThatTheGameMadeItselfEndsTheAttemptAndTheRightToAnother() {
+        lose(false);
+        CompletableFuture<Rejoin.End> end = begin(3, 0);
+        connect();
+        configure();
+        end(false, Cause.LEFT);
+        assertEquals("cancelled", refusal(end).code());
+        assertFalse(input.held());
+        pass(5_000);
+        assertEquals("cancelled", refused(3, ADDRESS, 0).code());
+        assertEquals("not_paired", refused(visits, ADDRESS, 0).code());
+        assertEquals(2, did.size());
+    }
+
+    @Test
+    void anAttemptThatLosesItsConnectionMayBeRepeated() {
+        lose(false);
+        CompletableFuture<Rejoin.End> end = begin(3, 0);
+        connect();
+        configure();
+        end(false, Cause.LOST);
+        assertFalse(ended(end).joined());
+        pass(5_000);
+        begin(3, 0);
+    }
+
+    @Test
+    void waitsUntilItIsKnownWhyTheConnectionEnded() {
+        end(true, Cause.UNKNOWN);
+        assertEquals("not_paired", refused(3, ADDRESS, 0).code());
+        lose(false);
+        CompletableFuture<Rejoin.End> end = begin(3, 0);
+        connect();
+        end(false, Cause.UNKNOWN);
+        assertFalse(end.isDone());
+        end(false, Cause.LEFT);
+        assertEquals("cancelled", refusal(end).code());
+    }
+
+    @Test
+    void nothingIsRepeatedWhileItIsUnknownWhyAnAttemptEnded() {
+        lose(false);
+        CompletableFuture<Rejoin.End> end = begin(3, 0);
+        connect();
+        end(false, Cause.UNKNOWN);
+        pass(600_000);
+        rejoin.tick(now);
+        assertFalse(ended(end).joined());
+        end(false, Cause.UNKNOWN);
+        pass(5_000);
+        assertEquals("busy", refused(3, ADDRESS, 0).code());
+    }
+
+    @Test
+    void escOnTheDisconnectScreenCountsAsLeavingIt() {
+        lose(false);
+        rejoin.escaped();
+        assertFalse(escape());
+        lose(false);
+        assertEquals("cancelled", refused(3, ADDRESS, 0).code());
+        pass(600_000);
+        assertEquals("cancelled", refused(3, ADDRESS, 0).code());
+        assertEquals(0, lookups.size());
+
+        visits += 2;
+        play();
+        lose(false);
+        begin(visits, 0);
+    }
+
+    @Test
     void anAttemptThatIsRefusedDoesNotCountAsANewDisconnect() {
         lose(true);
         pass(10_000);
         CompletableFuture<Rejoin.End> first = begin(3, 5_000);
         connect();
         game.reason = "The server is still starting";
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, false, true));
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, false, Cause.KICKED));
         assertEquals(new Rejoin.End(false, now, "Shop", "The server is still starting"), ended(first));
         assertFalse(input.held());
         assertEquals(4, now.visitNumber());
@@ -179,7 +266,7 @@ class RejoinTest {
         connect();
         game.reason = "Connection refused: getsockopt";
         now = new Place(ClientPhase.DISCONNECTED, visits, null, null, null);
-        rejoin.seen(now, ScreenKind.DISCONNECTED, false, new Rejoin.Trip(null, false, false));
+        rejoin.seen(now, ScreenKind.DISCONNECTED, false, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals(new Rejoin.End(false, now, "Shop", game.reason), ended(first));
         pass(5_000);
         begin(3, 0);
@@ -238,10 +325,10 @@ class RejoinTest {
     @Test
     void thePersonWinsWhoLeftTheDisconnectScreen() {
         lose(false);
-        show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals("cancelled", refused(3, ADDRESS, 0).code());
         now = new Place(ClientPhase.DISCONNECTED, visits, null, visit, null);
-        rejoin.seen(now, ScreenKind.DISCONNECTED, false, new Rejoin.Trip(way, true, false));
+        rejoin.seen(now, ScreenKind.DISCONNECTED, false, new Rejoin.Trip(way, true, Cause.LOST));
         assertEquals("cancelled", refused(3, ADDRESS, 0).code());
         assertEquals(0, lookups.size());
     }
@@ -250,7 +337,7 @@ class RejoinTest {
     void thePersonWinsWhoLeavesWhileTheAddressIsLookedUp() {
         lose(false);
         CompletableFuture<Rejoin.End> end = begin(3, 0);
-        show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals("cancelled", refusal(end).code());
         nothingConnectsLater();
     }
@@ -260,7 +347,7 @@ class RejoinTest {
         lose(false);
         CompletableFuture<Rejoin.End> end = begin(3, 0);
         lookUp();
-        show(ClientPhase.TITLE, ScreenKind.OTHER, new Rejoin.Trip(way, true, false));
+        show(ClientPhase.TITLE, ScreenKind.OTHER, new Rejoin.Trip(way, true, Cause.LOST));
         rejoin.tick(now);
         assertEquals("cancelled", refusal(end).code());
         nothingConnectsLater();
@@ -272,10 +359,10 @@ class RejoinTest {
         CompletableFuture<Rejoin.End> end = begin(3, 0);
         visits++;
         rejoin.connecting(new Road("other "));
-        show(ClientPhase.CONNECTING, ScreenKind.CONNECTING, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.CONNECTING, ScreenKind.CONNECTING, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals("cancelled", refusal(end).code());
         nothingConnectsLater();
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals("cancelled", refused(3, ADDRESS, 0).code());
     }
 
@@ -284,7 +371,7 @@ class RejoinTest {
         lose(false);
         CompletableFuture<Rejoin.End> end = begin(3, 0);
         connect();
-        show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, Cause.UNREACHED));
         assertEquals("cancelled", refusal(end).code());
         pass(5_000);
         assertEquals("cancelled", refused(3, ADDRESS, 0).code());
@@ -471,7 +558,7 @@ class RejoinTest {
         connect();
         visits++;
         game.reason = "You are banned";
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, true, true));
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, true, Cause.KICKED));
         assertEquals(new Rejoin.End(false, now, "Shop", "You are banned"), ended(end));
         pass(6_000);
         assertEquals("not_paired", refused(3, ADDRESS, 0).code());
@@ -513,7 +600,7 @@ class RejoinTest {
         lose(false);
         way.meanwhile = () -> {
             escape();
-            rejoin.seen(now, ScreenKind.CONNECTING, false, new Rejoin.Trip(way, true, false));
+            rejoin.seen(now, ScreenKind.CONNECTING, false, new Rejoin.Trip(way, true, Cause.LOST));
             rejoin.tick(now);
         };
         CompletableFuture<Rejoin.End> end = begin(3, 0);
@@ -535,20 +622,24 @@ class RejoinTest {
 
     private void play() {
         rejoin.seen(now = new Place(ClientPhase.PLAY, visits, "localhost:25577", visit, null),
-                ScreenKind.OTHER, true, new Rejoin.Trip(way, true, false));
+                ScreenKind.OTHER, true, new Rejoin.Trip(way, true, Cause.LOST));
     }
 
     private void lose(boolean kicked) {
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, true, kicked));
+        end(true, kicked ? Cause.KICKED : Cause.LOST);
+    }
+
+    private void end(boolean played, Cause cause) {
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(way, played, cause));
     }
 
     private void configure() {
-        show(ClientPhase.CONFIGURATION, ScreenKind.CONNECTING, new Rejoin.Trip(way, false, false));
+        show(ClientPhase.CONFIGURATION, ScreenKind.CONNECTING, new Rejoin.Trip(way, false, Cause.LEFT));
         visits++;
     }
 
     private void fail() {
-        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.DISCONNECTED, ScreenKind.DISCONNECTED, new Rejoin.Trip(null, false, Cause.UNREACHED));
     }
 
     private void show(ClientPhase phase, ScreenKind screen, Rejoin.Trip trip) {
@@ -560,7 +651,7 @@ class RejoinTest {
         lookUp();
         rejoin.tick(now);
         assertEquals("connect " + SERVER, did.getLast());
-        show(ClientPhase.CONNECTING, ScreenKind.CONNECTING, new Rejoin.Trip(null, false, false));
+        show(ClientPhase.CONNECTING, ScreenKind.CONNECTING, new Rejoin.Trip(null, false, Cause.UNREACHED));
     }
 
     private void lookUp() {
@@ -637,7 +728,7 @@ class RejoinTest {
         @Override
         public void abort() {
             did.add(name + "abort");
-            show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, false));
+            show(ClientPhase.TITLE, ScreenKind.MENU, new Rejoin.Trip(null, false, Cause.UNREACHED));
         }
     }
 

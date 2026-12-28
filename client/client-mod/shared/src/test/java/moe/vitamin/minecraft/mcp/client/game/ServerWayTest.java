@@ -56,12 +56,7 @@ class ServerWayTest {
         fake.show(ConnectScreen.class, "Connecting");
         way.connect(FOUND);
 
-        Field last = ServerWay.class.getDeclaredField("known");
-        last.setAccessible(true);
-        Object known = last.get(null);
-        Method accessor = known.getClass().getDeclaredMethod("asked");
-        accessor.setAccessible(true);
-        ServerAddress again = (ServerAddress) accessor.invoke(known);
+        ServerAddress again = pinned();
         assertNotSame(typed, again);
         assertEquals("play.example.com", again.getHost());
         assertEquals(25570, again.getPort());
@@ -71,6 +66,26 @@ class ServerWayTest {
         assertEquals(Optional.empty(), names.resolveAddress(typed));
         assertEquals(Optional.empty(), names.resolveAddress(ServerAddress.parseString("play.example.com:25570")));
         assertEquals(2, asked.size());
+    }
+
+    @Test
+    void looksTheNameUpAfreshAfterAnAttemptOfItsOwn() throws ReflectiveOperationException {
+        LaunchedJoinTest.names(new ArrayList<>());
+        fake.show(ConnectScreen.class, "Connecting");
+        new ServerWay(null, ServerAddress.parseString("127.0.0.1:25570"), null).connect(FOUND);
+        ServerAddress pinned = pinned();
+        assertEquals(FOUND, ServerWay.known(pinned).orElseThrow());
+        assertEquals(new InetSocketAddress(InetAddresses.forString("127.0.0.1"), 25570),
+                new ServerWay(null, pinned, null).lookUp());
+    }
+
+    private static ServerAddress pinned() throws ReflectiveOperationException {
+        Field last = ServerWay.class.getDeclaredField("known");
+        last.setAccessible(true);
+        Object known = last.get(null);
+        Method accessor = known.getClass().getDeclaredMethod("asked");
+        accessor.setAccessible(true);
+        return (ServerAddress) accessor.invoke(known);
     }
 
     @Test

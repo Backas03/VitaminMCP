@@ -50,18 +50,11 @@ public final class ServerLink {
         way = null;
     }
 
-    public void kicked(Connection connection) {
-        GameConnection wire = whereabouts.wire();
-        if (wire != null && wire.connection == connection) {
-            wire.kicked = true;
-        }
-    }
-
     public Rejoin.Trip trip() {
         GameConnection wire = whereabouts.wire();
         return wire == null
-                ? new Rejoin.Trip(null, false, false)
-                : new Rejoin.Trip(wire.way, wire.play() != null, wire.kicked);
+                ? new Rejoin.Trip(null, false, Rejoin.Cause.UNREACHED)
+                : new Rejoin.Trip(wire.way, wire.play() != null, wire.cause());
     }
 
     public void configurationStarted() {
@@ -108,13 +101,18 @@ public final class ServerLink {
     private static final class GameConnection implements Whereabouts.Wire {
         private final Connection connection;
         private final ServerWay way;
-        private volatile boolean kicked;
         private PacketListener listener;
         private ClientHello.Player profile;
 
         private GameConnection(Connection connection, ServerWay way) {
             this.connection = connection;
             this.way = way;
+        }
+
+        private Rejoin.Cause cause() {
+            boolean open = connection.isConnected();
+            Rejoin.Cause cause = ((EndedConnection) connection).vitaminmcp$cause();
+            return cause != null ? cause : open ? Rejoin.Cause.LEFT : Rejoin.Cause.UNKNOWN;
         }
 
         @Override

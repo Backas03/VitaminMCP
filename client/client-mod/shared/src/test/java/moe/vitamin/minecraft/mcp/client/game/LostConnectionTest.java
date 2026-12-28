@@ -9,6 +9,7 @@ import com.google.common.net.InetAddresses;
 import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.timeout.ReadTimeoutException;
 import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -67,6 +68,7 @@ class LostConnectionTest {
     private ClientControl control;
     private ClientHandshake handshake;
     private Connection connection;
+    private EmbeddedChannel channel;
     private ClientPacketListener listener;
 
     @BeforeAll
@@ -92,7 +94,7 @@ class LostConnectionTest {
                 new ServerData("Mine", "127.0.0.1:25577", ServerData.Type.OTHER));
         connection = new Connection(PacketFlow.CLIENTBOUND);
         ((DialedConnection) connection).vitaminmcp$dial(SERVER);
-        GameObjects.set(connection, "channel", new EmbeddedChannel());
+        channel = new EmbeddedChannel(connection);
         GameObjects.set(connection, "address", SERVER);
         listener = GameObjects.withoutConstructor(ClientPacketListener.class);
         GameObjects.set(listener, "connection", connection);
@@ -130,7 +132,7 @@ class LostConnectionTest {
 
     @Test
     void aLostConnectionNeedsNone() throws Exception {
-        connection.disconnect(Component.literal("Timed out"));
+        channel.close();
         loseTheWorld();
         CompletableFuture<HttpResponse<String>> asked = rejoin(HOLDER, 2, 600_000);
         untilHeld(asked);
@@ -140,8 +142,54 @@ class LostConnectionTest {
     }
 
     @Test
+    void aTimeoutNeedsNone() throws Exception {
+        channel.pipeline().fireExceptionCaught(ReadTimeoutException.INSTANCE);
+        loseTheWorld();
+        Files.writeString(CONFIG, "allowed-servers=192.0.2.7\ncontrol=true\n");
+        assertError("server_not_allowed", rejoin(HOLDER, 2, 600_000));
+    }
+
+    @Test
+    void thePersonWhoDeclinesWhatTheServerAsksForHasLeft() throws Exception {
+        for (String key : List.of("multiplayer.requiredTexturePrompt.disconnect",
+                "multiplayer.disconnect.code_of_conduct", "multiplayer.status.quitting")) {
+            putBack();
+            playOnAServer();
+            connection.disconnect(Component.translatable(key));
+            assertFalse(connection.isConnected());
+            loseTheWorld();
+            assertError("cancelled", rejoin(HOLDER, 2, 0));
+        }
+    }
+
+    @Test
+    void theGameThatLeavesWithoutClosingItsConnectionHasLeft() throws Exception {
+        assertTrue(connection.isConnected());
+        loseTheWorld();
+        assertError("cancelled", rejoin(HOLDER, 2, 0));
+    }
+
+    @Test
+    void escOnTheDisconnectScreenIsLeavingAlsoBeforeAnythingIsAsked() throws Exception {
+        channel.close();
+        loseTheWorld();
+        assertFalse(control.dropsKey(ESCAPE, 1));
+        control.tick();
+        assertError("cancelled", rejoin(HOLDER, 2, 600_000));
+    }
+
+    @Test
+    void escWhilePlayingChangesNothingAboutALaterLoss() throws Exception {
+        assertFalse(control.dropsKey(ESCAPE, 1));
+        channel.close();
+        loseTheWorld();
+        Files.writeString(CONFIG, "allowed-servers=192.0.2.7\ncontrol=true\n");
+        assertError("server_not_allowed", rejoin(HOLDER, 2, 600_000));
+    }
+
+    @Test
     void aServerThatIsNoLongerAllowedIsNotJoined() throws Exception {
-        connection.disconnect(Component.literal("Timed out"));
+        channel.close();
         loseTheWorld();
         Files.writeString(CONFIG, "allowed-servers=192.0.2.7\ncontrol=true\n");
         assertError("server_not_allowed", rejoin(HOLDER, 2, 600_000));
@@ -149,7 +197,7 @@ class LostConnectionTest {
 
     @Test
     void thePersonWinsWhoWentToTheTitleScreen() throws Exception {
-        connection.disconnect(Component.literal("Timed out"));
+        channel.close();
         loseTheWorld();
         fake.show(TitleScreen.class, "Title");
         control.tick();
@@ -163,7 +211,7 @@ class LostConnectionTest {
         standOn(ClientPhase.DISCONNECTED);
         Place lost = (Place) hidden("place");
         rejoin.seen(lost, Place.ScreenKind.DISCONNECTED, false,
-                new Rejoin.Trip(new Road(rejoin, did), true, false));
+                new Rejoin.Trip(new Road(rejoin, did), true, Rejoin.Cause.LOST));
         CompletableFuture<Rejoin.End> end = rejoin.begin(
                 new RejoinRequest(HOLDER, 0, 2, "127.0.0.1:25577", 0, 1_000), System.nanoTime(), lost,
                 (InputRunner) hidden("input"));

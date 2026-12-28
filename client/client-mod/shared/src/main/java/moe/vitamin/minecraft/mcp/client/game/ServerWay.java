@@ -46,7 +46,7 @@ public final class ServerWay implements Rejoin.Way {
 
     @Override
     public InetSocketAddress lookUp() {
-        return ServerNameResolver.DEFAULT.resolveAddress(address)
+        return ServerNameResolver.DEFAULT.resolveAddress(new ServerAddress(host(), port()))
                 .map(ResolvedServerAddress::asInetSocketAddress)
                 .orElse(null);
     }
