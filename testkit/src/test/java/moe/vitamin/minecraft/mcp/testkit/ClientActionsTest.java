@@ -255,13 +255,14 @@ class ClientActionsTest {
     }
 
     @Test
-    void theWaitsBelongToClientActAndNotToWhatAScenarioPresses() {
-        assertEquals(List.of("client_settled", "client_pack_loaded", "client_screen_open"),
-                ClientActions.names().stream()
+    void theWaitsAndRejoinBelongToClientActAndNotToWhatAScenarioPresses() {
+        assertEquals(List.of("client_settled", "client_pack_loaded", "client_screen_open",
+                "rejoin"), ClientActions.names().stream()
                         .filter(action -> !ClientActions.knows(action)).toList());
         assertTrue(ClientActions.usage().endsWith("wait_ticks(ticks), "
                 + "client_settled(timeoutMillis?), client_pack_loaded(timeoutMillis?), "
-                + "client_screen_open(title?, timeoutMillis?)"), ClientActions.usage());
+                + "client_screen_open(title?, timeoutMillis?), rejoin()"), ClientActions.usage());
+        assertFalse(ClientActions.controls(json("[{'action':'rejoin','client':'paired'}]")));
     }
 
     @Test
@@ -349,7 +350,7 @@ class ClientActionsTest {
     }
 
     @Test
-    void aWaitThatCannotBeUsedIsNamedWithTheReason() {
+    void aWaitOrRejoinThatCannotBeUsedIsNamedWithTheReason() {
         Map<String, String> refusals = new LinkedHashMap<>();
         refusals.put("{'action':'client_settled','title':'Shop'}", "not 'title'");
         refusals.put("{'action':'client_settled','client':'paired'}", "not 'client'");
@@ -358,11 +359,20 @@ class ClientActionsTest {
         refusals.put("{'action':'client_settled','timeoutMillis':1.5}", "must be a whole number");
         refusals.put("{'action':'client_screen_open','title':''}", "'title' must be text");
         refusals.put("{'action':'client_disconnected'}", "not 'client_disconnected'");
+        refusals.put("{'action':'rejoin'}", "it has to be the only step of its call");
+        refusals.put("{'action':'rejoin','address':'example.org'}", "not 'address'");
         refusals.forEach((step, why) -> {
             String said = refusal(() -> ClientActions.all(
                     array("{'action':'jump'}", step), DOUBLED));
             assertTrue(said.startsWith("step 2 ('") && said.contains(why), said);
         });
+        assertTrue(refusal(() -> ClientActions.all(
+                array("{'action':'rejoin'}", "{'action':'jump'}"), DOUBLED))
+                .startsWith("step 1 ('rejoin'): it has to be the only step"));
+
+        ClientActions.Plan rejoin = ClientActions.all(array("{'action':'rejoin'}"), DOUBLED);
+        assertTrue(rejoin.isOnly("rejoin"));
+        assertEquals(List.of(), rejoin.inputs());
     }
 
     private static List<Integer> waiting(String... steps) {

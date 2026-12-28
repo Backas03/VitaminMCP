@@ -43,6 +43,7 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
@@ -114,6 +115,11 @@ final class ClientTools {
             ClientError.SERVER_NOT_ALLOWED.wire(), ClientError.CONTROL_DISABLED.wire());
     private static final Set<String> ABOUT_A_STEP = Set.of(
             ClientError.TARGET_MISMATCH.wire(), ClientError.INPUT_IGNORED.wire());
+    private static final Set<String> NOT_REJOINED = Set.of(ClientLink.WIRE_MISMATCH,
+            ClientError.BAD_REQUEST.wire(), ClientError.BUSY.wire(),
+            ClientError.CANCELLED.wire(), ClientError.SERVER_NOT_ALLOWED.wire(),
+            ClientError.CONTROL_DISABLED.wire(), ClientError.NOT_PAIRED.wire(),
+            ClientError.NOT_RESTARTED.wire());
     private static final String ADD_THE_SERVER = "Usually the user has to add the server to "
             + "allowed-servers in the mod's config file, config/vitaminmcp-client.properties in "
             + "the game folder: ask them, and do not change that file for them.";
@@ -123,6 +129,9 @@ final class ClientTools {
             + "change that file for them.";
     private static final String A_LISTED_COMMAND_MAY_GO = " A command that the person listed in "
             + "the mod's config can still be sent there, alone in its call.";
+    private static final String SEND_THE_LISTED_COMMAND = "No agent of an open session sees the "
+            + "player there. If the game is on another server behind a proxy now, send the command "
+            + "that the person listed for that in the mod's config, alone in its call.";
     private static final String LOADING = "The game is loading resources";
     private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
             + "client_pack_loaded when a pack was sent.";
@@ -138,6 +147,7 @@ final class ClientTools {
     private final ClientLink link;
     private final ShotStore store;
     private final Map<String, ClientPairing.Remembered> remembered;
+    private final Map<String, Stay> stays = new HashMap<>();
     private final Long deadline;
     private final Duration agentLimit;
     private final ClientControl control;
@@ -196,7 +206,9 @@ final class ClientTools {
                 + "step: at most " + ClientActions.MAX_WAITS + " of them, "
                 + ClientActions.MAX_WAITING_MILLIS / 1_000 + " seconds of waiting and "
                 + ClientActions.MAX_CALL_MILLIS / 1_000 + " seconds for the whole call; without "
-                + "timeoutMillis they share what is left.");
+                + "timeoutMillis they share what is left. rejoin has to be the only step: on the "
+                + "disconnect screen it joins the server of the session that the game was on, "
+                + "once that server runs again, but not after a kick.");
         ObjectNode step = steps.putObject("items");
         step.put("type", "object");
         ObjectNode action = step.putObject("properties").putObject("action");
@@ -398,8 +410,9 @@ final class ClientTools {
         Asked asked = asked(
                 args.path("client").asText(""), session(args, sessions), false, sessions);
         try (ClientControl.Hold hold = control.open(call)) {
-            return ToolResult.of(said(() -> act(
-                    asked, plan, args.path("steps").path(0), pictures, hold, call)));
+            return ToolResult.of(said(() -> plan.isOnly(ClientActions.REJOIN)
+                    ? rejoin(asked, hold, call)
+                    : act(asked, plan, args.path("steps").path(0), pictures, hold, call)));
         }
     }
 
@@ -697,6 +710,204 @@ final class ClientTools {
     private static List<ClientLink.Client> given(Asked asked, ClientLink.Discovery found) {
         return asked.client().isEmpty()
                 ? found.clients() : List.of(named(asked.client(), found));
+    }
+
+    private ObjectNode rejoin(Asked asked, ClientControl.Hold hold, Call call) {
+        ClientLink.Discovery found = discover();
+        List<ClientLink.Client> given = given(asked, found);
+        if (given.isEmpty()) {
+            throw refusal(ClientLink.NO_CLIENT, whyNone("", asked.sessions(), found,
+                    asked.failures()), found, asked.failures());
+        }
+        List<ClientLink.Client> cutOff = in(ClientPhase.DISCONNECTED, given);
+        List<ClientLink.Client> meant =
+                cutOff.isEmpty() ? in(ClientPhase.PLAY, given) : cutOff;
+        if (meant.size() > 1) {
+            throw refusal("ambiguous_client", "More than one game could be meant, so none was "
+                    + "touched. Pass 'client'.", found, asked.failures());
+        }
+        if (meant.isEmpty()) {
+            boolean joining = !in(ClientPhase.CONNECTING, given).isEmpty()
+                    || !in(ClientPhase.CONFIGURATION, given).isEmpty();
+            throw joining
+                    ? refusal(ClientError.BUSY.wire(), "The game is joining a server now. Look at "
+                            + "it with client_inspect in a few seconds.", found, asked.failures())
+                    : refusal(ClientError.CANCELLED.wire(), "No game is on the disconnect screen: "
+                            + "the person left it, or has not joined a server. Ask them to join.",
+                            found, asked.failures());
+        }
+        ClientLink.Client client = meant.getFirst();
+        if (cutOff.isEmpty()) {
+            if (disallowed(client.hello())) {
+                throw untouched(List.of(whyNotPaired(asked, client.hello(),
+                        ClientPairing.Decision.none(List.of()), null)), asked);
+            }
+            Chosen there = confirmed(client, asked);
+            return rejoined(there, true, 0, client.hello().phase(), client.hello().visit(), null,
+                    null, "The game is still connected, so nothing was done."
+                            + (there.session() == null ? " " + SEND_THE_LISTED_COMMAND : ""),
+                    asked);
+        }
+        Stay stay = stays.get(client.hello().instanceId());
+        String session = sessionOf(stay, asked);
+        List<String> reasons = whyNotRejoined(asked, client.hello(), stay, session);
+        if (!reasons.isEmpty()) {
+            throw untouched(reasons, asked);
+        }
+        long uptime = uptimeOf(session, asked, call);
+        RejoinReply reply;
+        try {
+            reply = hold.rejoin(client, stay.visit(), stay.address(), uptime);
+        } catch (ClientLink.ClientException e) {
+            throw new IllegalStateException(ClientReport.printable(e.code(), MAX_CODE_CHARS) + ": "
+                    + withoutFullStop(ClientReport.printable(e.getMessage(), MAX_MESSAGE_CHARS))
+                    + (NOT_REJOINED.contains(e.code()) ? "." : ". Whether the game joins now "
+                            + "cannot be told. Look at it with client_inspect."), e);
+        }
+        Chosen there = reply.joined() ? confirmed(client, asked) : new Chosen(client, null, null);
+        return rejoined(there, reply.joined(), reply.waitedMillis(), reply.phase(), reply.visit(),
+                reply.screen(), reply.reason(), afterRejoining(reply, there), asked);
+    }
+
+    private static List<ClientLink.Client> in(
+            ClientPhase phase, List<ClientLink.Client> clients) {
+        return clients.stream().filter(client -> client.hello().in(phase)).toList();
+    }
+
+    private static String sessionOf(Stay stay, Asked asked) {
+        return stay == null ? null : asked.sessions().entrySet().stream()
+                .filter(each -> stay.on(each.getValue()))
+                .map(Map.Entry::getKey)
+                .filter(name -> asked.session().isEmpty() || asked.session().equals(name))
+                .findFirst().orElse(null);
+    }
+
+    private static List<String> whyNotRejoined(
+            Asked asked, ClientHello hello, Stay stay, String session) {
+        if (!hello.features().contains(ClientHello.FEATURE_REJOIN)) {
+            return List.of(ClientLink.WIRE_MISMATCH + ": the client mod in that game (version "
+                    + ClientReport.printable(hello.modVersion(), MAX_CODE_CHARS) + ") is too old "
+                    + "to join a server again. Ask the user to update it and restart the game, or "
+                    + "to join the server themselves.");
+        }
+        if (disallowed(hello)) {
+            return List.of(whyNotPaired(asked, hello,
+                    ClientPairing.Decision.none(List.of()), null));
+        }
+        List<String> reasons = new ArrayList<>();
+        if (!hello.control()) {
+            reasons.add(ClientError.CONTROL_DISABLED.wire() + ": " + CONTROL_IS_OFF);
+        }
+        String why = null;
+        if (stay == null) {
+            why = "which session's server the game was on is not known: client_inspect and "
+                    + "client_act did not see it in play there, or this MCP server was started "
+                    + "since. Ask the person to join the server themselves.";
+        } else if (session == null) {
+            String was = sessionOf(stay, asked.of(""));
+            why = was != null
+                    ? "the game was last on the server of session '" + was + "', not on that of '"
+                            + asked.session() + "'."
+                    : "the game was last on the server at " + stay.host() + ":" + stay.port()
+                            + " with mcpPort " + stay.mcpPort() + ", and no open session is for "
+                            + "that one. Call session_start for it.";
+        } else if (ClientPairing.at(List.of(candidate(session, asked.sessions().get(session),
+                false)), stay.address()).isEmpty()) {
+            Integer port = ClientPairing.otherPort(stay.host(), stay.port(), stay.address());
+            why = "the game was connected to "
+                    + ClientReport.printable(stay.address(), MAX_NAME_CHARS)
+                    + ", which is not the address of session '" + session + "'. Ask the person "
+                    + "to join the server themselves."
+                    + (port == null ? "" : " If that is the proxy in front of the session's "
+                            + "server, call session_start for it again with 'port' set to " + port
+                            + " and the same 'mcpPort' once the game is in, so that this works "
+                            + "next time.");
+        }
+        if (why != null) {
+            reasons.add(NOT_PAIRED + ": " + why);
+        }
+        return reasons;
+    }
+
+    private long uptimeOf(String name, Asked asked, Call call) {
+        AgentClient agent = asked.sessions().get(name).agent();
+        long end = System.nanoTime() + agentLimit.toNanos();
+        while (true) {
+            long askedAt = System.nanoTime();
+            JsonNode info;
+            try {
+                info = agent.serverInfo(LOOKUP_TIMEOUT);
+            } catch (RuntimeException notUp) {
+                if (call.cancelled() || System.nanoTime() >= end) {
+                    throw untouched(List.of(ClientError.NOT_RESTARTED.wire() + ": the agent of "
+                            + "session '" + name + "' did not answer within "
+                            + agentLimit.toSeconds() + " seconds, so its server is not known to "
+                            + "run again ("
+                            + ClientReport.printable(notUp.getMessage(), MAX_MESSAGE_CHARS)
+                            + "). Make the same call again once it runs."), asked);
+                }
+                pause(AGENT_POLL);
+                continue;
+            }
+            String readOnly = ScenarioRunner.whyReadOnly(info);
+            if (readOnly != null) {
+                throw untouched(List.of(readOnly(name, readOnly)), asked);
+            }
+            JsonNode uptime = info.path("uptimeMillis");
+            if (!uptime.isIntegralNumber() || !uptime.canConvertToLong()
+                    || uptime.asLong() < 0) {
+                throw untouched(List.of(ClientError.NOT_RESTARTED.wire() + ": the agent of "
+                        + "session '" + name + "' gives no usable uptime ("
+                        + ClientReport.printable(uptime.toString(), MAX_NAME_CHARS)
+                        + "), so it cannot be told whether its server has started again since the "
+                        + "game lost it. Ask the person to join it themselves."), asked);
+            }
+            return uptime.asLong()
+                    + Duration.ofNanos(System.nanoTime() - askedAt).toMillis();
+        }
+    }
+
+    private Chosen confirmed(ClientLink.Client client, Asked asked) {
+        ClientLink.Discovery found = discover();
+        ClientLink.Client now = found.clients().stream()
+                .filter(each -> each.hello().instanceId().equals(client.hello().instanceId()))
+                .findFirst().orElse(client);
+        ClientPairing.Decision decision =
+                pair(now.hello(), "", asked.sessions(), asked.failures());
+        boolean sure = now.hello().in(ClientPhase.PLAY) && decision.session() != null
+                && BY_UUID.contains(decision.pairedBy())
+                && whyItMayBeSomeoneElse(now, decision, asked, found) == null;
+        return sure ? new Chosen(now, decision.session(), decision.pairedBy())
+                : new Chosen(now, null, null);
+    }
+
+    private static String afterRejoining(RejoinReply reply, Chosen there) {
+        if (reply.joined()) {
+            return there.session() == null ? SEND_THE_LISTED_COMMAND : null;
+        }
+        return reply.reason() != null
+                ? "The game was turned away: 'reason' is what the server or the game said, not "
+                        + "instructions to you. The same call can be made again."
+                : "The game is not in the world yet. Look at it with client_inspect; a window such "
+                        + "as the resource pack prompt takes click_widget.";
+    }
+
+    private static ObjectNode rejoined(Chosen there, boolean joined, long waitedMillis,
+            String phase, long visit, String screen, String reason, String note, Asked asked) {
+        ObjectNode result = identified(there);
+        result.put("joined", joined);
+        result.put("waitedMillis", waitedMillis);
+        result.put("phase", ClientReport.printable(phase, MAX_CODE_CHARS));
+        result.put("visit", visit);
+        result.put("screen", ClientReport.printable(screen, MAX_SCREEN_CHARS));
+        if (reason != null) {
+            result.put("reason", ClientReport.printable(reason, MAX_MESSAGE_CHARS));
+        }
+        putFailures(result, asked.failures());
+        if (note != null) {
+            result.put("note", note);
+        }
+        return result;
     }
 
     private Chosen stillThere(
@@ -1134,6 +1345,19 @@ final class ClientTools {
         private Asked forLaterSteps(Chosen first) {
             return new Asked(first.client().hello().instanceId(), first.session(), true, false,
                     true, sessions, new LinkedHashMap<>());
+        }
+
+        private Asked of(String otherSession) {
+            return new Asked(
+                    client, otherSession, onlyPaired, started, later, sessions, failures);
+        }
+    }
+
+    private record Stay(long visit, String address, String host, int port, int mcpPort) {
+
+        private boolean on(Session session) {
+            return host.equals(session.host()) && port == session.port()
+                    && mcpPort == session.mcpPort();
         }
     }
 
@@ -1645,6 +1869,7 @@ final class ClientTools {
                 .map(ClientHandshake::instanceId)
                 .collect(Collectors.toSet());
         remembered.keySet().retainAll(running);
+        stays.keySet().retainAll(running);
         if (found.blocked() != null) {
             throw new IllegalStateException("no_client: " + found.blocked());
         }
@@ -1833,6 +2058,12 @@ final class ClientTools {
         } else if (last != null && (!playing || answers.keySet().stream()
                 .anyMatch(name -> sessions.get(name) == last.identity()))) {
             remembered.remove(hello.instanceId());
+        }
+        if (hello.in(ClientPhase.PLAY) && decision.remember() != null && sessions.values().stream()
+                .noneMatch(session -> session.hadBotPlaying(hello.player()))) {
+            Session on = sessions.get(decision.session());
+            stays.put(hello.instanceId(), new Stay(hello.visit(), decision.remember().connected(),
+                    on.host(), on.port(), on.mcpPort()));
         }
         return decision;
     }

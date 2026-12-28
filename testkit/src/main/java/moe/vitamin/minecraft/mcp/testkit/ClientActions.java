@@ -21,6 +21,7 @@ public final class ClientActions {
 
     public static final String WAIT = "wait_ticks";
     public static final String COMMAND = "command";
+    public static final String REJOIN = "rejoin";
     public static final int MAX_WAITS = 5;
     public static final int MAX_WAITING_MILLIS = 50_000;
     public static final int MAX_CALL_MILLIS = 60_000;
@@ -97,11 +98,12 @@ public final class ClientActions {
     }
 
     public static List<String> names() {
-        return Stream.of(FIELDS.keySet(), WAITS.keySet()).flatMap(Collection::stream).toList();
+        return Stream.of(FIELDS.keySet(), WAITS.keySet(), List.of(REJOIN))
+                .flatMap(Collection::stream).toList();
     }
 
     public static String usage() {
-        return Stream.of(FIELDS, WAITS)
+        return Stream.of(FIELDS, WAITS, Map.of(REJOIN, List.<String>of()))
                 .flatMap(actions -> actions.entrySet().stream())
                 .map(action -> action.getKey() + "(" + String.join(", ", action.getValue()) + ")")
                 .collect(Collectors.joining(", "));
@@ -214,6 +216,8 @@ public final class ClientActions {
             try {
                 if (WAITS.containsKey(action)) {
                     drawing.waitFor(action, step);
+                } else if (REJOIN.equals(action)) {
+                    drawing.rejoin(step, steps.size());
                 } else {
                     drawing.add(action, step);
                 }
@@ -309,6 +313,14 @@ public final class ClientActions {
             holding += holds ? 1 : 0;
             add(action, holds ? List.of(new ActStep.Wait(1)) : List.of());
             waitedAt = inputs.size();
+        }
+
+        private void rejoin(JsonNode step, int all) {
+            requireOnly(List.of(), REJOIN, step);
+            if (all > 1) {
+                throw new IllegalArgumentException("it has to be the only step of its call.");
+            }
+            add(REJOIN, List.of());
         }
 
         private static void requireOnly(List<String> fields, String action, JsonNode step) {

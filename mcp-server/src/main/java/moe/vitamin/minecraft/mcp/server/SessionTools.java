@@ -230,9 +230,9 @@ final class SessionTools {
                                 + "starts with the path of the file), client_settled, "
                                 + "client_pack_loaded, client_screen_open (title); each takes "
                                 + "client and timeoutMillis, default 15000. The steps of "
-                                + "client_act except wait_ticks, with \"client\":\"paired\" "
-                                + "in place of bot, are done in that client under the same "
-                                + "conditions. ")
+                                + "client_act except wait_ticks and rejoin, with "
+                                + "\"client\":\"paired\" in place of bot, are done in that client "
+                                + "under the same conditions. ")
                         + "move_to walks by default (mode 'teleport' for "
                         + "setup placement). To test a menu GUI: command, then wait_for "
                         + "inventory_open, then assert_inventory. use_entity right-clicks an "

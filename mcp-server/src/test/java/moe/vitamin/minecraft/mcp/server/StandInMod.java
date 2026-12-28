@@ -49,6 +49,7 @@ final class StandInMod implements AutoCloseable {
     final ObjectNode diagnostics = fixture("diagnostics-broken-packs");
     final ObjectNode screenshot = fixture("screenshot-slots");
     final ObjectNode wait = fixture("wait-matched");
+    final ObjectNode rejoined = fixture("rejoin-joined");
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     volatile Consumer<String> during = path -> { };
     volatile Set<String> silent = Set.of();
@@ -56,6 +57,7 @@ final class StandInMod implements AutoCloseable {
     volatile String refusal;
     volatile ObjectNode acted;
     volatile ObjectNode actFailure;
+    volatile ObjectNode rejoinFailure;
     volatile boolean actsUntilStopped;
     volatile boolean hangsUpOnAct;
     volatile boolean actIsSilent;
@@ -85,6 +87,7 @@ final class StandInMod implements AutoCloseable {
         server.createContext(ClientWire.DIAGNOSTICS, exchange -> answer(exchange, diagnostics));
         server.createContext(ClientWire.SCREENSHOT, exchange -> answer(exchange, screenshot));
         server.createContext(ClientWire.WAIT, exchange -> answer(exchange, wait));
+        server.createContext(ClientWire.REJOIN, exchange -> answer(exchange, rejoined));
         server.createContext(ClientWire.ACT, this::act);
         server.start();
         new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
@@ -204,6 +207,10 @@ final class StandInMod implements AutoCloseable {
                         .put("error", "internal").put("message", refusal));
                 exchange.sendResponseHeaders(500, refused.length);
                 exchange.getResponseBody().write(refused);
+                return;
+            }
+            if (rejoinFailure != null && body == rejoined) {
+                send(exchange, status(rejoinFailure), rejoinFailure);
                 return;
             }
             ObjectNode sent = body.deepCopy();

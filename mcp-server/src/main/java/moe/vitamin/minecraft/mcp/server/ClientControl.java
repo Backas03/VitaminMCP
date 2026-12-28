@@ -16,6 +16,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ActResult;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
 import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import moe.vitamin.minecraft.mcp.testkit.ClientActions;
@@ -94,6 +96,16 @@ final class ClientControl {
 
         WaitReply waitFor(ClientLink.Client client, WaitRequest request) {
             return link.waitFor(client, request, released);
+        }
+
+        RejoinReply rejoin(
+                ClientLink.Client client, long visit, String address, long serverUptimeMillis) {
+            RejoinRequest request = new RejoinRequest(holder, 0, visit, address,
+                    serverUptimeMillis, RejoinRequest.DEFAULT_TIMEOUT_MILLIS);
+            takes(client);
+            RejoinReply reply = link.rejoin(client, request, released);
+            gaveBack(client);
+            return reply;
         }
 
         private void takes(ClientLink.Client client) {
