@@ -56,6 +56,12 @@ class WindowRunTest {
     }
 
     @Test
+    void passesWhenTheGameHasBecomeBrighterMeanwhile() throws IOException {
+        WindowRun run = check(client -> client.brightensOnceLeftAlone = true);
+        assertTrue(run.passed(), run.report().toString());
+    }
+
+    @Test
     void failsWithoutABorderOrWithOneThatDoesNotTellControlApart() throws IOException {
         fails("in control has a strength of", client -> client.glowInControl = 0);
         fails("in control has a strength of", client -> client.glowInControl = client.glowAfterALook);
@@ -83,7 +89,7 @@ class WindowRunTest {
     @Test
     void failsWhenTheWindowShowsTheOtherSizeOrTheGameStaysThere() throws IOException {
         fails("the window while the game draws 640x360", client -> client.windowShowsTheOtherSize = true);
-        fails("the screenshot after the other sizes", client -> client.staysAtTheOtherSize = true);
+        fails("the screenshot after 640x360", client -> client.staysAtTheOtherSize = true);
         fails("while the game drew 640x360", client -> client.hidesTheOtherSize = true);
     }
 }

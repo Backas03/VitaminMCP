@@ -98,9 +98,11 @@ final class WindowRun implements SmokeRun.Stage {
                     tries++;
                 }
                 report.put(name(size) + " tries", tries);
+                String what = "the screenshot after " + size;
+                BufferedImage after = normal(what);
+                same(what, after, plain, 0);
+                plain = after;
             }
-            same("the normal screenshot after the other sizes", normal("the screenshot after the other sizes"),
-                    plain, 0);
             watched(plain);
             controlled(plain);
             goesAway(plain);
@@ -208,7 +210,7 @@ final class WindowRun implements SmokeRun.Stage {
         });
         report.put("borderGoneAfterMillis", Duration.ofNanos(System.nanoTime() - left).toMillis());
         save(window, "window-left-alone");
-        same("the window left alone", window, plain, 0);
+        same("the window left alone", window, normal("the screenshot after the border went away"), 0);
     }
 
     private void glows(String when, BufferedImage window, BufferedImage plain, double[] range) {

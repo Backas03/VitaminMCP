@@ -64,10 +64,13 @@ final class FakeClient implements AutoCloseable {
     volatile boolean ignoresTheGuiScale;
     volatile boolean hidesTheOtherSize;
     volatile boolean everyBorderSideButTheLeft;
+    volatile boolean brightensOnceLeftAlone;
     private final Object shownPictures = new Object();
     private int windowPictures;
     private int windowPicturesSinceUse = 1_000;
     private boolean controlled;
+    private boolean acted;
+    private boolean leftAlone;
     private static final int[] WINDOW = {1280, 720, 2};
     private int[] drawn = WINDOW;
     volatile Runnable onInput = () -> {
@@ -233,7 +236,7 @@ final class FakeClient implements AutoCloseable {
             }
             windowPicturesSinceUse = 0;
         }
-        return borderIsInScreenshotsInControl && !inputs.isEmpty() ? bordered(result, 0.42) : result;
+        return borderIsInScreenshotsInControl && !inputs.isEmpty() ? bordered(result, 0.42) : shaded(result);
     }
 
     private void act() {
@@ -241,6 +244,7 @@ final class FakeClient implements AutoCloseable {
             controlled = true;
             awaitWindowPicture();
             controlled = false;
+            acted = true;
             windowPicturesSinceUse = 0;
         }
     }
@@ -264,6 +268,7 @@ final class FakeClient implements AutoCloseable {
         synchronized (shownPictures) {
             size = hidesTheOtherSize ? WINDOW : drawn;
             glow = controlled ? glowInControl : windowPicturesSinceUse++ < borderStaysFor ? glowAfterALook : 0;
+            leftAlone |= glow == 0 && acted;
             windowPictures++;
             shownPictures.notifyAll();
         }
@@ -271,6 +276,7 @@ final class FakeClient implements AutoCloseable {
             shown = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_ARGB);
             shown.createGraphics().drawImage(image, 0, 0, size[0], size[1], null);
         }
+        shown = shaded(shown);
         BufferedImage bordered = glow == 0 ? shown : bordered(shown, glow);
         byte[] rgb = new byte[bordered.getWidth() * bordered.getHeight() * 3];
         int at = 0;
@@ -285,6 +291,25 @@ final class FakeClient implements AutoCloseable {
         return Map.of("width", bordered.getWidth(), "height", bordered.getHeight(),
                 "drawnWidth", size[0], "drawnHeight", size[1], "drawnGuiScale", size[2],
                 "rgbFromTheBottom", Base64.getEncoder().encodeToString(rgb));
+    }
+
+    private BufferedImage shaded(BufferedImage image) {
+        synchronized (shownPictures) {
+            if (!brightensOnceLeftAlone || leftAlone) {
+                return image;
+            }
+        }
+        BufferedImage result = Screens.copy(image);
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int inside = Math.min(Math.min(x, image.getWidth() - 1 - x), Math.min(y, image.getHeight() - 1 - y));
+                double share = inside < 100 ? 0.05 : 0;
+                int before = image.getRGB(x, y);
+                result.setRGB(x, y, 0xFF000000 | mixed(before >> 16, 0, share) << 16
+                        | mixed(before >> 8, 0, share) << 8 | mixed(before, 0, share));
+            }
+        }
+        return result;
     }
 
     private BufferedImage bordered(BufferedImage image, double glow) {
