@@ -1022,6 +1022,8 @@ final class ClientTools {
         result.put("height", original.getHeight());
         if (shot.guiScale() != null) {
             result.put("guiScale", shot.guiScale());
+            result.put("guiWidth", Math.ceilDiv(original.getWidth(), shot.guiScale()));
+            result.put("guiHeight", Math.ceilDiv(original.getHeight(), shot.guiScale()));
         }
         if (request.resized()) {
             result.put("resized", true);

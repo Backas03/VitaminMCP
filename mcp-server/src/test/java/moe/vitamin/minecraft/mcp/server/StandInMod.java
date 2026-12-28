@@ -74,10 +74,7 @@ final class StandInMod implements AutoCloseable {
         hello.put("instanceId", id);
         hello.putArray("features").add("screenshot").add("annotate").add("state")
                 .add("diagnostics").add("wait").add("act").add("resize").add("act_joining");
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB), "png", png);
-        screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))
-                .put("width", WIDTH).put("height", HEIGHT);
+        shows(WIDTH, HEIGHT);
 
         server = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
@@ -91,6 +88,13 @@ final class StandInMod implements AutoCloseable {
         server.start();
         new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
                 "0.1.0", "1.21.8").write();
+    }
+
+    void shows(int width, int height) throws IOException {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", png);
+        screenshot.put("png", Base64.getEncoder().encodeToString(png.toByteArray()))
+                .put("width", width).put("height", height);
     }
 
     static ObjectNode fixture(String name) {

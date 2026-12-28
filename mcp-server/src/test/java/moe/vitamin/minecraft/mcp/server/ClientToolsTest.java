@@ -110,8 +110,9 @@ class ClientToolsTest {
         List<String> fields = new ArrayList<>();
         text.fieldNames().forEachRemaining(fields::add);
         assertEquals(List.of("client", "session", "pairedBy", "minecraftVersion", "phase",
-                "screen", "width", "height", "guiScale", "frame", "settled", "waitingFor", "synced",
-                "syncSkipped", "focused", "renderer", "file", "shown"), fields);
+                "screen", "width", "height", "guiScale", "guiWidth", "guiHeight", "frame",
+                "settled", "waitingFor", "synced", "syncSkipped", "focused", "renderer", "file",
+                "shown"), fields);
         assertEquals("lobby", text.path("session").asText());
         assertEquals("uuid", text.path("pairedBy").asText());
         assertEquals(1920, text.path("width").asInt());
