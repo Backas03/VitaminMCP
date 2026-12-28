@@ -115,6 +115,7 @@ final class ProxyRun {
                 trip.put("listedCommandEndsWhereThePlayerWas", () -> crosses(mcp, client, "proxy-returned"));
                 trip.put("kickIsNotARestart", () -> kicked(mcp, client));
                 trip.put("restartOfAnotherServerIsNotThisOnes", () -> otherServerRestarted(mcp, client));
+                trip.put("rejoinIntoAnotherSessionIsConfirmedAtOnce", () -> rejoinIntoAnotherSession(mcp, client));
                 inOrder(trip);
             }
         });
@@ -165,15 +166,15 @@ final class ProxyRun {
 
     private void crosses(Mcp mcp, RunningClient client, String picture) throws IOException {
         allow(client, listed, NOWHERE);
-        taken(mcp, client, "/" + listed);
+        taken(mcp, client, second, "/" + listed);
         pairing.entered(mcp, second.backend(), client, PLAYER);
         pairing.paired(mcp, second.backend(), client, "uuid", "play", picture);
     }
 
     private void takesAnyCommand(Mcp mcp, RunningClient client) throws IOException {
         long before = PairingRun.visit(client);
-        taken(mcp, client, "/" + listed);
-        taken(mcp, client, "/list");
+        taken(mcp, client, second, "/" + listed);
+        taken(mcp, client, second, "/list");
         pairing.paired(mcp, second.backend(), client, "uuid", "play", null);
         sameVisit(client, before);
     }
@@ -193,7 +194,7 @@ final class ProxyRun {
         awaitDisconnected(client);
         Mcp.Reply reply = rejoin(mcp);
         if (reply.error()) {
-            require(!reply.text().isBlank(), "rejoin was refused without a word");
+            ActAnswers.refused(reply, ActAnswers.NOT_RESTARTED, "");
         } else {
             turnedAway(reply);
         }
@@ -267,16 +268,25 @@ final class ProxyRun {
 
     private void rejoinAfterTheRestart(Mcp mcp, RunningClient client) throws IOException {
         first.start();
+        Map<String, Object> answer = joined(mcp);
+        Scene.requireEqual("the 'pairedBy' of rejoin on a server without a session", null, answer.get("pairedBy"));
+        require(saysToSendACommand(answer),
+                "rejoin does not say to send the listed command next: " + Json.write(answer));
+        arrive(first, client);
+    }
+
+    private Map<String, Object> joined(Mcp mcp) {
         Mcp.Reply reply = rejoin(mcp);
         require(!reply.error(), "rejoin failed after both servers had restarted: " + reply.text());
         Map<String, Object> answer = Json.object(Json.parse(reply.text()));
         Scene.requireEqual("the 'joined' of rejoin", true, answer.get("joined"));
         Scene.requireEqual("the 'phase' of rejoin", "play", answer.get("phase"));
-        Scene.requireEqual("the 'pairedBy' of rejoin on a server without a session", null, answer.get("pairedBy"));
         require(answer.get("waitedMillis") instanceof Number, "rejoin does not say how long it took: " + reply.text());
-        require(String.valueOf(answer.get("note")).contains("command"),
-                "rejoin does not say to send the listed command next: " + reply.text());
-        arrive(first, client);
+        return answer;
+    }
+
+    private static boolean saysToSendACommand(Map<String, Object> answer) {
+        return String.valueOf(answer.get("note")).contains("command");
     }
 
     private void kicked(Mcp mcp, RunningClient client) {
@@ -291,6 +301,18 @@ final class ProxyRun {
         open(mcp, first, true);
         notRestarted(mcp, client);
         require(!isOn(first), "the kicked player is on server " + first.session + " again");
+    }
+
+    private void rejoinIntoAnotherSession(Mcp mcp, RunningClient client) throws IOException {
+        second.stop();
+        second.start();
+        open(mcp, second, true);
+        Map<String, Object> answer = joined(mcp);
+        confirmed("rejoin", client, first, answer);
+        require(!saysToSendACommand(answer),
+                "rejoin says to send a command though it names the session: " + Json.write(answer));
+        arrive(first, client);
+        taken(mcp, client, first, "/list");
     }
 
     private void notRestarted(Mcp mcp, RunningClient client) {
@@ -321,33 +343,36 @@ final class ProxyRun {
         return String.valueOf(Json.object(Json.parse(reply.text())).get("file"));
     }
 
-    private Mcp.Reply act(Mcp mcp, List<Map<String, Object>> actions) {
-        return mcp.call(ActCalls.TOOL, ActCalls.arguments(second.session, actions));
+    private static Mcp.Reply act(Mcp mcp, Server server, List<Map<String, Object>> actions) {
+        return mcp.call(ActCalls.TOOL, ActCalls.arguments(server.session, actions));
     }
 
     @SafeVarargs
     @SuppressWarnings("varargs")
     private final String refused(Mcp mcp, String code, String reason, Map<String, Object>... actions) {
-        Mcp.Reply reply = act(mcp, List.of(actions));
+        Mcp.Reply reply = act(mcp, second, List.of(actions));
         ActAnswers.refused(reply, code, reason);
         return reply.text();
     }
 
-    private void taken(Mcp mcp, RunningClient client, String command) {
-        Mcp.Reply reply = act(mcp, List.of(ActCalls.command(command)));
+    private static void taken(Mcp mcp, RunningClient client, Server server, String command) {
+        Mcp.Reply reply = act(mcp, server, List.of(ActCalls.command(command)));
         require(!reply.error(), command + " was refused: " + reply.text());
-        Map<String, Object> answer = Json.object(Json.parse(reply.text()));
-        Scene.requireEqual("the client of " + command, client.instanceId(), answer.get("client"));
-        Scene.requireEqual("the session of " + command, second.session, answer.get("session"));
+        confirmed(command, client, server, Json.object(Json.parse(reply.text())));
+    }
+
+    private static void confirmed(String action, RunningClient client, Server server, Map<String, Object> answer) {
+        Scene.requireEqual("the client of " + action, client.instanceId(), answer.get("client"));
         require(CONFIRMED.contains(String.valueOf(answer.get("pairedBy"))),
-                "the pairedBy of " + command + ": expected one of " + CONFIRMED + " but got " + answer.get("pairedBy"));
+                "the pairedBy of " + action + ": expected one of " + CONFIRMED + " but got " + answer.get("pairedBy"));
+        Scene.requireEqual("the session of " + action, server.session, answer.get("session"));
     }
 
     private Mcp.Reply rejoin(Mcp mcp) {
         String[] last = {null};
         try {
             return Await.until("rejoin to be taken", patience.answers(), () -> {
-                Mcp.Reply reply = act(mcp, List.of(ActCalls.rejoin()));
+                Mcp.Reply reply = act(mcp, second, List.of(ActCalls.rejoin()));
                 last[0] = reply.text();
                 return reply.error() && reply.text().startsWith(ActAnswers.BUSY) ? null : reply;
             });

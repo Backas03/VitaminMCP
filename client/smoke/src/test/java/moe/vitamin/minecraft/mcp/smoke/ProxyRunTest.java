@@ -42,6 +42,7 @@ class ProxyRunTest {
         REJOINS_IN_PLAY("rejoinInPlayChangesNothing", "does not say 'still connected'"),
         LEAVES_FOR_A_REJOIN_IN_PLAY("rejoinInPlayChangesNothing", "the visit"),
         CLAIMS_TO_JOIN_WITHOUT_SERVERS("rejoinWhileBothServersAreDownIsRefused", "had no server to join"),
+        REFUSES_FOR_ANOTHER_REASON("rejoinWhileBothServersAreDownIsRefused", "expected not_restarted"),
         KEEPS_THE_PLUGINS("restartedSessionStartsBriefly", "still has the plugins or agentTools"),
         KEEPS_THE_TOOLS("restartedSessionStartsBriefly", "still has the plugins or agentTools"),
         COUNTS_NO_PLUGINS("restartedSessionStartsBriefly", "counts no plugins"),
@@ -58,7 +59,14 @@ class ProxyRunTest {
         DOES_NOT_SAY_WHAT_COMES_NEXT("rejoinComesBackAfterTheRestart", "send the listed command next"),
         REJOINS_AFTER_A_KICK("kickIsNotARestart", "was meant to fail with not_restarted"),
         TAKES_ANOTHER_RESTART_FOR_ITS_OWN("restartOfAnotherServerIsNotThisOnes",
-                "was meant to fail with not_restarted");
+                "was meant to fail with not_restarted"),
+        KEEPS_THE_KICKED_PLAYER_OUT("rejoinIntoAnotherSessionIsConfirmedAtOnce", "not_restarted"),
+        DOES_NOT_CONFIRM_THE_OTHER_SESSION("rejoinIntoAnotherSessionIsConfirmedAtOnce",
+                "expected one of [uuid, uuid_and_address] but got null"),
+        NAMES_THE_WRONG_SESSION("rejoinIntoAnotherSessionIsConfirmedAtOnce",
+                "the session of rejoin: expected \"a\" but got \"b\""),
+        SENDS_ON_THOUGH_CONFIRMED("rejoinIntoAnotherSessionIsConfirmedAtOnce", "says to send a command"),
+        REFUSES_A_COMMAND_ON_THE_OTHER_SESSION("rejoinIntoAnotherSessionIsConfirmedAtOnce", "/list was refused");
 
         private final String check;
         private final String because;
@@ -74,7 +82,7 @@ class ProxyRunTest {
             "rejoinWhileBothServersAreDownIsRefused", "restartedSessionStartsBriefly",
             "waitThatTimesOutBringsNoMoreLinesThanAskedFor", "rejoinThatTheProxyRefusesSaysWhy",
             "rejoinComesBackAfterTheRestart", "listedCommandEndsWhereThePlayerWas", "kickIsNotARestart",
-            "restartOfAnotherServerIsNotThisOnes");
+            "restartOfAnotherServerIsNotThisOnes", "rejoinIntoAnotherSessionIsConfirmedAtOnce");
 
     @TempDir
     Path out;
@@ -189,8 +197,9 @@ class ProxyRunTest {
         if (action.equals("rejoin")) {
             return rejoin();
         }
-        if ("b".equals(where)) {
-            return onTheSessionsServer(steps.getFirst());
+        String session = (String) arguments.get("session");
+        if (session.equals(where) && isOpen(session)) {
+            return onTheSessionsServer(session, steps.getFirst());
         }
         if (!control() && !is(Wrong.SENDS_WHILE_CONTROL_IS_OFF)) {
             return refusal("control_disabled: the person has to write control=true in " + ModConfigFile.NAME);
@@ -205,16 +214,21 @@ class ProxyRunTest {
         return proxied(((String) steps.getFirst().get("command")).substring(1));
     }
 
-    private Mcp.Reply onTheSessionsServer(Map<String, Object> step) {
+    private boolean isOpen(String session) {
+        return opened.stream().anyMatch(call -> session.equals(call.get("session")));
+    }
+
+    private Mcp.Reply onTheSessionsServer(String session, Map<String, Object> step) {
         String command = ((String) step.get("command")).substring(1);
-        if (is(Wrong.ASKS_FOR_THE_LIST_WHEN_CONFIRMED) && !listed().contains(command)) {
+        if (is(Wrong.ASKS_FOR_THE_LIST_WHEN_CONFIRMED) && !listed().contains(command)
+                || is(Wrong.REFUSES_A_COMMAND_ON_THE_OTHER_SESSION) && session.equals("a")) {
             return refusal(REFUSED);
         }
         if (is(Wrong.MOVES_AGAIN_WHEN_ALREADY_THERE)) {
             game.visit++;
         }
         sent.add(command);
-        return acted("b", "uuid");
+        return acted(session, "uuid");
     }
 
     private Mcp.Reply proxied(String command) {
@@ -254,14 +268,16 @@ class ProxyRunTest {
         }
         if (!up.containsKey("b")) {
             return is(Wrong.CLAIMS_TO_JOIN_WITHOUT_SERVERS) ? joined()
-                    : refusal("not_paired: the agent of session 'b' did not answer.");
+                    : refusal(is(Wrong.REFUSES_FOR_ANOTHER_REASON) ? "not_paired: no session is known."
+                            : "not_restarted: the agent of session 'b' did not answer.");
         }
         if (is(Wrong.FORGETS_THE_PAIR_WITH_A_NEW_SESSION)) {
             return refusal("not_paired: the game was never paired with session 'b'.");
         }
         int measure = is(Wrong.TAKES_ITS_OWN_ATTEMPT_FOR_A_KICK) ? Math.max(disconnected, attempted) : disconnected;
         boolean otherRestarted = up.getOrDefault("a", 0) > measure;
-        if (up.get("b") < measure && !is(Wrong.REJOINS_AFTER_A_KICK)
+        if (is(Wrong.KEEPS_THE_KICKED_PLAYER_OUT) && isOpen("a")
+                || up.get("b") < measure && !is(Wrong.REJOINS_AFTER_A_KICK)
                 && !(is(Wrong.TAKES_ANOTHER_RESTART_FOR_ITS_OWN) && otherRestarted)) {
             return refusal("not_restarted: the server has not restarted since the game was disconnected.");
         }
@@ -280,8 +296,15 @@ class ProxyRunTest {
         if (is(Wrong.CLAIMS_A_SESSION_AFTER_REJOINING)) {
             answer.put("pairedBy", "address");
         }
-        answer.put("note", is(Wrong.DOES_NOT_SAY_WHAT_COMES_NEXT) ? "Done."
-                : "Send the listed command to reach the server of the session.");
+        boolean confirmed = isOpen("a") && !is(Wrong.DOES_NOT_CONFIRM_THE_OTHER_SESSION);
+        if (confirmed) {
+            answer.put("session", is(Wrong.NAMES_THE_WRONG_SESSION) ? "b" : "a");
+            answer.put("pairedBy", "uuid");
+        }
+        if (!confirmed || is(Wrong.SENDS_ON_THOUGH_CONFIRMED)) {
+            answer.put("note", is(Wrong.DOES_NOT_SAY_WHAT_COMES_NEXT) ? "Done."
+                    : "Send the listed command to reach the server of the session.");
+        }
         return FakeMcp.text(answer);
     }
 
@@ -290,6 +313,8 @@ class ProxyRunTest {
         answer.put("joined", joined);
         answer.put("waitedMillis", 1200);
         answer.put("phase", phase);
+        answer.put("client", game.instanceId);
+        answer.put("session", null);
         answer.put("pairedBy", null);
         return answer;
     }
@@ -372,17 +397,17 @@ class ProxyRunTest {
         Checks checks = proxy();
         assertEquals(List.of(), checks.failed(), checks.results().toString());
         assertEquals(Map.of(), checks.skipped());
-        assertEquals(16, checks.results().size(), checks.results().toString());
-        assertEquals(List.of("server nowhere", "server b", "server b", "list", "server b"), sent);
-        assertEquals(Map.of("a", 3, "b", 2), starts);
+        assertEquals(17, checks.results().size(), checks.results().toString());
+        assertEquals(List.of("server nowhere", "server b", "server b", "list", "server b", "list"), sent);
+        assertEquals(Map.of("a", 3, "b", 3), starts);
         assertTrue(Files.isRegularFile(out.resolve("extra").resolve("proxy-returned.png")));
     }
 
     @Test
     void opensEverySessionWithThePortOfTheProxy() {
         proxy();
-        assertEquals(List.of("b", "b", "a"), opened.stream().map(call -> call.get("session")).toList());
-        assertEquals(List.of(25577, 25577, 25577), opened.stream().map(call -> call.get("port")).toList());
+        assertEquals(List.of("b", "b", "a", "b"), opened.stream().map(call -> call.get("session")).toList());
+        assertEquals(List.of(25577, 25577, 25577, 25577), opened.stream().map(call -> call.get("port")).toList());
         assertFalse(opened.getFirst().containsKey("brief"));
         assertEquals(true, opened.get(1).get("brief"));
     }
