@@ -349,6 +349,9 @@ the game's `logs/latest.log` then names the address, and the user can add it.
 - The answer says what each step was aimed at, not what came of it. Check with `client_inspect`,
   `state_query` or `events_query`
 - When a step fails, the ones before it stay done. Look before repeating anything
+- **A window that opens while the game is joining** (`phase` is `configuration`), such as the resource
+  pack prompt, can be clicked with `click_widget`. Its label is in the language of the game, so read it
+  with `client_inspect` first. Actions that need the world work once the player is in
 - **`cancelled` says why in its message.** If the user pressed Esc, stop, and ask before going on;
   control is refused for 60 seconds. If the game changed servers or left the world, look where the
   player is now before you send anything more. That case has no wait

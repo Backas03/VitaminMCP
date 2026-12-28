@@ -453,7 +453,7 @@ Reading needs nothing more than the steps above. Pressing keys and clicking need
 2. `read-only: false` in the agent's `plugins/VitaminMCP/config.yml`, and a server restart. **This
    opens more than the game**: `command_exec`, which runs any command as the console, and the bots.
 
-The agent also has to confirm that the player in the game is on its server.
+The agent also has to confirm that the player in the game is on its server, or is just joining it.
 
 Both are for you to change. No VitaminMCP tool can do it, and the refusals tell the model to ask you.
 **That is a request and not a lock**: an assistant that may edit files on this computer can edit the
@@ -465,6 +465,13 @@ mod's file as well.
   included. Use a test account.
 - **Control works on every server in `allowed-servers`.** A production server behind an SSH tunnel
   looks like `localhost`. Write the port, as in `localhost:25565`.
+- **The model can accept a server's resource pack or rules for you**, also in the window that opens
+  while you are joining. The game remembers the answer about packs for that entry of your server list and
+  does not ask again, also after `control=false`. To undo it, edit the entry and set
+  **Server Resource Packs** to **Prompt**. If you joined without an entry, add the address to the list
+  first. Rules that were accepted for good are asked again when you delete the entry and add it anew.
+  Through the address of a pack, a server can make this computer send requests to addresses inside your
+  network.
 - **Text can mislead the model.** The server and other players write what appears in chat, menus,
   signs and item names, and the model reads it.
 - **Passwords can come back on screen.** A `/login` password you typed stays in the chat input
@@ -475,6 +482,8 @@ mod's file as well.
 - **If the MCP server is killed, a run that has started can go on for up to 90 seconds.**
 - **Two games on the same account can be mixed up.** If `session_start` was given the wrong game
   address, the other game may be the one that is controlled. Keep one game open.
+- **On a server in offline mode, anyone who can reach it can join with your name.** Its agent then
+  confirms a player who is not you. Open the session for the server the game is really on.
 - **A bot with the name of your player cannot always be told from you.** A session that had one
   refuses control. A bot started by another program, or by another caller of a shared
   `--http` server, is not noticed. Give bots other names.
@@ -504,7 +513,7 @@ The answer starts with one of these words, followed by the reason:
 | `not_rendering` | The window is minimized. Restore it; it may stay behind other windows |
 | `control_disabled` | Set `control=true`, after reading the list above. For a game that the assistant started, see [step 6](#let-it-control-a-started-game) |
 | `read_only` | Set `read-only: false` in the agent's config and restart the server |
-| `not_paired` | The agent does not confirm that your player is on its server, or a bot had the same name. The answer says which. After a bot with your name, call `session_start` again for that session |
+| `not_paired` | The agent does not confirm that your player is on its server, or a bot had the same name. The answer says which. After a bot with your name, call `session_start` again for that session. If the game is still joining, the agent looks for your login in the server's log; when it is not there, click the window yourself |
 | `cancelled` | The answer says why. After Esc, control is refused for 60 seconds. If the game changed servers or left the world, there is no such wait: check where the player is and ask again |
 
 If the client tools are missing altogether, the MCP server is older than 4.0.0 or it is

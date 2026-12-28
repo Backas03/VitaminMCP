@@ -769,8 +769,8 @@ in `pairedBy` how the two were matched:
 
 | `pairedBy` | |
 |---|---|
-| `uuid` | the agent has the player of that game online |
-| `uuid_and_address` | several sessions have that player online, and the address decided |
+| `uuid` | the agent has the player of that game online, or sees in the server's log that they are joining |
+| `uuid_and_address` | that is so on several sessions, and the address decided |
 | `last_pair` | the game is not in play now, but it was paired with this session at the same address. An inference |
 | `address` | the game is not in play, and only the address fits. An inference |
 | `explicit` | you named the client |
@@ -905,6 +905,22 @@ fails instead of passing. In a game that `client_launch` started,
   "ticks": 20}`.
 - One caller at a time holds the controls. Another one gets `busy`.
 
+**While the game is still joining**, a window can be open already: the resource pack prompt, or a dialog
+of the server. `click_widget`, `click_at`, `press_key`, `type_text`, `scroll` and `wait_ticks` work on it.
+The other actions need the world, and are refused with `bad_request` until the player is in.
+
+```json
+{"steps": [{"action": "click_widget", "label": "Proceed"}]}
+```
+
+`label` is the text on the button in the language of the game; `client_inspect` shows it. The answer has
+`syncSkipped: "not_in_play"`, and says nothing about the pack: wait for the player with `wait_for`, or
+look at `packs` with `what: "diagnostics"`. Once the player is in, a key that is still held is let go, and
+only a `wait_ticks` goes on. Any other step after that is refused with `cancelled`.
+
+The agent has to see the player joining. It reads that from the server's log, from the line
+`UUID of player ... is ...`. Without that line the answer is `not_paired`, and someone has to click.
+
 **The answer says what each step was aimed at, not what came of it.** `steps` has the block, entity,
 slot or button of each step, and `verified: false` where even the input could not be confirmed.
 Check the outcome with `client_inspect`, `state_query` or `events_query`. When a step fails, the
@@ -921,8 +937,8 @@ that is set at once, where a player drags the mouse.
 
 What it cannot do:
 
-- The resource pack prompt that opens while joining cannot be answered. Someone has to click it. A game
-  that `client_launch` started accepts the pack without the prompt.
+- Windows without a server behind them, such as the title screen or the one of a failed connection,
+  cannot be clicked.
 - `break_block` in a mine that restores its blocks at once is answered as refused by the server,
   although the block did break.
 - `click_widget` does not find a multi-line text field whose label is hidden. Use `click_at`.

@@ -849,9 +849,12 @@ handshake of §14.3 again, for the same reason: there is nothing to configure an
 
 Which session a client belongs to is asked of the agent, not taken from the address. The agent says
 whether the player with that UUID is online. Behind a proxy every backend has the same address, and
-through a tunnel every server is `localhost`; the UUID still tells them apart. Outside play there is
-no player to ask about, so the pairing falls back to the last pair or the address, and `pairedBy` says
-that it did. As in §14.3, a doubtful match is a list and not a pick.
+through a tunnel every server is `localhost`; the UUID still tells them apart. While a player is joining
+the server has no player object yet, but it has already written the line `UUID of player ... is ...` to
+its log. That line counts as long as no later one says that the player entered the world or lost the
+connection. Reading the log needs nothing new in the plugin, so it works with servers that already run an
+older one. Without either answer the pairing falls back to the last pair or the address, and `pairedBy`
+says that it did. As in §14.3, a doubtful match is a list and not a pick.
 
 ### 17.2 Why a mod
 
@@ -909,6 +912,16 @@ screen and their account, so the mod's defaults are narrower still.
 - **Control also needs an agent that is not read-only**, and the player confirmed by UUID. Otherwise
   the client would be a way around read-only: a real player can do what `command_exec` was not allowed
   to.
+- **While joining, the same rule holds and only the open screen can be used.** The window that opens then
+  is often the resource pack prompt, and a test that cannot pass it needs a person at every start. The
+  address or the last pair is not enough to click it, because the caller writes the address and a proxy
+  moves the player to another server behind the same one. The request also says that it is meant for the
+  time of joining, and the mod refuses it at any other time. Otherwise what an agent confirmed for one
+  server could be carried out on the next, because a switch starts with the same phase. A proxy can also
+  move a player who has not entered the first server yet. The mod sees the joining begin again when the
+  next server sends its list of features, counts that as another visit, and refuses what was asked for the
+  one before. Two things are not told apart: a window that the proxy itself sends, and a server whose log
+  filter hides that players leave but still shows their login.
 - **A shared `--http` server has no client tools** unless it was started with them. Its endpoint has no
   token (§16.2), so everyone who can reach the port could look at the screen.
 - **What happens is visible to the person.** The window title says when the client is in use and when
