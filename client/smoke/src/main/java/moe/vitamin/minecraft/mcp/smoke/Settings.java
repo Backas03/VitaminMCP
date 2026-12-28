@@ -83,7 +83,8 @@ record Settings(
                 path(property.apply("client.dir")),
                 path(property.apply("client.java.home")),
                 check,
-                agent || check == Check.REFUSALS ? path(required(property, "mcp.jar")) : null,
+                agent || check == Check.REFUSALS || check == Check.CONTROL
+                        ? path(required(property, "mcp.jar")) : null,
                 agent ? path(required(property, "agent.jar")) : null,
                 check == Check.PAIRING || check == Check.PROXY ? path(required(property, "velocity.jar")) : null,
                 check == Check.PROXY_BUNGEE ? path(required(property, "bungee.jar")) : null,

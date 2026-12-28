@@ -16,6 +16,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
 final class WindowRun implements SmokeRun.Stage {
@@ -33,6 +34,30 @@ final class WindowRun implements SmokeRun.Stage {
             return (width == null ? "window size" : width + "x" + height) + " at GUI scale " + guiScale;
         }
     }
+
+    record Gui(int width, int height, int guiScale, int guiWidth, int guiHeight) {
+
+        static Gui of(ClientControl.WindowPicture window) {
+            int width = window.image().getWidth();
+            int height = window.image().getHeight();
+            int scale = window.drawnGuiScale();
+            return new Gui(width, height, scale, (width + scale - 1) / scale, (height + scale - 1) / scale);
+        }
+
+        static Gui of(Map<String, Object> answer) {
+            return new Gui(whole(answer, "width"), whole(answer, "height"), whole(answer, "guiScale"),
+                    whole(answer, "guiWidth"), whole(answer, "guiHeight"));
+        }
+
+        private static int whole(Map<String, Object> answer, String field) {
+            if (answer.get(field) instanceof Number number) {
+                return number.intValue();
+            }
+            throw new SmokeException("the answer has no " + field + ": " + answer.keySet());
+        }
+    }
+
+    static final List<Gui> AT_AUTO = List.of(new Gui(1920, 1080, 4, 480, 270), new Gui(1280, 720, 3, 427, 240));
 
     static final List<Size> SIZES = List.of(
             new Size(640, 360, 1, 1, true),
@@ -59,17 +84,22 @@ final class WindowRun implements SmokeRun.Stage {
     private final Judge judge;
     private final Camera camera;
     private final ClientControl client;
+    private final Supplier<Mcp> servers;
+    private final String instanceId;
     private final Path extra;
     private final Duration patience;
     private final Duration fades;
     private final Map<String, Object> report = new LinkedHashMap<>();
     private final List<String> failures = new ArrayList<>();
 
-    WindowRun(Spec spec, Camera camera, ClientControl client, Path extra, Duration patience, Duration fades) {
+    WindowRun(Spec spec, Camera camera, ClientControl client, Supplier<Mcp> servers, String instanceId, Path extra,
+            Duration patience, Duration fades) {
         this.spec = spec;
         this.judge = new Judge(spec);
         this.camera = camera;
         this.client = client;
+        this.servers = servers;
+        this.instanceId = instanceId;
         this.extra = extra;
         this.patience = patience;
         this.fades = fades;
@@ -90,6 +120,7 @@ final class WindowRun implements SmokeRun.Stage {
             camera.change(SET);
             BufferedImage first = normal("the normal screenshot");
             BufferedImage plain = first;
+            guiSizes();
             for (Size size : SIZES) {
                 int before = failures.size();
                 int tries = 1;
@@ -111,6 +142,41 @@ final class WindowRun implements SmokeRun.Stage {
         } catch (SmokeException failure) {
             failures.add(failure.getMessage());
         }
+    }
+
+    private void guiSizes() {
+        try (Mcp mcp = servers.get()) {
+            for (Gui size : AT_AUTO) {
+                gui("client_inspect at " + size.width() + "x" + size.height() + " with Auto", size,
+                        () -> Gui.of(inspected(mcp, Map.of("what", "screenshot", "width", size.width(),
+                                "height", size.height(), "guiScale", 0,
+                                "timeoutMillis", ClientControl.SCREENSHOT_TIMEOUT_MILLIS))));
+            }
+            gui("the 'window' of what=state", Gui.of(client.window()),
+                    () -> Gui.of(Json.object(inspected(mcp, Map.of("what", "state")).get("window"))));
+        }
+    }
+
+    private void gui(String what, Gui expected, Supplier<Gui> asked) {
+        try {
+            Gui said = asked.get();
+            report.put(what, said.toString());
+            if (!expected.equals(said)) {
+                failures.add(what + " says " + said + ", expected " + expected);
+            }
+        } catch (SmokeException | IllegalArgumentException e) {
+            failures.add(what + ": " + e.getMessage());
+        }
+    }
+
+    private Map<String, Object> inspected(Mcp mcp, Map<String, Object> more) {
+        Map<String, Object> arguments = new LinkedHashMap<>(more);
+        arguments.put("client", instanceId);
+        Mcp.Reply reply = mcp.call("client_inspect", arguments);
+        if (reply.error()) {
+            throw new SmokeException("client_inspect " + arguments + " failed: " + reply.text());
+        }
+        return Json.object(Json.parse(reply.text()));
     }
 
     private BufferedImage normal(String what) {

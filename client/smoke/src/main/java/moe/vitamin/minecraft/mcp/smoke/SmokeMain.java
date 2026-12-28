@@ -161,7 +161,8 @@ final class SmokeMain {
             ControlRun checks = new ControlRun(spec, transport, client.control(), desktop,
                     settings.out().resolve("extra"), run::takeAside, PATIENCE);
             WindowRun window = new WindowRun(spec, new DirectCamera(spec, transport, client.control()),
-                    client.control(), settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
+                    client.control(), () -> mcpServer(settings), client.instanceId(),
+                    settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
             run.report().put("control", checks.report());
             run.report().put("window", window.report());
             int exit = judged(settings, run.run(settings.shots(), new SmokeRun.Stage() {

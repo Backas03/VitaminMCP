@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SmokeMainTest {
 
@@ -145,14 +146,15 @@ class SmokeMainTest {
         assertEquals(Settings.Check.ACT, Settings.from(spec, properties::get).check());
     }
 
-    @Test
-    void refusesRefusalsWithoutTheMcpJar() throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"refusals", "control"})
+    void refusesTheChecksThatAskTheMcpServerWithoutItsJar(String check) throws IOException {
         Map<String, String> properties = properties(directory.resolve("out"));
-        properties.put("checks", "refusals");
+        properties.put("checks", check);
         properties.put("client.dir", directory.toString());
         assertThrows(IllegalArgumentException.class, () -> Settings.from(spec, properties::get));
         properties.put("mcp.jar", "mcp.jar");
-        assertEquals(Settings.Check.REFUSALS, Settings.from(spec, properties::get).check());
+        assertEquals("mcp.jar", Settings.from(spec, properties::get).mcpJar().getFileName().toString());
     }
 
     @Test
