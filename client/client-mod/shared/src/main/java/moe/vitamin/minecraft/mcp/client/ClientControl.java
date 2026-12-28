@@ -3,6 +3,7 @@ package moe.vitamin.minecraft.mcp.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -19,6 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -53,9 +55,11 @@ import moe.vitamin.minecraft.mcp.client.game.GameWindow;
 import moe.vitamin.minecraft.mcp.client.game.GraphicsCard;
 import moe.vitamin.minecraft.mcp.client.game.KeptPicture;
 import moe.vitamin.minecraft.mcp.client.game.Png;
+import moe.vitamin.minecraft.mcp.client.game.Rejoin;
 import moe.vitamin.minecraft.mcp.client.game.ScreenReader;
 import moe.vitamin.minecraft.mcp.client.game.ServerJoin;
 import moe.vitamin.minecraft.mcp.client.game.ServerLink;
+import moe.vitamin.minecraft.mcp.client.game.ServerWay;
 import moe.vitamin.minecraft.mcp.client.game.StateReader;
 import moe.vitamin.minecraft.mcp.client.game.Terrain;
 import moe.vitamin.minecraft.mcp.client.input.HumanInput;
@@ -77,6 +81,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.SlotArea;
@@ -85,9 +91,12 @@ import moe.vitamin.minecraft.mcp.contract.client.WaitRequest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
@@ -108,7 +117,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             ClientHello.FEATURE_ACT,
             ClientHello.FEATURE_ACT_JOINING,
             ClientHello.FEATURE_RESIZE,
-            ClientHello.FEATURE_PROXY_COMMAND);
+            ClientHello.FEATURE_PROXY_COMMAND,
+            ClientHello.FEATURE_REJOIN);
     private static final String RECENTLY_USED = " [VitaminMCP]";
     private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
     private static final int RELEASE_SECONDS = 5;
@@ -127,6 +137,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             GameHands::heldInWindow, button -> this.human.holding(button), System::nanoTime,
             command -> link.playing().sendCommand(command));
     private final InputRunner input = new InputRunner(hands, System::nanoTime);
+    private final Rejoin rejoin = new Rejoin(new LeftServer(), System::nanoTime,
+            task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-rejoin").start(task));
     private final HumanInput human = new HumanInput(hands::taken,
             () -> this.view.changed() && Minecraft.getInstance().screen != null,
             () -> this.view.changed() && Minecraft.getInstance().screen instanceof AbstractContainerScreen<?> menu
@@ -206,6 +218,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     private void personStopped() {
         inUse.stopped();
+        rejoin.personStopped();
         if (launched != null) {
             launched.personStopped();
         }
@@ -215,12 +228,18 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         return active;
     }
 
-    public void connecting(String host, int port) {
-        link.connecting(host, port);
+    public void connecting(ConnectScreen screen, ServerAddress address, ServerData server) {
+        ServerWay way = new ServerWay(screen, address, server);
+        link.connecting(way);
+        rejoin.connecting(way);
     }
 
     public void opened(Connection connection) {
         link.opened(connection);
+    }
+
+    public void kicked(Connection connection) {
+        link.kicked(connection);
     }
 
     public void configurationStarted() {
@@ -253,7 +272,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             input.frame();
         }
         cursor.catchUp();
-        Place now = link.look();
+        Place now = seen();
         frame = captures.frameStarted(now.allowed() && now.phase() == ClientPhase.PLAY ? link.playing() : null);
         drawnSlots = List::of;
         diagnosis.frameStarted();
@@ -279,7 +298,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public void frameFinished() {
         boolean terrainReady = terrain.ready();
-        place = link.look();
+        place = seen();
         if (harness || captures.waiting()) {
             state = observe(terrainReady);
             captures.frameFinished(state, place);
@@ -337,7 +356,16 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         }
         if (inputGoesOn()) {
             input.tick();
+            rejoin.tick(seen());
         }
+    }
+
+    private Place seen() {
+        Minecraft minecraft = Minecraft.getInstance();
+        Place now = link.look();
+        rejoin.seen(now, ServerLink.kind(minecraft.screen), minecraft.level != null && minecraft.player != null,
+                link.trip());
+        return now;
     }
 
     private boolean inputGoesOn() {
@@ -496,7 +524,30 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         LOGGER.info("VitaminMCP takes the keyboard and mouse for {} steps. Press Esc to stop it.",
                 request.steps().size());
         run.thenAccept(ClientControl::logEnd);
-        return result(request, finished(run, arrivedAt));
+        return result(request, finished(run, arrivedAt, ActRequest.MAX_MILLIS, "The game stopped responding, so it is "
+                + "not known what the steps did. Every key is released as soon as it responds again."));
+    }
+
+    @Override
+    public RejoinReply rejoin(RejoinRequest request) {
+        long arrivedAt = System.nanoTime();
+        link.access().refresh();
+        if (!link.access().control()) {
+            throw controlOff();
+        }
+        CompletableFuture<Rejoin.End> run = rejoin.begin(request, arrivedAt, place, input);
+        LOGGER.info("VitaminMCP is joining the server again. Press Esc to stop it.");
+        run.whenComplete((end, failure) -> LOGGER.info("VitaminMCP gave the controls back after joining: {}",
+                failure instanceof Refusal refusal ? refusal.code() : end.joined() ? "in the world" : "no world yet"));
+        Rejoin.End end = finished(run, arrivedAt, request.timeoutMillis(), "The game stopped responding, so it is not "
+                + "known whether it joined the server. Look at it again when it responds.");
+        link.access().refresh();
+        if (end.place().visit() != null && !end.place().allowed()) {
+            throw refusal(end.place());
+        }
+        return new RejoinReply(end.joined(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - arrivedAt),
+                end.place().phase().wire(), end.place().visitNumber(), end.place().server(), end.screen(),
+                end.reason());
     }
 
     private ActResult result(ActRequest request, RunReport report) {
@@ -519,19 +570,19 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
                 looked ? List.of(ActResult.SHORTCUT_LOOK) : List.of());
     }
 
-    private RunReport finished(CompletableFuture<RunReport> run, long arrivedAt) {
-        long latest = arrivedAt + TimeUnit.MILLISECONDS.toNanos(ActRequest.MAX_MILLIS + GRACE_MILLIS);
+    private <T> T finished(CompletableFuture<T> run, long arrivedAt, int limitMillis, String late) {
+        long latest = arrivedAt + TimeUnit.MILLISECONDS.toNanos(limitMillis + GRACE_MILLIS);
         while (true) {
             link.access().refresh();
             try {
                 return run.get(1, TimeUnit.SECONDS);
             } catch (TimeoutException running) {
                 if (System.nanoTime() - latest >= 0) {
-                    throw new Refusal(ClientError.TIMEOUT, "The game stopped responding, so it is not known what the "
-                            + "steps did. Every key is released as soon as it responds again.");
+                    throw new Refusal(ClientError.TIMEOUT, late);
                 }
             } catch (ExecutionException failure) {
-                throw new IllegalStateException(failure.getCause());
+                throw failure.getCause() instanceof Refusal refusal
+                        ? refusal : new IllegalStateException(failure.getCause());
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new Refusal(ClientError.TIMEOUT, "The game is shutting down.");
@@ -763,6 +814,44 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             }
         } catch (IOException | RuntimeException | Error failure) {
             result.completeExceptionally(failure);
+        }
+    }
+
+    private final class LeftServer implements Rejoin.Game {
+
+        @Override
+        public Supplier<Refusal> permission(InetSocketAddress server) {
+            link.access().reread();
+            BooleanSupplier allowed = link.access().permission(server);
+            return () -> allowed.getAsBoolean() ? null : new Refusal(ClientError.SERVER_NOT_ALLOWED,
+                    "That server is not in allowed-servers. Only the person at the game may add it, in " + configFile
+                            + ". Ask them, and do not change it yourself.");
+        }
+
+        @Override
+        public Refusal controlOff() {
+            return link.access().control() ? null : ClientControl.this.controlOff();
+        }
+
+        @Override
+        public String screen() {
+            return shown(hands::screenTitle);
+        }
+
+        @Override
+        public String reason() {
+            return shown(() -> {
+                String reason = ScreenReader.disconnect(Minecraft.getInstance().screen);
+                return reason == null ? null : diagnosis.inOneLine(reason);
+            });
+        }
+
+        private static String shown(Supplier<String> text) {
+            try {
+                return text.get();
+            } catch (RuntimeException | LinkageError brokenScreen) {
+                return null;
+            }
         }
     }
 

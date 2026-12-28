@@ -22,6 +22,7 @@ public final class InputRunner {
     private final SlotPause pause = new SlotPause();
 
     private Run current;
+    private Hold holding;
 
     public InputRunner(Hands hands, LongSupplier nanos) {
         this.hands = hands;
@@ -35,12 +36,23 @@ public final class InputRunner {
         return current.result;
     }
 
+    public synchronized Hold hold(String holder, int holdMillis, long latestEnd) {
+        lease.take(holder, latestEnd);
+        holding = new Hold(holdMillis);
+        return holding;
+    }
+
     public synchronized CompletableFuture<?> release(String holder) {
         if (!lease.end(holder)) {
             return CompletableFuture.completedFuture(null);
         }
+        Refusal letGo = new Refusal(ClientError.CANCELLED, "The caller let go of the controls.");
+        if (holding != null) {
+            holding.stop = holding.stop == null ? letGo : holding.stop;
+            return holding.over;
+        }
         if (current.stop == null) {
-            current.stop = new Refusal(ClientError.CANCELLED, "The caller let go of the controls.");
+            current.stop = letGo;
         }
         return current.result;
     }
@@ -54,6 +66,9 @@ public final class InputRunner {
             if (stops && current != null) {
                 current.stop = lease.stopped();
             }
+            if (stops && holding != null) {
+                holding.stop = lease.stopped();
+            }
         }
         if (stops) {
             stopped.run();
@@ -66,7 +81,7 @@ public final class InputRunner {
     }
 
     public synchronized boolean running() {
-        return current != null;
+        return current != null || holding != null;
     }
 
     private synchronized Run current() {
@@ -105,6 +120,28 @@ public final class InputRunner {
             current = null;
         }
         run.result.complete(report);
+    }
+
+    public final class Hold {
+        private final int holdMillis;
+        private final CompletableFuture<Void> over = new CompletableFuture<>();
+        private volatile Refusal stop;
+
+        private Hold(int holdMillis) {
+            this.holdMillis = holdMillis;
+        }
+
+        public Refusal stopped() {
+            return stop;
+        }
+
+        public void end() {
+            synchronized (InputRunner.this) {
+                lease.ran(holdMillis);
+                holding = null;
+            }
+            over.complete(null);
+        }
     }
 
     private final class Run {

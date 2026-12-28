@@ -39,6 +39,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
@@ -266,6 +268,34 @@ class ControlServerTest {
             assertEquals(400, authorized("DELETE", ClientWire.ACT, body).status, body);
         }
         assertNull(game.released);
+    }
+
+    @Test
+    void rejoinsExactlyAsAgreed() throws IOException {
+        String request = WireFixturesTest.read("rejoin-request.json").toString();
+        for (String name : List.of("rejoin-joined", "rejoin-waiting", "rejoin-refused")) {
+            JsonElement fixture = WireFixturesTest.read(name + ".json");
+            game.joined = JSON.fromJson(fixture, RejoinReply.class);
+            Response response = authorized("POST", ClientWire.REJOIN, request);
+            assertEquals(200, response.status);
+            assertEquals(fixture, response.json(), name);
+            assertEquals(new RejoinRequest("f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20", 0, 3, "127.0.0.1:25577", 8_250,
+                    20_000), game.rejoined);
+        }
+        for (String name : List.of("error-not-paired", "error-not-restarted")) {
+            JsonObject fixture = WireFixturesTest.read(name + ".json").getAsJsonObject();
+            ClientError error = ClientError.of(fixture.get("error").getAsString()).orElseThrow();
+            game.refusal = new Refusal(error, fixture.get("message").getAsString());
+            Response response = authorized("POST", ClientWire.REJOIN, request);
+            assertEquals(409, response.status);
+            assertEquals(fixture, response.json());
+        }
+        game.rejoined = null;
+        for (String body : List.of("", "{}", "[]", request.replace("8250", "-1"))) {
+            assertEquals(400, authorized("POST", ClientWire.REJOIN, body).status, body);
+        }
+        assertEquals(404, authorized("GET", ClientWire.REJOIN, "").status);
+        assertNull(game.rejoined);
     }
 
     @Test
@@ -662,6 +692,8 @@ class ControlServerTest {
         private volatile ActRequest toDo;
         private volatile ActResult done;
         private volatile ActRelease released;
+        private volatile RejoinRequest rejoined;
+        private volatile RejoinReply joined;
         private volatile CompletableFuture<WindowPicture> window = new CompletableFuture<>();
 
         @Override
@@ -730,6 +762,15 @@ class ControlServerTest {
                 throw new IllegalStateException(interrupted);
             }
             released = request;
+        }
+
+        @Override
+        public RejoinReply rejoin(RejoinRequest request) {
+            rejoined = request;
+            if (refusal != null) {
+                throw refusal;
+            }
+            return joined;
         }
 
         @Override

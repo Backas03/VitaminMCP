@@ -55,6 +55,48 @@ class InputRunnerTest {
     }
 
     @Test
+    void aHoldKeepsOthersOutAndPressesNothing() {
+        InputRunner.Hold hold = runner.hold(HOLDER, 10_000, nanos.get() + TimeUnit.SECONDS.toNanos(20));
+        assertTrue(runner.held());
+        assertTrue(runner.running());
+        assertNull(hold.stopped());
+        ticks(3);
+        assertThrows(Refusal.class, () -> submit(HOLDER, 0, down(W)));
+        assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W)));
+        assertThrows(Refusal.class, () -> runner.hold(OTHER, 0, nanos.get()));
+        CompletableFuture<?> released = runner.release(OTHER);
+        assertTrue(released.isDone());
+        assertNull(hold.stopped());
+        hold.end();
+        assertTrue(runner.held());
+        assertFalse(runner.running());
+        assertThrows(Refusal.class, () -> submit(OTHER, 0, down(W)));
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(10));
+        assertFalse(runner.held());
+        assertEquals(List.of(), hands.events);
+        assertFalse(hands.taken);
+    }
+
+    @Test
+    void escAndAReleaseReachAHold() {
+        InputRunner.Hold released = runner.hold(HOLDER, 10_000, nanos.get() + TimeUnit.SECONDS.toNanos(20));
+        CompletableFuture<?> over = runner.release(HOLDER);
+        assertEquals("cancelled", released.stopped().code());
+        assertFalse(over.isDone());
+        released.end();
+        assertTrue(over.isDone());
+        assertFalse(runner.held());
+
+        InputRunner.Hold stopped = runner.hold(OTHER, 0, nanos.get() + TimeUnit.SECONDS.toNanos(20));
+        AtomicInteger told = new AtomicInteger();
+        assertTrue(runner.escape(told::incrementAndGet));
+        assertEquals(1, told.get());
+        assertTrue(stopped.stopped().getMessage().contains("pressed Esc"), stopped.stopped().getMessage());
+        stopped.end();
+        assertThrows(Refusal.class, () -> runner.hold(HOLDER, 0, nanos.get()));
+    }
+
+    @Test
     void isRunningFromTheRequestToTheLastStepAndNotWhileItOnlyHolds() {
         assertFalse(runner.running());
         CompletableFuture<RunReport> result = start(down(W), new ActStep.Wait(3), up(W));

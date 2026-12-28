@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,7 +83,13 @@ public final class ServerAccess {
         return current;
     }
 
-    public void refresh() {
+    public BooleanSupplier permission(InetSocketAddress server) {
+        AllowedServers servers = config.allowedServers();
+        boolean allowed = servers.allows(server, names);
+        return () -> allowed && config.allowedServers().equals(servers);
+    }
+
+    public void reread() {
         synchronized (reading) {
             Stamp now = stamp();
             if (!Objects.equals(now, stamp)) {
@@ -91,6 +98,10 @@ public final class ServerAccess {
                 retryUnknownNames();
             }
         }
+    }
+
+    public void refresh() {
+        reread();
         try {
             lookup.get(NAMES_MILLIS, TimeUnit.MILLISECONDS);
         } catch (TimeoutException slow) {

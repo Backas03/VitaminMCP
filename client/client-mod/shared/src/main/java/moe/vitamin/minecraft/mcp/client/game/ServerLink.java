@@ -28,6 +28,8 @@ public final class ServerLink {
     private final ServerAccess access;
     private final Whereabouts<GameConnection> whereabouts;
 
+    private volatile ServerWay way;
+
     public ServerLink(Path configFile, ServerAccess.Reader reader) {
         this.access = new ServerAccess(configFile, reader, AllowedServers::lookUp,
                 task -> Thread.ofPlatform().daemon().name("VitaminMCP-client-names").start(task));
@@ -38,12 +40,28 @@ public final class ServerLink {
         return access;
     }
 
-    public void connecting(String host, int port) {
-        whereabouts.connecting(host, port);
+    public void connecting(ServerWay to) {
+        way = to;
+        whereabouts.connecting(to.host(), to.port());
     }
 
     public void opened(Connection connection) {
-        whereabouts.opened(new GameConnection(connection));
+        whereabouts.opened(new GameConnection(connection, way));
+        way = null;
+    }
+
+    public void kicked(Connection connection) {
+        GameConnection wire = whereabouts.wire();
+        if (wire != null && wire.connection == connection) {
+            wire.kicked = true;
+        }
+    }
+
+    public Rejoin.Trip trip() {
+        GameConnection wire = whereabouts.wire();
+        return wire == null
+                ? new Rejoin.Trip(null, false, false)
+                : new Rejoin.Trip(wire.way, wire.play() != null, wire.kicked);
     }
 
     public void configurationStarted() {
@@ -73,7 +91,7 @@ public final class ServerLink {
         return whereabouts.look(kind(minecraft.screen), minecraft.level != null, minecraft.hasSingleplayerServer());
     }
 
-    static Place.ScreenKind kind(Screen screen) {
+    public static Place.ScreenKind kind(Screen screen) {
         if (GameWindow.asksForAnAddress(screen)) {
             return Place.ScreenKind.MENU;
         }
@@ -89,11 +107,14 @@ public final class ServerLink {
 
     private static final class GameConnection implements Whereabouts.Wire {
         private final Connection connection;
+        private final ServerWay way;
+        private volatile boolean kicked;
         private PacketListener listener;
         private ClientHello.Player profile;
 
-        private GameConnection(Connection connection) {
+        private GameConnection(Connection connection, ServerWay way) {
             this.connection = connection;
+            this.way = way;
         }
 
         @Override
