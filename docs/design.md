@@ -924,9 +924,18 @@ screen and their account, so the mod's defaults are narrower still.
   filter hides that players leave but still shows their login.
 - **A shared `--http` server has no client tools** unless it was started with them. Its endpoint has no
   token (§16.2), so everyone who can reach the port could look at the screen.
-- **What happens is visible to the person.** The window title says when the client is in use and when
-  it is under control, and the game's log has a line for every picture and every run. The title is
-  used because a mark inside the window would be in the pictures.
+- **What happens is visible to the person.** The edges of the window glow while the client is in use,
+  stronger and pulsing while it is under control. The title says so too, for a window that is covered
+  or whose graphics driver refuses the glow, and the game's log has a line for every picture and every
+  run. The glow is drawn on the finished window, after the game has drawn its own picture and just
+  before it is shown. The pictures are read from the game's own picture, so they never have it.
+- **A picture at another resolution does not touch the window.** The game lays out and draws a few
+  frames at the size asked for, as if the window had been resized, and the window keeps showing its last
+  picture meanwhile. Resizing the real window would move it on the person's screen, and could not go
+  beyond the monitor. For those frames the slots and buttons are not where the person sees them, so
+  their clicks and keys in a menu are left out, and the steps of an action wait. It does not start while
+  the person holds a mouse button in a menu, because letting go would drop the item somewhere else. An
+  anvil does not send its text to the server again: a look must not write.
 
 ### 17.5 Starting the game through the person's launcher
 

@@ -491,7 +491,7 @@ state the scenario never described makes those failures meaningless.
 | `assert_event` | `eventType` | `player`, `sinceSequence`, `timeoutMillis` |
 | `assert_inventory` | `bot` or `player` | `title`, `size`, `which`, `slots[]` (below) |
 | `assert_message` | `bot`, `contains` | whether what the server told that bot contains this string |
-| `screenshot` | | `annotate`: `none` (default) or `slots`; `client`, `timeoutMillis` |
+| `screenshot` | | `annotate`: `none` (default) or `slots`; `width` with `height`, `guiScale`; `client`, `timeoutMillis` |
 | `client_settled` | | waits until the real client's screen stops changing. `client`, `timeoutMillis` |
 | `client_pack_loaded` | | waits until every resource pack the server sent is loaded. `client`, `timeoutMillis` |
 | `client_screen_open` | | waits for an open screen. `title` (part of it, case-sensitive), `client`, `timeoutMillis` |
@@ -793,18 +793,20 @@ tooltips, slots, packs, problems, log lines or long texts.
 client_inspect {}
 client_inspect {"annotate": "slots"}
 client_inspect {"region": {"x": 600, "y": 200, "width": 400, "height": 300}}
+client_inspect {"width": 2560, "height": 1440, "guiScale": 0}
 ```
 
 The answer carries the image, at most 1280 pixels on its long side, and these fields:
 
 | Field | Meaning |
 |---|---|
-| `settled` | `true` when the screen had stopped changing: resources loaded, terrain drawn. `false` when `timeoutMillis` ran out first |
+| `settled` | `true` when the screen had stopped changing: resources loaded, terrain drawn. `false` when `timeoutMillis` ran out first or, at another resolution, when the screen was still changing after 5 seconds |
 | `waitingFor` | what was still going on: `server`, `resource_reload`, `terrain`, `frames` |
 | `synced` | the game had handled everything the server sent before the call. If `false`, `syncSkipped` says why |
 | `phase` | `play`, `configuration`, `connecting`, `disconnected` |
 | `screen` | the title of the open screen |
 | `width`, `height` | the size of the original |
+| `guiScale` | the GUI Scale the game drew it with |
 | `file` | the original on disk |
 | `shown` | which `region` of the original the image is, and its `scale` |
 
@@ -813,6 +815,19 @@ The answer carries the image, at most 1280 pixels on its long side, and these fi
 - **`annotate: "slots"` outlines and numbers the slots** of the open menu on the image, and lists
   them in `slots`. The file on disk is not drawn on. Slots that are too small for a number are
   counted in `shown.slotsWithoutNumber`, and `shown.note` says what to do.
+- **`width` and `height` draw the picture at another resolution**, to see how a pack, HUD or menu
+  looks there. From 320x240 up to as many pixels as 3840x2160 has, in any shape, with no side over
+  7680. `guiScale` draws it with another GUI Scale, where `0` is Auto. The game takes the largest scale
+  that fits when the one asked for is too large. All of it is for this one picture.
+- The window keeps its size and shows its last picture until that is over: usually a moment, and up to 5
+  seconds when the screen keeps changing. Until then, clicks and scrolling in an open window do nothing.
+  Neither do keys in a menu with slots, except Esc and typing in a text field. With no window open, the
+  person's keys and mouse work as always. None of this needs `control=true`.
+- To the open screen, that is a resize of the window and back. The game's usual screens keep what is
+  typed, but the search of the recipe book has to be clicked again to go on typing. A screen of another
+  mod may lose the text.
+- Such a picture has `resized: true`, and `click_at` and `scroll` refuse a place in it, because its
+  buttons are not where the window has them. Take a normal one first.
 - `timeoutMillis` is 10000 by default and 60000 at most.
 - The window may be covered or in the background. It must not be minimized: that is
   `not_rendering`.
@@ -828,7 +843,8 @@ client_inspect {"what": "state"}
 ```
 
 - `screen` has the `title` and, for a menu, every slot: its item with `id`, `count`, `name` and
-  the `tooltip` as the player reads it, and its place in pixels of the original screenshot.
+  the `tooltip` as the player reads it, and its place in pixels of the original of a normal screenshot,
+  not of one at another resolution.
 - `slot` counts through the whole open menu, and is the number `click_slot` takes. `inventory`
   (`menu` or `player`) and `index` are the numbers to compare with
   `state_query kind="inventory"`.
@@ -896,7 +912,7 @@ fails instead of passing. In a game that `client_launch` started,
 | `wait_ticks` | `ticks` | |
 
 - In `click_at` and `scroll`, `x` and `y` are pixels of the **image** `client_inspect` returned, and
-  `picture` is its `file`.
+  `picture` is its `file`. It has to be a picture without `resized: true`.
 - `modifiers` is a list of `shift`, `control` and `alt`. `sneak: true` sneaks for that step only.
 - One call takes at most 200 inputs and 1200 ticks. 20 ticks are a second, and a `break_block` counts
   as 600 unless `ticks` says less.

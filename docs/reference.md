@@ -93,7 +93,7 @@ These need the mod in a Minecraft client on this machine:
 
 | | |
 |---|---|
-| `client_inspect` `what="screenshot"` | The picture the player sees, once it has stopped changing. `annotate` numbers the slots of a menu, `region` cuts out a part |
+| `client_inspect` `what="screenshot"` | The picture the player sees, once it has stopped changing. `annotate` numbers the slots of a menu, `region` cuts out a part, `width` with `height` and `guiScale` draw it at another resolution |
 | `client_inspect` `what="state"` | The open screen with its items, tooltips and slot positions, and the boss bars, action bar, title and sidebar on screen now |
 | `client_inspect` `what="diagnostics"` | The status of each resource pack, missing textures, models, fonts and glyphs, broken pack files, why the client was disconnected, and the game's log |
 | `client_act` | Press keys, click, type and turn the player. **Off by default**: needs `control=true` in the mod's config, or `VITAMINMCP_CLIENT_CONTROL=true` for a game that `client_launch` starts, and an agent that is not read-only |

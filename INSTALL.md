@@ -394,8 +394,14 @@ server behind an SSH tunnel, because it counts as this computer too.** If you us
 > Minecraft client.
 
 The agent calls `session_start`, which lists the running games under `clients`, and then
-`client_inspect`, which returns the picture. The title of the game window shows `[VitaminMCP]`
-while it is being used and for 60 seconds after.
+`client_inspect`, which returns the picture. While the game is being used, the edges of its window
+glow orange, and for 20 seconds after. The title of the window also shows `[VitaminMCP]`, until 60
+seconds after the last request. The glow is never in the pictures the agent gets. You cannot switch it
+off, and a recording or stream of the window shows it.
+
+The agent can also take a picture at another resolution. Your window keeps its size but stands still
+while that picture is drawn, usually for a moment and for up to 5 seconds if the screen keeps changing,
+and your clicks in an open window do nothing until it is over.
 
 **The pause menu no longer opens by itself when you switch to another window**, for as long as the game
 is on an allowed server. Otherwise the menu would be in the picture. Esc still opens it, and your game
@@ -492,10 +498,11 @@ mod's file as well.
   ending its session, its scenario runs to the end.
 - **Set `control=false` again when you are done.**
 
-While control is held, the title of the window shows `[VitaminMCP in control, Esc to stop]`. While
-steps are running, your own keyboard and mouse are ignored, except Esc. The game then uses a clipboard
-of its own, and it does not open links or files. Between two steps of a scenario the title stays, but
-your input reaches the game again. Keep your hands off until the title changes, or press Esc.
+While control is held, the orange glow at the edges of the window is stronger and pulses, and the title
+shows `[VitaminMCP in control, Esc to stop]`. While steps are running, your own keyboard and mouse are
+ignored, except Esc. The game then uses a clipboard of its own, and it does not open links or files.
+Between two steps of a scenario the glow and the title stay, but your input reaches the game again. Keep
+your hands off until the glow stops pulsing and the title changes, or press Esc.
 
 ### When attaching is refused
 
