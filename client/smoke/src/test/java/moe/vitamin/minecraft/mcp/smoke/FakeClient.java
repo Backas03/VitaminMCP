@@ -54,6 +54,22 @@ final class FakeClient implements AutoCloseable {
     volatile Integer hoveredSlot;
     volatile boolean reportsHoveredSlot = true;
     volatile List<String> features = List.of("screenshot");
+    volatile double glowInControl = 0.85;
+    volatile double glowAfterALook = 0.42;
+    volatile int borderStaysFor = 3;
+    volatile boolean borderIsInScreenshotsInControl;
+    volatile boolean windowShowsTheOtherSize;
+    volatile boolean ignoresTheSize;
+    volatile boolean staysAtTheOtherSize;
+    volatile boolean ignoresTheGuiScale;
+    volatile boolean hidesTheOtherSize;
+    volatile boolean everyBorderSideButTheLeft;
+    private final Object shownPictures = new Object();
+    private int windowPictures;
+    private int windowPicturesSinceUse = 1_000;
+    private boolean controlled;
+    private static final int[] WINDOW = {1280, 720, 2};
+    private int[] drawn = WINDOW;
     volatile Runnable onInput = () -> {
     };
     volatile java.util.function.BiFunction<String, String, ClientControl.Response> onAct;
@@ -94,8 +110,13 @@ final class FakeClient implements AutoCloseable {
             } else if (path.equals("/harness/input") && refusedInput() instanceof ClientControl.Response refused) {
                 status = refused.status();
                 reply = Json.parse(refused.body());
+            } else if (path.equals("/harness/window")) {
+                reply = window(screen.apply(screenshots));
             } else if (path.equals("/harness/input")) {
                 inputs.add(body);
+                if (body.contains("\"ticks\":" + WindowRun.ACTING_TICKS)) {
+                    act();
+                }
                 reply = input(body);
                 onInput.run();
                 delayStates();
@@ -105,7 +126,8 @@ final class FakeClient implements AutoCloseable {
                 status = 409;
                 reply = error(refusal);
             } else if (path.equals("/v1/screenshot")) {
-                reply = screenshot(screen.apply(++screenshots));
+                reply = screenshot(sized(screen.apply(++screenshots), Json.object(Json.parse(body))),
+                        Json.object(Json.parse(body)));
             } else {
                 status = 404;
                 reply = error("not_found");
@@ -188,7 +210,120 @@ final class FakeClient implements AutoCloseable {
         return outcome;
     }
 
-    private Map<String, Object> screenshot(BufferedImage image) throws IOException {
+    private BufferedImage sized(BufferedImage image, Map<String, Object> request) {
+        boolean resized = request.containsKey("width") || request.containsKey("guiScale");
+        BufferedImage result = image;
+        if (request.get("width") instanceof Number width && request.get("height") instanceof Number height
+                && !ignoresTheSize) {
+            result = WindowRun.resampled(image, width.intValue(), height.intValue());
+        }
+        synchronized (shownPictures) {
+            if (staysAtTheOtherSize && !resized) {
+                result = WindowRun.resampled(image, drawn[0], drawn[1]);
+            }
+            if (resized) {
+                int[] last = drawn;
+                drawn = new int[] {result.getWidth(), result.getHeight(), usedGuiScale(result, request)};
+                awaitWindowPicture();
+                if (!staysAtTheOtherSize) {
+                    drawn = WINDOW;
+                } else if (!request.containsKey("width")) {
+                    drawn = last;
+                }
+            }
+            windowPicturesSinceUse = 0;
+        }
+        return borderIsInScreenshotsInControl && !inputs.isEmpty() ? bordered(result, 0.42) : result;
+    }
+
+    private void act() {
+        synchronized (shownPictures) {
+            controlled = true;
+            awaitWindowPicture();
+            controlled = false;
+            windowPicturesSinceUse = 0;
+        }
+    }
+
+    private void awaitWindowPicture() {
+        int before = windowPictures;
+        long deadline = System.nanoTime() + 1_000_000_000L;
+        try {
+            while (windowPictures == before && System.nanoTime() < deadline) {
+                shownPictures.wait(20);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private Map<String, Object> window(BufferedImage image) {
+        BufferedImage shown = image;
+        double glow;
+        int[] size;
+        synchronized (shownPictures) {
+            size = hidesTheOtherSize ? WINDOW : drawn;
+            glow = controlled ? glowInControl : windowPicturesSinceUse++ < borderStaysFor ? glowAfterALook : 0;
+            windowPictures++;
+            shownPictures.notifyAll();
+        }
+        if (windowShowsTheOtherSize && size[0] != image.getWidth()) {
+            shown = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_ARGB);
+            shown.createGraphics().drawImage(image, 0, 0, size[0], size[1], null);
+        }
+        BufferedImage bordered = glow == 0 ? shown : bordered(shown, glow);
+        byte[] rgb = new byte[bordered.getWidth() * bordered.getHeight() * 3];
+        int at = 0;
+        for (int y = bordered.getHeight() - 1; y >= 0; y--) {
+            for (int x = 0; x < bordered.getWidth(); x++) {
+                int color = bordered.getRGB(x, y);
+                rgb[at++] = (byte) (color >> 16);
+                rgb[at++] = (byte) (color >> 8);
+                rgb[at++] = (byte) color;
+            }
+        }
+        return Map.of("width", bordered.getWidth(), "height", bordered.getHeight(),
+                "drawnWidth", size[0], "drawnHeight", size[1], "drawnGuiScale", size[2],
+                "rgbFromTheBottom", Base64.getEncoder().encodeToString(rgb));
+    }
+
+    private BufferedImage bordered(BufferedImage image, double glow) {
+        BufferedImage result = Screens.copy(image);
+        int reach = 43;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int left = everyBorderSideButTheLeft ? Integer.MAX_VALUE : x;
+                int inside = Math.min(Math.min(left, image.getWidth() - 1 - x),
+                        Math.min(y, image.getHeight() - 1 - y));
+                double share = inside >= reach ? 0 : glow * Math.pow(1 - (double) inside / reach, 2);
+                if (share > 0) {
+                    int before = image.getRGB(x, y);
+                    result.setRGB(x, y, 0xFF000000 | mixed(before >> 16, 217, share) << 16
+                            | mixed(before >> 8, 119, share) << 8 | mixed(before, 87, share));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static int mixed(int before, int orange, double share) {
+        return (int) Math.round((before & 255) * (1 - share) + orange * share);
+    }
+
+    private int usedGuiScale(BufferedImage image, Map<String, Object> request) {
+        return guiScale(image.getWidth(), image.getHeight(), ignoresTheGuiScale ? null : request.get("guiScale"));
+    }
+
+    private static int guiScale(int width, int height, Object chosen) {
+        int largest = 1;
+        while (width / (largest + 1) >= 320 && height / (largest + 1) >= 240) {
+            largest++;
+        }
+        int wanted = chosen instanceof Number number ? number.intValue() : 2;
+        return wanted == 0 ? largest : Math.min(wanted, largest);
+    }
+
+    private Map<String, Object> screenshot(BufferedImage image, Map<String, Object> request) throws IOException {
         boolean disconnected = phase.equals("disconnected");
         Map<String, Object> reply = Fixtures.read(disconnected ? "screenshot-disconnected" : "screenshot-settled");
         reply.put("png", Base64.getEncoder().encodeToString(Screens.png(image)));
@@ -196,6 +331,7 @@ final class FakeClient implements AutoCloseable {
         reply.put("width", image.getWidth());
         reply.put("height", image.getHeight());
         reply.put("focused", focused);
+        reply.put("guiScale", usedGuiScale(image, request));
         if (!disconnected) {
             reply.put("synced", synced);
             reply.put("screen", openScreen);

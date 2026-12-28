@@ -14,7 +14,8 @@ record Screenshot(
         String phase,
         Long visit,
         String screen,
-        boolean focused) {
+        boolean focused,
+        Integer guiScale) {
 
     static Screenshot of(Map<String, Object> reply) {
         if (!(reply.get("png") instanceof String png)) {
@@ -30,7 +31,8 @@ record Screenshot(
                 (String) reply.get("phase"),
                 reply.get("visit") instanceof Number visit ? visit.longValue() : null,
                 (String) reply.get("screen"),
-                Boolean.TRUE.equals(reply.get("focused")));
+                Boolean.TRUE.equals(reply.get("focused")),
+                reply.get("guiScale") instanceof Number scale ? scale.intValue() : null);
     }
 
     List<String> unready() {

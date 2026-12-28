@@ -23,6 +23,7 @@ final class SmokeMain {
     private static final SmokeRun.Timeouts TIMEOUTS = new SmokeRun.Timeouts(
             Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3));
     private static final Duration PATIENCE = Duration.ofSeconds(8);
+    private static final Duration BORDER_FADES = Duration.ofSeconds(40);
     private static final Duration LISTED_WITHIN = Duration.ofSeconds(60);
     private static final Duration ANSWERS = Duration.ofMinutes(1);
     private static final Duration ACT_ANSWERS = Duration.ofSeconds(20);
@@ -158,9 +159,23 @@ final class SmokeMain {
                 : client.process().toHandle().descendants())) {
             ControlRun checks = new ControlRun(spec, transport, client.control(), desktop,
                     settings.out().resolve("extra"), run::takeAside, PATIENCE);
+            WindowRun window = new WindowRun(spec, new DirectCamera(spec, transport, client.control()),
+                    client.control(), settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
             run.report().put("control", checks.report());
-            int exit = judged(settings, run.run(settings.shots(), checks));
-            return exit == 0 && !checks.passed() ? 1 : exit;
+            run.report().put("window", window.report());
+            int exit = judged(settings, run.run(settings.shots(), new SmokeRun.Stage() {
+                @Override
+                public void beforeCaptures() {
+                    checks.beforeCaptures();
+                }
+
+                @Override
+                public void afterCaptures() {
+                    window.afterCaptures();
+                    checks.afterCaptures();
+                }
+            }));
+            return exit == 0 && !(checks.passed() && window.passed()) ? 1 : exit;
         }
     }
 
