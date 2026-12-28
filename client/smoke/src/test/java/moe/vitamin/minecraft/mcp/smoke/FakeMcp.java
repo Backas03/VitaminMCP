@@ -29,6 +29,11 @@ final class FakeMcp implements Mcp {
         throw new AssertionError(ActCalls.TOOL);
     };
     Function<String, String> clientsNote = session -> null;
+    Function<Map<String, Object>, Reply> inspects;
+    Function<Map<String, Object>, Map<String, Object>> starts = arguments -> Map.of();
+    Function<Map<String, Object>, Reply> waits = arguments -> {
+        throw new AssertionError("wait_for");
+    };
     List<String> tools = List.of("session_start", "client_inspect", "command_exec");
     int longestSide = 1280;
     boolean synced = true;
@@ -59,6 +64,7 @@ final class FakeMcp implements Mcp {
                 if (note != null) {
                     started.put("clientsNote", note);
                 }
+                started.putAll(starts.apply(arguments));
                 yield text(started);
             }
             case "command_exec" -> {
@@ -66,8 +72,9 @@ final class FakeMcp implements Mcp {
                 yield text(Map.of("dispatched", command.apply((String) arguments.get("command")),
                         "output", List.of()));
             }
-            case "client_inspect" -> inspect(session);
+            case "client_inspect" -> inspects == null ? inspect(session) : inspects.apply(arguments);
             case ActCalls.TOOL -> act.apply(arguments);
+            case "wait_for" -> waits.apply(arguments);
             default -> throw new AssertionError(tool);
         };
     }

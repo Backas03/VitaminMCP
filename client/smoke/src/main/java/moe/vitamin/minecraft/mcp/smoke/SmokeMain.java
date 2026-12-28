@@ -57,6 +57,7 @@ final class SmokeMain {
             case CAPTURE, CONTROL, ATTACH -> pictures(spec, settings);
             case REFUSALS -> refusals(spec, settings);
             case PAIRING -> pairing(spec, settings);
+            case PROXY, PROXY_BUNGEE -> proxy(spec, settings);
             case DIAGNOSE -> diagnose(spec, settings);
             case ACT -> act(spec, settings);
             case LAUNCH, LAUNCH_ENDS, LAUNCH_PERSON -> launch(spec, settings);
@@ -160,7 +161,8 @@ final class SmokeMain {
             ControlRun checks = new ControlRun(spec, transport, client.control(), desktop,
                     settings.out().resolve("extra"), run::takeAside, PATIENCE);
             WindowRun window = new WindowRun(spec, new DirectCamera(spec, transport, client.control()),
-                    client.control(), settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
+                    client.control(), () -> mcpServer(settings), client.instanceId(),
+                    settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
             run.report().put("control", checks.report());
             run.report().put("window", window.report());
             int exit = judged(settings, run.run(settings.shots(), new SmokeRun.Stage() {
@@ -284,6 +286,57 @@ final class SmokeMain {
         return run.checks().exitCode();
     }
 
+    @SuppressWarnings("try")
+    private static int proxy(Spec spec, Settings settings) throws IOException {
+        int proxyPort = Guard.port(settings.serverPort() + PROXY_PORT_OFFSET);
+        Launcher launcher = new GradleLauncher(settings, TIMEOUTS.start());
+        Function<String, ModConfigFile> configs =
+                launched -> ModConfigFile.of(settings.clientDirectory(), settings.mc(), launched);
+        Scene.Patience patience = new Scene.Patience(TIMEOUTS.join(), ACT_ANSWERS, PATIENCE);
+        PairingRun pairing = new PairingRun(spec, launcher, () -> mcpServer(settings), settings.out(),
+                settings.pack(), TIMEOUTS, configs, command -> {
+                }, patience, settings.mc());
+        try (ProxyRun.Server first = behindAProxy(spec, settings, "a", 0);
+                ProxyRun.Server second = behindAProxy(spec, settings, "b", SECOND_AGENT_PORT_OFFSET)) {
+            first.start();
+            second.start();
+            try (StdinTransport proxy = proxyInFront(settings, proxyPort, Map.of("a", settings.serverPort(),
+                    "b", Guard.port(settings.serverPort() + SECOND_AGENT_PORT_OFFSET)))) {
+                new ProxyRun(pairing, launcher, () -> mcpServer(settings), settings.pack(), configs, TIMEOUTS,
+                        patience, first, second, proxyPort).run();
+            }
+        } finally {
+            summarize(settings, pairing.checks());
+        }
+        return pairing.checks().exitCode();
+    }
+
+    private static ProxyRun.Server behindAProxy(Spec spec, Settings settings, String name, int offset) {
+        int port = Guard.port(settings.serverPort() + offset);
+        int agent = Guard.port(agentPort(spec) + offset);
+        int[] starts = {0};
+        return new ProxyRun.Server(name, port, agent, () -> paper(spec, settings,
+                settings.serverDirectory().resolve(name), port, agent,
+                "server-" + name + "-" + ++starts[0] + ".log", List.of(), false));
+    }
+
+    private static StdinTransport proxyInFront(Settings settings, int port, Map<String, Integer> backends)
+            throws IOException {
+        if (settings.check() == Settings.Check.PROXY_BUNGEE) {
+            Path directory = settings.serverDirectory().resolve("bungeecord");
+            ServerDirectory.bungeecord(directory, port, backends, "a");
+            return StdinTransport.start(
+                    List.of(settings.serverJava(), "-Xmx512M", "-jar", settings.bungeeJar().toString()),
+                    directory, settings.out().resolve("bungeecord.log"), BOOT, Map.of(),
+                    StdinTransport.Console.BUNGEECORD);
+        }
+        Path directory = settings.serverDirectory().resolve("velocity");
+        ServerDirectory.velocity(directory, port, backends, "a");
+        return StdinTransport.start(
+                List.of(settings.serverJava(), "-Xmx512M", "-jar", settings.velocityJar().toString()),
+                directory, settings.out().resolve("velocity.log"), BOOT);
+    }
+
     private static int diagnose(Spec spec, Settings settings) throws IOException {
         int port = settings.serverPort();
         int agent = agentPort(spec);
@@ -349,11 +402,21 @@ final class SmokeMain {
                             }
                         });
             }
-            try (PackHost host = new PackHost(settings.pack());
+            byte[] pack = Files.readAllBytes(settings.pack());
+            try (PackHost host = new PackHost(Map.of(PackHost.ONLY, pack, PackBetweenSteps.NEWER, pack));
                     Transport packed = paper(spec, settings, directory.resolve("pack"), packPort, packAgent,
                             "server-pack.log", List.of("require-resource-pack=true",
-                                    "resource-pack=" + host.url()), false)) {
-                prompts.promptOfTheFirstServer(new PairingRun.Backend("pack", packed, packPort, packAgent, "a"));
+                                    "resource-pack=" + host.url(), "enable-command-block=true"), false)) {
+                prompts.promptOfTheFirstServer(new PairingRun.Backend("pack", packed, packPort, packAgent, "a"),
+                        (mcp, client) -> {
+                            if (settings.mc().equals(PackBetweenSteps.VERSION)) {
+                                run.checks().run(PackBetweenSteps.CHECK, () -> new PackBetweenSteps(
+                                        mcp, "pack", PairingRun.PACKED, packed, host, patience).run());
+                            } else {
+                                run.checks().skip(PackBetweenSteps.CHECK, "it runs with "
+                                        + PackBetweenSteps.VERSION + " only");
+                            }
+                        });
             }
         } finally {
             summarize(settings, run.checks());

@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 
 final class PackHost implements AutoCloseable, LaunchRun.Pack {
 
-    private static final String ONLY = "/pack.zip";
+    static final String ONLY = "/pack.zip";
 
     private final HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>();

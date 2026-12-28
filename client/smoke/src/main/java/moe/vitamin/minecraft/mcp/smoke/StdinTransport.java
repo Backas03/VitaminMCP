@@ -20,6 +20,12 @@ import java.util.regex.Pattern;
 
 final class StdinTransport implements Transport {
 
+    record Console(String ready, String stop) {
+
+        static final Console SERVER = new Console("Done (", "stop");
+        static final Console BUNGEECORD = new Console("Listening on ", "end");
+    }
+
     private static final Pattern GAME_TIME = Pattern.compile("The (?:game )?time is (\\d+)");
     private static final Pattern COLOUR =
             Pattern.compile("\033\\[[\\d;]*m|\\[(?:38;[25];[\\d;]+|0)m");
@@ -27,12 +33,14 @@ final class StdinTransport implements Transport {
     private static final String CLOSED = "\0closed";
 
     private final Process process;
+    private final Console console;
     private final Writer input;
     private final BlockingQueue<String> lines = new LinkedBlockingQueue<>();
     private int sequence;
 
-    private StdinTransport(Process process, Path log) throws IOException {
+    private StdinTransport(Process process, Console console, Path log) throws IOException {
         this.process = process;
+        this.console = console;
         this.input = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8);
         Writer transcript = Files.newBufferedWriter(log);
         Thread reader = new Thread(() -> {
@@ -61,14 +69,19 @@ final class StdinTransport implements Transport {
 
     static StdinTransport start(List<String> command, Path directory, Path log, Duration boot,
             Map<String, String> environment) throws IOException {
+        return start(command, directory, log, boot, environment, Console.SERVER);
+    }
+
+    static StdinTransport start(List<String> command, Path directory, Path log, Duration boot,
+            Map<String, String> environment, Console console) throws IOException {
         ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(directory.toFile())
                 .redirectErrorStream(true);
         builder.environment().putAll(environment);
         Process process = builder.start();
-        StdinTransport transport = new StdinTransport(process, log);
+        StdinTransport transport = new StdinTransport(process, console, log);
         try {
-            transport.readUntil("Done (", boot);
+            transport.readUntil(console.ready(), boot);
         } catch (SmokeException e) {
             transport.close();
             throw e;
@@ -122,7 +135,7 @@ final class StdinTransport implements Transport {
     public void close() {
         try {
             if (process.isAlive()) {
-                send("stop");
+                send(console.stop());
             }
             if (!process.waitFor(90, TimeUnit.SECONDS)) {
                 process.destroyForcibly();

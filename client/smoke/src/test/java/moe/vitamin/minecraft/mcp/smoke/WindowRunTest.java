@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,42 @@ class WindowRunTest {
     Path out;
 
     private Duration fades = Duration.ofSeconds(10);
+    private boolean roundsDown;
+    private boolean leavesTheGuiSizeOut;
+    private boolean takesThePersonsGuiScale;
+    private boolean readsTheWindowOfThePicture;
+    private boolean hasNoWindow;
+    private String refuses;
+
+    private Map<String, Object> gui(int width, int height, int scale) {
+        Map<String, Object> facts = new LinkedHashMap<>(Map.of("width", width, "height", height, "guiScale", scale));
+        if (!leavesTheGuiSizeOut) {
+            facts.put("guiWidth", roundsDown ? width / scale : Math.ceilDiv(width, scale));
+            facts.put("guiHeight", roundsDown ? height / scale : Math.ceilDiv(height, scale));
+        }
+        return facts;
+    }
+
+    private Mcp.Reply inspected(String instanceId, Map<String, Object> arguments) {
+        assertEquals(instanceId, arguments.get("client"));
+        if (refuses != null) {
+            return new Mcp.Reply(true, refuses, List.of());
+        }
+        if (arguments.get("what").equals("state")) {
+            return FakeMcp.text(hasNoWindow ? Map.of()
+                    : Map.of("window", readsTheWindowOfThePicture ? gui(1280, 720, 3) : gui(1280, 720, 2)));
+        }
+        assertEquals(0, arguments.get("guiScale"));
+        int width = (int) arguments.get("width");
+        return FakeMcp.text(gui(width, (int) arguments.get("height"),
+                takesThePersonsGuiScale ? 2 : width == 1920 ? 4 : 3));
+    }
+
+    private Mcp mcp(String instanceId) {
+        FakeMcp mcp = new FakeMcp(out, session -> null);
+        mcp.inspects = arguments -> inspected(instanceId, arguments);
+        return mcp;
+    }
 
     private WindowRun check(Consumer<FakeClient> fault) throws IOException {
         try (FakeClient client = new FakeClient(number -> Screens.normal("a"));
@@ -27,7 +66,8 @@ class WindowRunTest {
             fault.accept(client);
             FakeTransport transport = new FakeTransport();
             WindowRun run = new WindowRun(Screens.spec(), new DirectCamera(Screens.spec(), transport, control),
-                    control, out.resolve("extra"), Duration.ofSeconds(5), fades);
+                    control, () -> mcp(client.instanceId), client.instanceId, out.resolve("extra"),
+                    Duration.ofSeconds(5), fades);
             run.afterCaptures();
             assertEquals("a", transport.shown);
             return run;
@@ -53,6 +93,29 @@ class WindowRunTest {
         }
         BufferedImage large = ImageIO.read(out.resolve("extra").resolve("3840x2160-gui6.png").toFile());
         assertEquals(3840, large.getWidth());
+    }
+
+    @Test
+    void failsWhenTheGuiSizeOfAPictureIsWrongOrMissing() throws IOException {
+        roundsDown = true;
+        fails("client_inspect at 1280x720 with Auto says Gui[width=1280, height=720, guiScale=3, guiWidth=426",
+                client -> { });
+        roundsDown = false;
+        takesThePersonsGuiScale = true;
+        fails("client_inspect at 1920x1080 with Auto says Gui[width=1920, height=1080, guiScale=2", client -> { });
+        takesThePersonsGuiScale = false;
+        leavesTheGuiSizeOut = true;
+        fails("client_inspect at 1920x1080 with Auto: the answer has no guiWidth", client -> { });
+        refuses = "no_client: nobody";
+        fails("failed: no_client: nobody", client -> { });
+    }
+
+    @Test
+    void failsWhenTheStateHasAnotherWindowThanTheGameOrNone() throws IOException {
+        readsTheWindowOfThePicture = true;
+        fails("the 'window' of what=state says Gui[width=1280, height=720, guiScale=3", client -> { });
+        hasNoWindow = true;
+        fails("the 'window' of what=state: Expected a JSON object", client -> { });
     }
 
     @Test

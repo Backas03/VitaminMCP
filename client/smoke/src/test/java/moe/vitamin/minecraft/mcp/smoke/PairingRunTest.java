@@ -324,8 +324,11 @@ class PairingRunTest {
     @Test
     void clicksThePromptOfTheFirstServerWithoutAProxyForTheRunOfAnotherCheck() {
         Checks shared = new Checks();
-        prepared(shared).promptOfTheFirstServer(packed());
+        List<String> phases = new ArrayList<>();
+        prepared(shared).promptOfTheFirstServer(packed(),
+                (mcp, client) -> phases.add(client.control().phase() + " " + mcp.tools().size()));
         assertEquals(Map.of("packPromptOfTheFirstServerIsClickedOnceControlIsOn", "passed"), shared.results());
+        assertEquals(List.of("play 3"), phases);
         assertEquals(List.of(PairingRun.PACKED), List.copyOf(clients.keySet()));
     }
 

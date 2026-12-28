@@ -31,9 +31,9 @@ on:
         default: ''
         type: string
       check:
-        description: JSON list of checks, capture, control, attach, refusals, pairing, diagnose, act, launch, launch-ends or launch-person; every check but pairing runs on Linux with every version and pairing there with 1.21.1, 1.21.8 and 26.1.2; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
+        description: JSON list of checks, capture, control, attach, refusals, pairing, proxy, proxy-bungee, diagnose, act, launch, launch-ends or launch-person; every check but pairing, proxy and proxy-bungee runs on Linux with every version, pairing and proxy there with 1.21.1, 1.21.8 and 26.1.2 and proxy-bungee there with 1.21.8; elsewhere the first three run with 1.21.8 and 26.1.2 and act with 1.21.8, and diagnose on Windows with 1.21.8
         required: false
-        default: '["capture", "control", "attach", "refusals", "pairing", "diagnose", "act", "launch", "launch-ends", "launch-person"]'
+        default: '["capture", "control", "attach", "refusals", "pairing", "proxy", "proxy-bungee", "diagnose", "act", "launch", "launch-ends", "launch-person"]'
         type: string
 
 permissions:
@@ -780,14 +780,14 @@ jobs:
           fi
 
       - name: Fetch the MCP server and the agent plugin
-        if: contains(fromJSON('["attach", "pairing", "refusals", "diagnose", "act"]'), matrix.check)
+        if: contains(fromJSON('["control", "attach", "refusals", "pairing", "proxy", "proxy-bungee", "diagnose", "act"]'), matrix.check)
         uses: actions/download-artifact@v5
         with:
           name: client-jars
           path: jars
 
       - name: Download the pinned Velocity proxy
-        if: matrix.check == 'pairing'
+        if: contains(fromJSON('["pairing", "proxy"]'), matrix.check)
         shell: bash
         env:
           VELOCITY_FILE: velocity-3.5.1-615.jar
@@ -797,6 +797,18 @@ jobs:
           $CURL -A vitaminmcp-ci -o velocity.jar \
             "https://fill-data.papermc.io/v1/objects/${VELOCITY_SHA256}/${VELOCITY_FILE}"
           echo "${VELOCITY_SHA256}  velocity.jar" | sha256sum -c -
+
+      - name: Download the pinned BungeeCord proxy
+        if: matrix.check == 'proxy-bungee'
+        shell: bash
+        env:
+          BUNGEECORD_BUILD: b2121
+          BUNGEECORD_SHA256: b522e7375c5d05935aefc1911804ec8f97e3470694e32c0bab8508f007127719
+        run: |
+          set -euo pipefail
+          $CURL -A vitaminmcp-ci -o bungeecord.jar \
+            "https://github.com/SpigotMC/BungeeCord/releases/download/build/${BUNGEECORD_BUILD}/BungeeCord.jar"
+          echo "${BUNGEECORD_SHA256}  bungeecord.jar" | sha256sum -c -
 
       - name: Restore the libraries of the versions without a cache
         id: shared
@@ -891,11 +903,14 @@ jobs:
           fi
           jars=()
           case "$CHECK" in
-            attach | pairing | refusals | diagnose | act)
+            control | attach | refusals | pairing | proxy | proxy-bungee | diagnose | act)
               jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")") ;;
           esac
-          if [ "$CHECK" = "pairing" ]; then
+          if [ "$CHECK" = "pairing" ] || [ "$CHECK" = "proxy" ]; then
             jars+=("-Pvelocity.jar=$(path "$PWD/velocity.jar")")
+          fi
+          if [ "$CHECK" = "proxy-bungee" ]; then
+            jars+=("-Pbungee.jar=$(path "$PWD/bungeecord.jar")")
           fi
           if [ "$CHECK" = "diagnose" ] || [ "$CHECK" = "act" ]; then
             jars+=("-Ptest.plugin.jar=$(path "$PWD/jars/vitaminmcp-test-plugin.jar")")

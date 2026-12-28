@@ -23,6 +23,10 @@ final class PairingRun {
     record Backend(String session, Transport transport, int gamePort, int agentPort, String set) {
     }
 
+    interface Inside {
+        void run(Mcp mcp, RunningClient client) throws IOException;
+    }
+
     static final String BEHIND_PROXY = "PairingProxy";
     static final String DIRECT = "PairingDirect";
     static final String PACKED = "PairingPacked";
@@ -191,7 +195,12 @@ final class PairingRun {
     }
 
     void promptOfTheFirstServer(Backend packed) {
-        checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed));
+        promptOfTheFirstServer(packed, (mcp, client) -> {
+        });
+    }
+
+    void promptOfTheFirstServer(Backend packed, Inside then) {
+        checks.run("packPromptOfTheFirstServerIsClickedOnceControlIsOn", () -> packOfTheFirstServer(packed, then));
     }
 
     private void switchStopsTheAction(RunningClient moving, Backend origin, Backend target) {
@@ -258,7 +267,7 @@ final class PairingRun {
         }
     }
 
-    private void packOfTheFirstServer(Backend packed) throws IOException {
+    private void packOfTheFirstServer(Backend packed, Inside then) throws IOException {
         String run = fresh("pairing-packed");
         try (RunningClient client = launcher.start(new Launch(
                 run, PACKED, "localhost:" + packed.gamePort(), pack, null));
@@ -273,10 +282,11 @@ final class PairingRun {
             configs.apply(run).apply(true, client, patience);
             prompt.proceed(packed.session());
             entered(mcp, packed, client, PACKED);
+            then.run(mcp, client);
         }
     }
 
-    private void entered(Mcp mcp, Backend backend, RunningClient client, String player) throws IOException {
+    void entered(Mcp mcp, Backend backend, RunningClient client, String player) throws IOException {
         SmokeRun game = game(backend, client);
         game.join(player);
         show(backend, player, game);
@@ -349,7 +359,7 @@ final class PairingRun {
         require(server.reaches(condition, timeouts.join()), "the server never reached: " + condition);
     }
 
-    private static long visit(RunningClient client) {
+    static long visit(RunningClient client) {
         Object visit = client.control().hello().get("visit");
         require(visit instanceof Number, "hello carries no visit");
         return ((Number) visit).longValue();
@@ -546,11 +556,11 @@ final class PairingRun {
         }
     }
 
-    private SmokeRun game(Backend backend, RunningClient client) {
+    SmokeRun game(Backend backend, RunningClient client) {
         return new SmokeRun(spec, backend.transport(), client.control(), out, client::alive, timeouts);
     }
 
-    private void show(Backend backend, String player, SmokeRun game) {
+    void show(Backend backend, String player, SmokeRun game) {
         game.prepare(player);
         new DirectCamera(spec, backend.transport(), null).change(backend.set());
     }
@@ -562,7 +572,7 @@ final class PairingRun {
         }
     }
 
-    private Inspection paired(Mcp mcp, Backend backend, RunningClient expected, String pairedBy, String phase,
+    Inspection paired(Mcp mcp, Backend backend, RunningClient expected, String pairedBy, String phase,
             String name) throws IOException {
         Path shots = out.resolve("home").resolve("shots");
         return Await.until("client_inspect " + backend.session() + " to settle", timeouts.warmup(), () -> {

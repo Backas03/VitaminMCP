@@ -82,6 +82,14 @@ final class ActCalls {
         return action("wait_ticks", "ticks", ticks);
     }
 
+    static Map<String, Object> packLoaded(int timeoutMillis) {
+        return action("client_pack_loaded", "timeoutMillis", timeoutMillis);
+    }
+
+    static Map<String, Object> rejoin() {
+        return action("rejoin");
+    }
+
     private static Map<String, Object> action(String name, Object... fields) {
         Map<String, Object> action = new LinkedHashMap<>();
         action.put("action", name);
