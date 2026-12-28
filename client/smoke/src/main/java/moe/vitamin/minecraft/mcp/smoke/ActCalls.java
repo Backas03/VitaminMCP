@@ -58,6 +58,10 @@ final class ActCalls {
         return action("look_at", "x", x, "y", y, "z", z);
     }
 
+    static Map<String, Object> jump() {
+        return action("jump");
+    }
+
     static Map<String, Object> pressKey(String key, int ticks, String... modifiers) {
         return action("press_key", "key", key, "ticks", ticks, "modifiers", List.of(modifiers));
     }
