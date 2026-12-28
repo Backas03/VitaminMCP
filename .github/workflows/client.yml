@@ -384,6 +384,18 @@ jobs:
             exit 1
           fi
 
+      - name: Test the bot runner
+        working-directory: bot/bot-runner-node
+        run: |
+          set -euo pipefail
+          npm ci
+          results="$RUNNER_TEMP/bot-runner-tests.tap"
+          node --test --test-reporter=tap test/*.test.mjs | tee "$results"
+          if ! grep -qE '^# tests [1-9]' "$results"; then
+            echo "no bot runner test ran" >&2
+            exit 1
+          fi
+
       - uses: actions/setup-java@v5
         if: matrix.tasks != ''
         with:
