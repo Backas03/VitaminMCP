@@ -138,7 +138,20 @@ class RejoinTest {
         assertEquals("configuration", waiting.path("phase").asText());
         assertEquals("Resource pack", waiting.path("screen").asText());
         assertEquals(false, waiting.has("reason"));
-        assertTrue(waiting.path("note").asText().contains("client_inspect"), waiting.toString());
+        assertEquals("The game has not reached a world yet and may still be joining. The resource "
+                + "pack prompt may be open: client_inspect shows it, and click_widget answers it. "
+                + "The same call can be made again later; it is busy while the game is joining.",
+                waiting.path("note").asText());
+        assertTrue(standIns.refusal(REJOIN).startsWith("busy: The game is joining a server now"));
+    }
+
+    @Test
+    void theAddressOfTheGameIsSentAndNotTheSessionsOwn() {
+        ((ObjectNode) mod.hello.path("server")).put("connected", "[::1]:25565");
+        seenAndCutOff();
+
+        assertTrue(standIns.act(REJOIN).path("joined").asBoolean());
+        assertEquals("[::1]:25565", asked().get(0).path("address").asText());
     }
 
     @Test

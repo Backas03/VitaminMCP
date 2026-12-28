@@ -152,13 +152,19 @@ class ListedCommandTest {
 
         assertEquals(UNSEEN + " This command is not in proxy-commands. Only the person at the game "
                         + "may add it, in C:\\Users\\player\\.minecraft\\config\\"
-                        + "vitaminmcp-client.properties. Listed: server survival. Commands are "
-                        + "listed in the line proxy-commands= of config/vitaminmcp-client.properties "
-                        + "in the folder of a game that the person started themselves. Only the "
-                        + "person adds one: ask them, and do not change that file for them."
-                        + NOTHING,
+                        + "vitaminmcp-client.properties. Listed: server survival. The list is the "
+                        + "line proxy-commands= of that file: ask them, and do not change it for "
+                        + "them." + NOTHING,
                 standIns.refusal("[{'action':'command','command':'op Backas'}]"));
         assertEquals(1, StandIns.acts(mod).size());
+
+        mod.actFailure.put("message", "This command is not in proxy-commands, and a game that "
+                + "VitaminMCP started has none. Listed: none.");
+        assertEquals(UNSEEN + " This command is not in proxy-commands, and a game that VitaminMCP "
+                + "started has none. Listed: none. The list is the line proxy-commands= of "
+                + "config/vitaminmcp-client.properties in a game that the person started "
+                + "themselves: ask them, and do not change that file for them." + NOTHING,
+                standIns.refusal(SWITCH));
     }
 
     @Test
