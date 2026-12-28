@@ -49,6 +49,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
@@ -84,6 +86,7 @@ class ClientLinkTest {
     private volatile byte[] state;
     private volatile byte[] waited;
     private volatile byte[] acted;
+    private volatile byte[] rejoined;
     private volatile CountDownLatch heldBack = new CountDownLatch(0);
 
     @BeforeEach
@@ -97,6 +100,7 @@ class ClientLinkTest {
         state = fixture("state-container.json");
         waited = fixture("wait-matched.json");
         acted = fixture("act-break.json");
+        rejoined = fixture("rejoin-joined.json");
         mod = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         mod.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
@@ -105,6 +109,7 @@ class ClientLinkTest {
         mod.createContext(ClientWire.DIAGNOSTICS,
                 exchange -> answer(exchange, fixture("diagnostics-broken-packs.json")));
         mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited));
+        mod.createContext(ClientWire.REJOIN, exchange -> answer(exchange, rejoined, heldBack));
         mod.createContext(ClientWire.ACT, exchange -> {
             boolean release = "DELETE".equals(exchange.getRequestMethod());
             answer(exchange, release ? "{}".getBytes(StandardCharsets.UTF_8) : acted,
@@ -143,6 +148,7 @@ class ClientLinkTest {
         roundTrip("screenshot-resized-request.json", ScreenshotRequest.class);
         roundTrip("state-container.json", ClientState.class);
         roundTrip("state-disconnected.json", ClientState.class);
+        roundTrip("state-window.json", ClientState.class);
         roundTrip("diagnostics-broken-packs.json", ClientDiagnostics.class);
         roundTrip("diagnostics-disconnected.json", ClientDiagnostics.class);
         roundTrip("wait-matched.json", WaitReply.class);
@@ -152,10 +158,17 @@ class ClientLinkTest {
         roundTrip("act-break-request.json", ActRequest.class);
         roundTrip("act-every-step-request.json", ActRequest.class);
         roundTrip("act-release-request.json", ActRelease.class);
+        roundTrip("act-proxy-command-request.json", ActRequest.class);
         roundTrip("act-break.json", ActResult.class);
+        roundTrip("act-proxy-command.json", ActResult.class);
         roundTrip("act-every-target.json", ActResult.class);
         roundTrip("error-act-busy.json", ActFailure.class);
         roundTrip("error-act-out-of-reach.json", ActFailure.class);
+        roundTrip("error-act-command-not-listed.json", ActFailure.class);
+        roundTrip("rejoin-request.json", RejoinRequest.class);
+        roundTrip("rejoin-joined.json", RejoinReply.class);
+        roundTrip("rejoin-refused.json", RejoinReply.class);
+        roundTrip("rejoin-waiting.json", RejoinReply.class);
     }
 
     @Test
@@ -194,10 +207,63 @@ class ClientLinkTest {
     }
 
     @Test
+    void aProxyCommandAndARejoinGoOnlyToAModThatKnowsThem() throws IOException {
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+        ClientLink.Client before = client(handshake);
+        RejoinRequest again = MAPPER.readValue(fixture("rejoin-request.json"), RejoinRequest.class);
+        refusedAsTooOld("proxy_command",
+                () -> link.act(before, request("act-proxy-command-request.json"), NEVER));
+        refusedAsTooOld("rejoin", () -> link.rejoin(before, again, NEVER));
+        assertEquals(List.of(), seen);
+
+        ObjectNode hello = MAPPER.valueToTree(before.hello());
+        hello.withArray("features").add("proxy_command").add("rejoin");
+        ClientLink.Client knowing =
+                new ClientLink.Client(handshake, MAPPER.treeToValue(hello, ClientHello.class));
+        acted = fixture("act-proxy-command.json");
+        link.act(knowing, request("act-proxy-command-request.json"), NEVER);
+        for (String name : List.of("rejoin-joined.json", "rejoin-refused.json",
+                "rejoin-waiting.json")) {
+            rejoined = fixture(name);
+            assertEquals(MAPPER.readValue(fixture(name), RejoinReply.class),
+                    link.rejoin(knowing, again, NEVER));
+        }
+        String asked = "POST /v1/rejoin Bearer secret null "
+                + MAPPER.readTree(fixture("rejoin-request.json"));
+        assertEquals(List.of("POST /v1/act Bearer secret null "
+                + MAPPER.readTree(fixture("act-proxy-command-request.json")),
+                asked, asked, asked), seen);
+    }
+
+    @Test
+    void aRefusedRejoinSaysWhyAndGivingTheControlsBackEndsIt() throws IOException {
+        ObjectNode hello = (ObjectNode) MAPPER.readTree(fixture("hello-play.json"));
+        hello.putArray("features").add("rejoin");
+        ClientLink.Client client = new ClientLink.Client(
+                handshake(ID, mod.getAddress().getPort(), 1),
+                MAPPER.treeToValue(hello, ClientHello.class));
+        RejoinRequest again = MAPPER.readValue(fixture("rejoin-request.json"), RejoinRequest.class);
+        status = 409;
+        for (String name : List.of("error-not-paired.json", "error-not-restarted.json")) {
+            rejoined = fixture(name);
+            ClientLink.ClientException refused = assertThrows(ClientLink.ClientException.class,
+                    () -> link.rejoin(client, again, NEVER));
+            assertEquals(MAPPER.readTree(fixture(name)).path("error").asText(), refused.code());
+            assertEquals(MAPPER.readTree(fixture(name)).path("message").asText(),
+                    refused.getMessage());
+        }
+
+        heldBack = new CountDownLatch(1);
+        assertEquals(ClientError.CANCELLED.wire(), assertThrows(ClientLink.ClientException.class,
+                () -> link.rejoin(client, again, CompletableFuture.completedFuture(null))).code());
+    }
+
+    @Test
     void aFailedActKeepsWhatWasDoneBefore() throws IOException {
         ClientLink.Client client = client(handshake(ID, mod.getAddress().getPort(), 1));
         status = 409;
-        for (String name : List.of("error-act-busy.json", "error-act-out-of-reach.json")) {
+        for (String name : List.of("error-act-busy.json", "error-act-out-of-reach.json",
+                "error-act-command-not-listed.json")) {
             acted = fixture(name);
 
             ClientLink.ClientException failed = assertThrows(ClientLink.ClientException.class,
@@ -647,6 +713,9 @@ class ClientLinkTest {
         ObjectNode written = (ObjectNode) MAPPER.readTree(MAPPER.writeValueAsBytes(value));
         if (value instanceof ScreenshotRequest) {
             written.properties().removeIf(field -> field.getValue().isNull());
+        }
+        if (value instanceof ClientState state && state.window() == null) {
+            written.remove("window");
         }
         assertEquals(MAPPER.readTree(fixture(name)), written, name);
     }

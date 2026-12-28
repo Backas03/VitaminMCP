@@ -14,6 +14,12 @@ class ClientErrorTest {
         }
         assertEquals("server_not_allowed", ClientError.SERVER_NOT_ALLOWED.wire());
         assertEquals(403, ClientError.SERVER_NOT_ALLOWED.status());
+        assertEquals("command_not_listed", ClientError.COMMAND_NOT_LISTED.wire());
+        assertEquals(403, ClientError.COMMAND_NOT_LISTED.status());
+        assertEquals("not_paired", ClientError.NOT_PAIRED.wire());
+        assertEquals(409, ClientError.NOT_PAIRED.status());
+        assertEquals("not_restarted", ClientError.NOT_RESTARTED.wire());
+        assertEquals(409, ClientError.NOT_RESTARTED.status());
     }
 
     @Test

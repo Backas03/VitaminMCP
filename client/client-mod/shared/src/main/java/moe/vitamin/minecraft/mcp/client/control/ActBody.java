@@ -88,6 +88,7 @@ public final class ActBody {
             case ActStep.LookEntity.TYPE -> new ActStep.LookEntity(
                     fields.number("x"), fields.number("y"), fields.number("z"),
                     fields.number("radius", ActStep.DEFAULT_RADIUS), fields.text("entityType", null));
+            case ActStep.ProxyCommand.TYPE -> new ActStep.ProxyCommand(fields.text("command"));
             default -> throw Refusal.badRequest("There is no step \"" + type + "\".");
         };
         fields.noOthers();

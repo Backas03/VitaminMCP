@@ -14,6 +14,7 @@ public sealed interface ActStep {
     Pattern ENTITY_TYPE = Pattern.compile("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}");
     Pattern BLOCK = Pattern.compile("-?\\d{1,8} -?\\d{1,8} -?\\d{1,8}");
     int MAX_TEXT = 1_024;
+    int MAX_COMMAND = 256;
     double MAX_SCROLL = 100;
     double DEFAULT_RADIUS = 2.0;
     double MAX_RADIUS = 16.0;
@@ -221,6 +222,34 @@ public sealed interface ActStep {
             if (entityType != null && !ENTITY_TYPE.matcher(entityType).matches()) {
                 throw new IllegalArgumentException(
                         "entityType must be an id such as minecraft:villager but was: " + entityType);
+            }
+        }
+
+        @Override
+        public String type() {
+            return TYPE;
+        }
+    }
+
+    record ProxyCommand(String command) implements ActStep {
+
+        public static final String TYPE = "proxy_command";
+
+        public ProxyCommand {
+            Objects.requireNonNull(command, "command");
+            if (command.startsWith("/")) {
+                command = command.substring(1);
+            }
+            requireText(command, "command");
+            if (command.startsWith("/")) {
+                throw new IllegalArgumentException("command may start with one slash only but was: /" + command);
+            }
+            if (command.length() > MAX_COMMAND) {
+                throw new IllegalArgumentException("command must hold at most " + MAX_COMMAND
+                        + " characters after its slash but held: " + command.length());
+            }
+            if (command.codePoints().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("command must not hold control characters.");
             }
         }
 

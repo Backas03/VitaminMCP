@@ -1,0 +1,4 @@
+{
+  "error": "not_paired",
+  "message": "The game was disconnected from another server than the one this request names."
+}

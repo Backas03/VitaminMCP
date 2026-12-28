@@ -23,6 +23,8 @@ public record ClientHello(
     public static final String FEATURE_ACT = "act";
     public static final String FEATURE_ACT_JOINING = "act_joining";
     public static final String FEATURE_RESIZE = "resize";
+    public static final String FEATURE_PROXY_COMMAND = "proxy_command";
+    public static final String FEATURE_REJOIN = "rejoin";
 
     public ClientHello {
         Objects.requireNonNull(instanceId, "instanceId");

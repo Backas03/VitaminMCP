@@ -1,0 +1,13 @@
+{
+  "holder": "f3c1c7de-2d0f-4c0e-8f3a-1b1f7d0f9a20",
+  "holdMillis": 0,
+  "visit": 3,
+  "width": null,
+  "height": null,
+  "steps": [
+    {
+      "type": "proxy_command",
+      "command": "server survival"
+    }
+  ]
+}

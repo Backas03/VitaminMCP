@@ -1,5 +1,6 @@
 package moe.vitamin.minecraft.mcp.server;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -29,7 +30,8 @@ import moe.vitamin.minecraft.mcp.testkit.ClientActions;
 
 final class ClientReport {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .addMixIn(ClientState.class, WindowOnlyWhenKnown.class);
     private static final Pattern UNPRINTABLE =
             Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
     private static final Pattern UNPRINTABLE_IN_LINES =
@@ -46,6 +48,12 @@ final class ClientReport {
     private static final int EXCERPT_BYTES = 8 * 1024;
 
     private ClientReport() {
+    }
+
+    interface WindowOnlyWhenKnown {
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        ClientState.Window window();
     }
 
     static String printable(String text, int most) {

@@ -22,13 +22,14 @@ public record ActRequest(
         requireHolder(holder);
         Objects.requireNonNull(steps, "steps");
         steps = List.copyOf(steps);
-        if (holdMillis < 0 || holdMillis > MAX_HOLD_MILLIS) {
-            throw new IllegalArgumentException(
-                    "holdMillis must be from 0 to " + MAX_HOLD_MILLIS + " but was: " + holdMillis);
-        }
+        requireHoldMillis(holdMillis);
         if (steps.isEmpty() || steps.size() > MAX_STEPS) {
             throw new IllegalArgumentException(
                     "steps must hold from 1 to " + MAX_STEPS + " steps but held: " + steps.size());
+        }
+        if (steps.size() > 1 && steps.stream().anyMatch(ActStep.ProxyCommand.class::isInstance)) {
+            throw new IllegalArgumentException(
+                    ActStep.ProxyCommand.TYPE + " must be the only step of its request.");
         }
         long ticks = steps.stream().mapToLong(ActStep::ticks).sum();
         if (ticks > MAX_TICKS) {
@@ -58,6 +59,13 @@ public record ActRequest(
                         || Boolean.TRUE.equals(press.expect().screenOpen())
                 : step instanceof ActStep.Text || step instanceof ActStep.Move || step instanceof ActStep.Scroll
                         || step instanceof ActStep.Widget || step instanceof ActStep.Wait;
+    }
+
+    static void requireHoldMillis(int holdMillis) {
+        if (holdMillis < 0 || holdMillis > MAX_HOLD_MILLIS) {
+            throw new IllegalArgumentException(
+                    "holdMillis must be from 0 to " + MAX_HOLD_MILLIS + " but was: " + holdMillis);
+        }
     }
 
     static void requireHolder(String holder) {

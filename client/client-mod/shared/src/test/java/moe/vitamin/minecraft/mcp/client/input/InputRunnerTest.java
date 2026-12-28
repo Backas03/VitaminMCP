@@ -98,6 +98,13 @@ class InputRunnerTest {
     }
 
     @Test
+    void refusesAProxyCommandWithoutTouchingTheGame() {
+        assertEquals("bad_request", refusal(run(new ActStep.ProxyCommand("server survival"))).code());
+        assertEquals(List.of(), hands.pressed());
+        assertFalse(hands.taken);
+    }
+
+    @Test
     void letsGoOfKeysTheRequestLeftDown() {
         CompletableFuture<RunReport> result = start(down(SHIFT), down(W), new ActStep.Wait(1));
         ticks(2);

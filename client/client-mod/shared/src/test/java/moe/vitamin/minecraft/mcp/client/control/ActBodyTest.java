@@ -72,6 +72,20 @@ class ActBodyTest {
     }
 
     @Test
+    void aProxyCommandComesAlone() {
+        String command = "{\"type\":\"proxy_command\",\"command\":\"/server survival\"}";
+        assertEquals(List.of(new ActStep.ProxyCommand("server survival")), request(command).steps());
+        for (String steps : List.of(command + "," + command, "{\"type\":\"wait\",\"ticks\":1}," + command,
+                "{\"type\":\"proxy_command\"}", "{\"type\":\"proxy_command\",\"command\":null}",
+                "{\"type\":\"proxy_command\",\"command\":1}", "{\"type\":\"proxy_command\",\"command\":\"/\"}",
+                "{\"type\":\"proxy_command\",\"command\":\"a\\nb\"}",
+                "{\"type\":\"proxy_command\",\"command\":\"server a\",\"server\":\"a\"}")) {
+            assertEquals(400, assertThrows(Refusal.class, () -> request(steps), steps).status(), steps);
+        }
+        assertEquals(400, assertThrows(Refusal.class, () -> joining("true", command)).status());
+    }
+
+    @Test
     void takesOnlyCoordinatesInsideThePicture() {
         assertEquals(1, moved("0", "719.5").steps().size());
         for (String[] outside : new String[][] {{"1280", "1"}, {"1", "720"}, {"-1", "1"}, {"1", "-0.5"}}) {

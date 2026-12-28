@@ -1,0 +1,13 @@
+{
+  "joined": false,
+  "waitedMillis": 20004,
+  "phase": "configuration",
+  "visit": 4,
+  "server": {
+    "typed": "localhost:25577",
+    "connected": "127.0.0.1:25577",
+    "allowed": true
+  },
+  "screen": "Resource pack",
+  "reason": null
+}

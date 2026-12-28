@@ -28,7 +28,8 @@ public final class StateReader {
                 state.terrainReady(),
                 state.inWorld() ? player(minecraft.player) : null,
                 ScreenReader.read(minecraft),
-                state.inWorld() ? HudReader.read(minecraft) : null);
+                state.inWorld() ? HudReader.read(minecraft) : null,
+                null);
     }
 
     private static ClientState.Player player(LocalPlayer player) {

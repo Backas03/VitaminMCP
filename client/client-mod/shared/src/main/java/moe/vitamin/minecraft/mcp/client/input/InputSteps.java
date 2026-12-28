@@ -64,6 +64,8 @@ final class InputSteps {
             case ActStep.Look look -> new Look(look);
             case ActStep.LookBlock look -> new Look(look);
             case ActStep.LookEntity look -> new Look(look);
+            case ActStep.ProxyCommand command ->
+                    throw Refusal.badRequest("There is no step \"" + command.type() + "\".");
         };
     }
 

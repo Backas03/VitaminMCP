@@ -31,6 +31,12 @@ class ClientReportTest {
         assertEquals(ID, read.remove("client").asText());
         assertEquals(state, MAPPER.readTree(read.toString()));
 
+        ObjectNode sized = StandInMod.fixture("state-window");
+        ObjectNode window = ClientReport.state(
+                about(), MAPPER.treeToValue(sized, ClientState.class));
+        assertEquals(ID, window.remove("client").asText());
+        assertEquals(sized, MAPPER.readTree(window.toString()));
+
         ObjectNode diagnostics = StandInMod.fixture("diagnostics-broken-packs");
         ObjectNode found = ClientReport.diagnostics(
                 about(), MAPPER.treeToValue(diagnostics, ClientDiagnostics.class), false);
@@ -368,7 +374,8 @@ class ClientReportTest {
                 new ClientState.Screen("ContainerScreen", text, true, listed, false),
                 new ClientState.Hud(Collections.nCopies(20, new ClientState.BossBar(text, 0.5f)),
                         text, text, text, new ClientState.Sidebar(text, Collections.nCopies(15,
-                                new ClientState.Line(text, text))), false));
+                                new ClientState.Line(text, text))), false),
+                new ClientState.Window(7_680, 4_320, 16, 480, 270));
     }
 
     private static ClientDiagnostics log(List<ClientDiagnostics.LogLine> lines, long next) {

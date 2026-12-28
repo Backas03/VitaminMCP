@@ -125,7 +125,7 @@ class ControlServerTest {
 
     @Test
     void describesTheScreenExactlyAsAgreed() throws IOException {
-        for (String name : List.of("state-container", "state-disconnected")) {
+        for (String name : List.of("state-container", "state-disconnected", "state-window")) {
             JsonElement fixture = WireFixturesTest.read(name + ".json");
             game.looked = JSON.fromJson(fixture, ClientState.class);
             Response response = authorized("GET", ClientWire.STATE, "");
@@ -232,13 +232,14 @@ class ControlServerTest {
     @Test
     void tellsHowFarAFailedActCame() throws IOException {
         String request = WireFixturesTest.read("act-break-request.json").toString();
-        for (String name : List.of("error-act-busy", "error-act-out-of-reach")) {
+        for (String name : List.of(
+                "error-act-busy", "error-act-out-of-reach", "error-act-command-not-listed")) {
             JsonObject fixture = WireFixturesTest.read(name + ".json").getAsJsonObject();
             ActFailure expected = JSON.fromJson(fixture, ActFailure.class);
-            game.refusal = new Refusal(ClientError.of(expected.error()).orElseThrow(), expected.message())
-                    .after(expected.ticks(), expected.results());
+            ClientError error = ClientError.of(expected.error()).orElseThrow();
+            game.refusal = new Refusal(error, expected.message()).after(expected.ticks(), expected.results());
             Response response = authorized("POST", ClientWire.ACT, request);
-            assertEquals(409, response.status);
+            assertEquals(error.status(), response.status);
             assertEquals(fixture.toString(), response.json().toString(), name);
         }
         game.refusal = null;

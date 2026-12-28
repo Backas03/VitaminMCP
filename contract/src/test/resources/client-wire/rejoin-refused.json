@@ -1,0 +1,9 @@
+{
+  "joined": false,
+  "waitedMillis": 2041,
+  "phase": "disconnected",
+  "visit": 4,
+  "server": null,
+  "screen": "Failed to connect to the server",
+  "reason": "Connection refused: getsockopt"
+}

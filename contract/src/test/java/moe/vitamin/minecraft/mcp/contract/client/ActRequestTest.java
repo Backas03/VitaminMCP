@@ -125,6 +125,32 @@ class ActRequestTest {
         refused(() -> new ActStep.Press("key.jump", 0, null, null, null));
     }
 
+    @Test
+    void aProxyCommandIsTheOnlyStepOfItsRequest() {
+        ActStep command = new ActStep.ProxyCommand("server survival");
+        assertDoesNotThrow(() -> request(0, null, null, List.of(command)));
+        refused(() -> request(0, null, null, List.of(command, new ActStep.Wait(1))));
+        refused(() -> request(0, null, null, List.of(JUMP, command)));
+        refused(() -> request(0, null, null, List.of(command, command)));
+        refused(() -> request(0, 1280, 720, List.of(command)));
+        refused(() -> joining(command));
+    }
+
+    @Test
+    void aProxyCommandIsKeptWithoutItsSlash() {
+        assertEquals("server survival", new ActStep.ProxyCommand("/server survival").command());
+        assertEquals("server survival", new ActStep.ProxyCommand("server survival").command());
+        assertEquals("a".repeat(256), new ActStep.ProxyCommand("/" + "a".repeat(256)).command());
+        refused(() -> new ActStep.ProxyCommand("a".repeat(257)));
+        refused(() -> new ActStep.ProxyCommand("//server survival"));
+        refused(() -> new ActStep.ProxyCommand(""));
+        refused(() -> new ActStep.ProxyCommand("/"));
+        refused(() -> new ActStep.ProxyCommand("/ "));
+        refused(() -> new ActStep.ProxyCommand("server\nsurvival"));
+        refused(() -> new ActStep.ProxyCommand("server survival\u007f"));
+        assertThrows(NullPointerException.class, () -> new ActStep.ProxyCommand(null));
+    }
+
     private static ActRequest request(int holdMillis, Integer width, Integer height, List<ActStep> steps) {
         return new ActRequest(HOLDER, holdMillis, 3, false, width, height, steps);
     }

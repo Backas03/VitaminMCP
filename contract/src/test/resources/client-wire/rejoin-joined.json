@@ -1,0 +1,13 @@
+{
+  "joined": true,
+  "waitedMillis": 3120,
+  "phase": "play",
+  "visit": 5,
+  "server": {
+    "typed": "localhost:25577",
+    "connected": "127.0.0.1:25577",
+    "allowed": true
+  },
+  "screen": null,
+  "reason": null
+}

@@ -48,6 +48,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
@@ -96,7 +98,8 @@ public final class ClientLink implements AutoCloseable {
         @JsonSubTypes.Type(value = ActStep.Widget.class, name = ActStep.Widget.TYPE),
         @JsonSubTypes.Type(value = ActStep.Look.class, name = ActStep.Look.TYPE),
         @JsonSubTypes.Type(value = ActStep.LookBlock.class, name = ActStep.LookBlock.TYPE),
-        @JsonSubTypes.Type(value = ActStep.LookEntity.class, name = ActStep.LookEntity.TYPE)})
+        @JsonSubTypes.Type(value = ActStep.LookEntity.class, name = ActStep.LookEntity.TYPE),
+        @JsonSubTypes.Type(value = ActStep.ProxyCommand.class, name = ActStep.ProxyCommand.TYPE)})
     interface NamedStep {
     }
 
@@ -243,20 +246,36 @@ public final class ClientLink implements AutoCloseable {
         if (request.joining()) {
             requireFeature(client, ClientHello.FEATURE_ACT_JOINING);
         }
+        if (request.steps().stream().anyMatch(ActStep.ProxyCommand.class::isInstance)) {
+            requireFeature(client, ClientHello.FEATURE_PROXY_COMMAND);
+        }
         String json = json(request);
         if (json.getBytes(StandardCharsets.UTF_8).length > ClientWire.MAX_REQUEST_BYTES) {
             throw new ClientException(ClientError.BAD_REQUEST.wire(), "The steps are over "
                     + ClientWire.MAX_REQUEST_BYTES / 1024 + " KiB together. Split them over "
                     + "several calls.");
         }
-        CompletableFuture<ActResult> answer = http.sendAsync(
-                        posting(client, ClientWire.ACT, json, ACT_TIMEOUT), info -> new Capped(
+        return controlling(client, ClientWire.ACT, json, ACT_TIMEOUT, stopped, ActResult.class);
+    }
+
+    public RejoinReply rejoin(
+            Client client, RejoinRequest request, CompletableFuture<Void> stopped) {
+        requireFeature(client, ClientHello.FEATURE_REJOIN);
+        return controlling(client, ClientWire.REJOIN, json(request),
+                Duration.ofMillis(request.timeoutMillis()).plus(ANSWER_MARGIN), stopped,
+                RejoinReply.class);
+    }
+
+    private <T> T controlling(Client client, String path, String json, Duration within,
+            CompletableFuture<Void> stopped, Class<T> type) {
+        CompletableFuture<T> answer = http.sendAsync(
+                        posting(client, path, json, within), info -> new Capped(
                                 ClientWire.MAX_RESPONSE_BYTES, ClientError.TOO_LARGE,
                                 NEVER_THAT_BIG))
-                .thenApply(response -> read(response, ActResult.class));
+                .thenApply(response -> read(response, type));
         stopped.thenRun(() -> answer.completeExceptionally(new ClientException(
                 ClientError.CANCELLED.wire(), "The controls were given back.")));
-        return await(answer, ACT_TIMEOUT);
+        return await(answer, within);
     }
 
     public CompletableFuture<Void> release(ClientHandshake client, ActRelease release) {

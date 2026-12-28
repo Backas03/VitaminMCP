@@ -2,11 +2,15 @@ package moe.vitamin.minecraft.mcp.client.control;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonSerializationContext;
+import com.google.gson.JsonSerializer;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Type;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
+import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,7 +43,10 @@ public final class ControlServer {
     private static final String ACT = "POST " + ClientWire.ACT;
     private static final String HELLO = "GET " + ClientWire.HELLO;
     private static final String RELEASE = "DELETE " + ClientWire.ACT;
-    private static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
+    private static final Gson EVERY_FIELD = new GsonBuilder().serializeNulls().create();
+    static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping()
+            .registerTypeAdapter(ClientState.class, (JsonSerializer<ClientState>) ControlServer::windowOnlyWhenKnown)
+            .create();
 
     private final String token;
     private final boolean harness;
@@ -225,6 +233,14 @@ public final class ControlServer {
             }
             return new String(bytes, StandardCharsets.UTF_8);
         }
+    }
+
+    private static JsonElement windowOnlyWhenKnown(ClientState state, Type type, JsonSerializationContext context) {
+        JsonObject json = EVERY_FIELD.toJsonTree(state).getAsJsonObject();
+        if (state.window() == null) {
+            json.remove("window");
+        }
+        return json;
     }
 
     private static byte[] encoded(Object answer) {

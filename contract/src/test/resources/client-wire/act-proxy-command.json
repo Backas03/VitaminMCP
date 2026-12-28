@@ -1,0 +1,19 @@
+{
+  "ticks": 1,
+  "phase": "play",
+  "visit": 3,
+  "synced": true,
+  "syncSkipped": null,
+  "screen": null,
+  "results": [
+    {
+      "type": "proxy_command",
+      "at": null,
+      "screen": null,
+      "yaw": null,
+      "pitch": null,
+      "verified": null
+    }
+  ],
+  "shortcuts": []
+}

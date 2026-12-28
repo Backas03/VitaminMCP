@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -22,6 +21,7 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
+import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
 import moe.vitamin.minecraft.mcp.contract.client.WaitReply;
@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Test;
 class WireFixturesTest {
 
     private static final Path FIXTURES = Path.of(System.getProperty("client.wire.fixtures"));
-    private static final Gson JSON = new GsonBuilder().serializeNulls().create();
+    private static final Gson JSON = ControlServer.JSON;
 
     @Test
     void everyFixtureSurvivesTheTripThroughItsRecord() throws IOException {
@@ -76,6 +76,9 @@ class WireFixturesTest {
         if (name.startsWith("act-") && name.endsWith("request.json")) {
             return withTypes(ActBody.request(written.toString()));
         }
+        if (name.equals("rejoin-request.json")) {
+            return JSON.toJsonTree(RejoinBody.parse(written.toString()));
+        }
         if (name.startsWith("screenshot-") && name.endsWith("request.json")) {
             return new Gson().toJsonTree(ScreenshotBody.parse(written.toString()));
         }
@@ -84,6 +87,7 @@ class WireFixturesTest {
                 : name.startsWith("diagnostics-") ? ClientDiagnostics.class
                 : name.startsWith("act-") ? ActResult.class
                 : name.startsWith("screenshot-") ? Screenshot.class
+                : name.startsWith("rejoin-") ? RejoinReply.class
                 : name.endsWith("request.json") ? WaitRequest.class : WaitReply.class;
         return JSON.toJsonTree(JSON.fromJson(written, type));
     }

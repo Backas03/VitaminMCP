@@ -16,7 +16,8 @@ public record ClientState(
         boolean terrainReady,
         Player player,
         Screen screen,
-        Hud hud) {
+        Hud hud,
+        Window window) {
 
     public static final int MOST_SLOTS = 200;
     public static final int MOST_TOOLTIP_LINES = 40;
@@ -79,5 +80,8 @@ public record ClientState(
     }
 
     public record Line(String text, String score) {
+    }
+
+    public record Window(int width, int height, int guiScale, int guiWidth, int guiHeight) {
     }
 }

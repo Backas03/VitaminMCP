@@ -1,0 +1,6 @@
+{
+  "error": "command_not_listed",
+  "message": "This command is not in proxy-commands. Only the person at the game may add it, in C:\\Users\\player\\.minecraft\\config\\vitaminmcp-client.properties. Listed: server survival.",
+  "ticks": 0,
+  "results": []
+}
