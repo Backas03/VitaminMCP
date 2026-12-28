@@ -298,10 +298,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     public void frameFinished() {
         boolean terrainReady = terrain.ready();
-        place = seen();
+        Place now = seen();
         if (harness || captures.waiting()) {
             state = observe(terrainReady);
-            captures.frameFinished(state, place);
+            captures.frameFinished(state, now);
         }
         String mark = input.held() ? IN_CONTROL : use.recent() ? RECENTLY_USED : null;
         if (!Objects.equals(mark, titleMark)) {
@@ -363,6 +363,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private Place seen() {
         Minecraft minecraft = Minecraft.getInstance();
         Place now = link.look();
+        place = now;
         rejoin.seen(now, ServerLink.kind(minecraft.screen), minecraft.level != null && minecraft.player != null,
                 link.trip());
         return now;

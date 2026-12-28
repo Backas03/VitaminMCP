@@ -213,8 +213,8 @@ public final class Rejoin {
     }
 
     private static Refusal leftByThePerson() {
-        return cancelled("The person at the game left the disconnect screen of that server or stopped joining, so only "
-                + "they join it again. Ask them.");
+        return cancelled("The disconnect screen of that server was left, or joining was stopped, so only the person at the "
+                + "game joins it again. Ask them.");
     }
 
     private static Refusal cancelled(String message) {
