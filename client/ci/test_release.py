@@ -402,6 +402,30 @@ class Workflows(unittest.TestCase):
         self.assertEqual(1, len(found), name)
         return found[0]
 
+    def test_every_check_but_capture_gets_the_mcp_server(self):
+        smoke = job(workflow("client.yml"), "smoke")
+        asking = [check for check in client_matrix.CHECKS if check != "capture"]
+        self.assertIn(f"        if: contains(fromJSON('{json.dumps(asking)}'), matrix.check)\n",
+                      self.step(smoke, "Fetch the MCP server and the agent plugin"))
+        self.assertIn(f"            {' | '.join(asking)})\n              jars=(\"-Pmcp.jar=",
+                      self.step(smoke, "Run the smoke test"))
+
+    def test_every_check_behind_a_proxy_gets_its_pinned_proxy(self):
+        smoke = job(workflow("client.yml"), "smoke")
+        run = self.step(smoke, "Run the smoke test")
+        for proxy, condition, asked, given in (
+                ("Velocity", "contains(fromJSON('[\"pairing\", \"proxy\"]'), matrix.check)",
+                 '[ "$CHECK" = "pairing" ] || [ "$CHECK" = "proxy" ]', "velocity.jar=$(path \"$PWD/velocity.jar"),
+                ("BungeeCord", "matrix.check == 'proxy-bungee'",
+                 '[ "$CHECK" = "proxy-bungee" ]', "bungee.jar=$(path \"$PWD/bungeecord.jar")):
+            with self.subTest(proxy):
+                download = self.step(smoke, f"Download the pinned {proxy} proxy")
+                self.assertIn(f"        if: {condition}\n", download)
+                self.assertRegex(download, rf"\n          {proxy.upper()}_SHA256: [0-9a-f]{{64}}\n")
+                self.assertIn("$CURL ", download)
+                self.assertIn(f'"${{{proxy.upper()}_SHA256}}  {proxy.lower()}.jar" | sha256sum -c -', download)
+                self.assertIn(f'if {asked}; then\n            jars+=("-P{given}', run)
+
     def test_every_version_without_a_cache_of_its_own_gets_the_shared_libraries(self):
         client = workflow("client.yml")
         without = [entry["mc"] for entry in client_matrix.mods(CI.parents[1]) if not entry["cache"]]

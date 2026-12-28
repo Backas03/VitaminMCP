@@ -62,7 +62,7 @@ class Matrix(unittest.TestCase):
             client_matrix.versions(self.root)
         self.assertEqual(1, client_matrix.main(self.root))
 
-    def test_runs_every_check_but_pairing_on_linux_for_every_folder(self):
+    def test_runs_every_check_without_a_proxy_on_linux_for_every_folder(self):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=True)
         for check in ("act", "capture", "control", "attach", "refusals", "diagnose"):
@@ -77,11 +77,24 @@ class Matrix(unittest.TestCase):
         self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "act", os="windows-2025")])
         self.assertEqual(["1.21.8"], [e["mc"] for e in jobs(entries, "act", os="macos-15-intel")])
 
-    def test_runs_pairing_on_linux_for_the_three_base_versions(self):
+    def test_runs_the_checks_behind_velocity_on_linux_for_the_three_base_versions(self):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=True)
-        self.assertEqual([("ubuntu-24.04", mc) for mc in ("1.21.1", "1.21.8", "26.1.2")],
-                         [(e["os"], e["mc"]) for e in jobs(entries, "pairing")])
+        for check in ("pairing", "proxy"):
+            self.assertEqual([("ubuntu-24.04", mc) for mc in ("1.21.1", "1.21.8", "26.1.2")],
+                             [(e["os"], e["mc"]) for e in jobs(entries, check)])
+
+    def test_runs_the_check_behind_bungeecord_on_linux_for_one_version(self):
+        tree(self.root, NINE)
+        for full in (True, False):
+            self.assertEqual([("ubuntu-24.04", "1.21.8")], [(e["os"], e["mc"]) for e in jobs(
+                client_matrix.smoke(self.root, full=full), "proxy-bungee")])
+
+    def test_the_release_waits_for_the_checks_behind_a_proxy(self):
+        tree(self.root, NINE)
+        self.assertEqual(["proxy 1.21.1 on ubuntu-24.04 (1)", "proxy 1.21.8 on ubuntu-24.04 (1)",
+                          "proxy-bungee 1.21.8 on ubuntu-24.04 (1)", "proxy 26.1.2 on ubuntu-24.04 (1)"],
+                         [name for name in client_matrix.expected_jobs(self.root) if name.startswith("proxy")])
 
     def test_runs_refusals_on_linux_only_and_diagnose_on_windows_for_one_version(self):
         tree(self.root, NINE)
@@ -94,7 +107,7 @@ class Matrix(unittest.TestCase):
         tree(self.root, NINE)
         entries = client_matrix.smoke(self.root, full=False)
         self.assertEqual({"1.21.1", "1.21.8", "26.1.2"}, {e["mc"] for e in entries})
-        for check in ("refusals", "pairing", "diagnose", "act"):
+        for check in ("refusals", "pairing", "proxy", "diagnose", "act"):
             self.assertEqual(["1.21.1", "1.21.8", "26.1.2"],
                              [e["mc"] for e in jobs(entries, check, os="ubuntu-24.04")])
 

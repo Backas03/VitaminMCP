@@ -7,7 +7,7 @@ from pathlib import Path
 BASE = ["1.21.1", "1.21.8", "26.1.2"]
 LINUX = "ubuntu-24.04"
 SYSTEMS = [LINUX, "windows-2025", "macos-15", "macos-15-intel"]
-CHECKS = ["capture", "control", "attach", "refusals", "pairing", "diagnose", "act"]
+CHECKS = ["capture", "control", "attach", "refusals", "pairing", "proxy", "proxy-bungee", "diagnose", "act"]
 LAUNCHES = ["launch", "launch-ends", "launch-person"]
 PICTURES = ["capture", "control", "attach"]
 OTHER_SYSTEMS_VERSIONS = ["1.21.8", "26.1.2"]
@@ -61,8 +61,10 @@ def runs(system, mc, check):
         return linux or mc == PRODUCT
     if check == "diagnose":
         return linux or (mc == PRODUCT and system.startswith("windows"))
-    if check == "pairing":
+    if check in ("pairing", "proxy"):
         return linux and mc in BASE
+    if check == "proxy-bungee":
+        return linux and mc == PRODUCT
     return linux
 
 
