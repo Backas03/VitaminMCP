@@ -285,7 +285,7 @@ the bot tools refuse with that reason, and `session_reset` tries the runner agai
 The client mod is one jar for each Minecraft version, and a jar loads on that version only. There is
 **no jar for 1.21, 1.21.2, 1.21.9, 1.21.10, 26.1 and 26.1.1**.
 
-<!-- client-versions: begin. Filled in for release 4.1.0. -->
+<!-- client-versions: begin. Filled in for release 4.2.0. -->
 
 | Minecraft version | Linux | Windows | macOS |
 |---|:---:|:---:|:---:|
@@ -299,11 +299,13 @@ The client mod is one jar for each Minecraft version, and a jar loads on that ve
 | 1.21.11 | 🟢 | | |
 | 26.1.2 | 🟢 | 🟢 | 🟢 |
 
-🟢 the checks passed in a real game with the mod of release 4.1.0. An empty cell means the jar is
+🟢 the checks passed in a real game with the mod of release 4.2.0. An empty cell means the jar is
 published but was not checked there. Which checks ran is in
-[the issue for 4.1.0](https://github.com/Backas03/VitaminMCP/issues/10). Linux runs the
+[the runs on `master`](https://github.com/Backas03/VitaminMCP/actions/workflows/client.yml?query=branch%3Amaster),
+in the run on the commit of this release. Linux runs the
 most checks. On Windows and macOS, `client_act` ran with 1.21.8 only, and on macOS only its basic
-steps. The start of a game with `client_launch` was checked with a stand-in for MultiMC: with every version
+steps and the click on a resource pack prompt while joining. The glow and pictures at other resolutions ran
+in every 🟢 cell. The start of a game with `client_launch` was checked with a stand-in for MultiMC: with every version
 on Linux, with 1.21.8 on Windows, and with 1.21.8 and 26.1.2 on macOS.
 
 <!-- client-versions: end -->
@@ -331,7 +333,7 @@ Any other version is refused with `version_not_supported`. 1.21.x needs Java 21,
 | Linux | yes, with Qt 5 installed | yes | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
 | macOS (Apple silicon) | yes | no, quit MultiMC first | not checked yet | 5.0.4344 | 1.21.8, 26.1.2 |
 
-MultiMC had no account in these checks, and asked for one when it started the instance. The game itself was
+These checks ran with release 4.1.0. MultiMC had no account in them, and asked for one when it started the instance. The game itself was
 checked on every system with a stand-in for MultiMC. **Still open on every system: a game that a real
 MultiMC starts with a signed-in account.**
 
