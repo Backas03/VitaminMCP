@@ -306,6 +306,33 @@ class ListedCommandTest {
 
         assertTrue(said.startsWith("not_paired: the command was sent, ")
                 && said.contains("phase=configuration"), said);
+
+        AtomicInteger hellos = new AtomicInteger();
+        mod.hello.put("phase", "play");
+        mod.during = path -> {
+            if (ClientWire.ACT.equals(path)) {
+                hellos.set(1);
+            } else if (ClientWire.HELLO.equals(path) && hellos.get() > 0) {
+                mod.hello.put("phase",
+                        hellos.getAndIncrement() % 2 == 1 ? "play" : "configuration");
+            }
+        };
+        String between = standIns.refusal(SWITCH);
+        assertTrue(between.startsWith("not_paired: the command was sent, "), between);
+        assertTrue(hellos.get() > 4, hellos.toString());
+    }
+
+    @Test
+    void aGameWithAnOlderModIsNotAskedBecauseAnotherOneHasANewerMod() throws IOException {
+        StandInMod old = standIns.mod(StandInMod.SECOND);
+        ((ObjectNode) mod.hello.path("server")).put("connected", "127.0.0.1:25599");
+
+        String said = standIns.refusal(SWITCH);
+
+        assertTrue(said.startsWith("not_paired: None of the running clients is known to play on "
+                + "an open session, so none was touched."), said);
+        assertEquals(List.of(), StandIns.acts(mod));
+        assertEquals(List.of(), StandIns.acts(old));
     }
 
     @Test
@@ -323,13 +350,16 @@ class ListedCommandTest {
     @Test
     void aCancelledCallStopsWaitingForTheArrival() {
         Call call = new Call();
+        AtomicInteger hellos = new AtomicInteger();
         mod.during = path -> {
             if (ClientWire.HELLO.equals(path) && !StandIns.acts(mod).isEmpty()) {
+                hellos.incrementAndGet();
                 call.cancel();
             }
         };
         String said = assertThrows(IllegalStateException.class,
                 () -> standIns.act(SWITCH, null, null, call)).getMessage();
         assertTrue(said.startsWith("not_paired: the command was sent"), said);
+        assertEquals(2, hellos.get());
     }
 }
