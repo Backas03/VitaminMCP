@@ -400,7 +400,7 @@ seconds after the last request. The glow is never in the pictures the agent gets
 off, and a recording or stream of the window shows it.
 
 The agent can also take a picture at another resolution. Your window keeps its size but stands still
-while that picture is drawn, usually for a moment and for up to 5 seconds if the screen keeps changing,
+while that picture is drawn, usually for a moment and for about 5 seconds at most,
 and your clicks in an open window do nothing until it is over.
 
 **The pause menu no longer opens by itself when you switch to another window**, for as long as the game

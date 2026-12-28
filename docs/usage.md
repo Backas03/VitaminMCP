@@ -800,7 +800,7 @@ The answer carries the image, at most 1280 pixels on its long side, and these fi
 
 | Field | Meaning |
 |---|---|
-| `settled` | `true` when the screen had stopped changing: resources loaded, terrain drawn. `false` when `timeoutMillis` ran out first or, at another resolution, when the screen was still changing after 5 seconds |
+| `settled` | `true` when the screen had stopped changing: resources loaded, terrain drawn. `false` when `timeoutMillis` ran out first or, at another resolution, when the screen was still changing after 5 seconds, or the computer draws too slowly to tell |
 | `waitingFor` | what was still going on: `server`, `resource_reload`, `terrain`, `frames` |
 | `synced` | the game had handled everything the server sent before the call. If `false`, `syncSkipped` says why |
 | `phase` | `play`, `configuration`, `connecting`, `disconnected` |
