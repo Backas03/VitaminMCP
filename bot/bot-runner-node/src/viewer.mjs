@@ -8,25 +8,42 @@ const viewers = new Map();
 
 /** Starts or reuses one localhost viewer for a bot. */
 export async function view(bot, name, what = 'world', mode = 'third_person', version) {
+  const selectedWhat = String(what || 'world').trim().toLowerCase();
+  if (selectedWhat !== 'world' && selectedWhat !== 'inventory') {
+    throw new Error(`Unknown view '${what}'. Use world or inventory.`);
+  }
+  const selectedMode = String(mode || 'third_person').trim().toLowerCase();
+  if (selectedWhat === 'world' && selectedMode !== 'first_person' && selectedMode !== 'third_person') {
+    throw new Error(`Unknown view mode '${mode}'. Use first_person or third_person.`);
+  }
+
   const existing = viewers.get(bot);
-  if (existing) {
+  if (
+    existing
+    && existing.what === selectedWhat
+    && (selectedWhat === 'inventory' || existing.mode === selectedMode)
+  ) {
     return existing.url;
+  }
+  if (existing) {
+    stopView(bot);
   }
 
   const port = await freePort();
-  const selectedWhat = String(what || 'world').trim().toLowerCase();
-  const selectedMode = String(mode || 'third_person').trim().toLowerCase();
   let close;
 
   if (selectedWhat === 'world') {
     close = await startWorldViewer(bot, port, selectedMode, version);
-  } else if (selectedWhat === 'inventory') {
-    close = await startInventoryViewer(bot, name, port);
   } else {
-    throw new Error(`Unknown view '${what}'. Use world or inventory.`);
+    close = await startInventoryViewer(bot, name, port);
   }
 
-  const entry = { url: `http://127.0.0.1:${port}/`, close };
+  const entry = {
+    url: `http://127.0.0.1:${port}/`,
+    what: selectedWhat,
+    mode: selectedMode,
+    close,
+  };
   viewers.set(bot, entry);
   return entry.url;
 }
@@ -193,7 +210,10 @@ async function startInventoryViewer(bot, name, port) {
   });
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
-  return () => server.close();
+  return () => {
+    server.closeAllConnections?.();
+    server.close();
+  };
 }
 
 function freePort() {
@@ -212,5 +232,6 @@ const INVENTORY_PAGE = `<!doctype html>
 <style>body{font:16px system-ui;background:#202124;color:#eee;margin:2rem}table{border-collapse:collapse}td,th{border:1px solid #555;padding:.45rem}.empty{opacity:.45}</style>
 <h1>VitaminMCP inventory</h1><p id="title"></p><table><thead><tr><th>Slot</th><th>Item</th><th>Amount</th><th>Name</th><th>Lore</th></tr></thead><tbody id="items"></tbody></table>
 <script>
-async function refresh(){const v=await fetch('/state').then(r=>r.json());document.querySelector('#title').textContent=v.menu?v.menu.title:'No menu open';document.querySelector('#items').innerHTML=v.items.map(i=>'<tr><td>'+i.slot+'</td><td>'+i.itemId+'</td><td>'+i.amount+'</td><td>'+i.name+'</td><td>'+i.lore+'</td></tr>').join('')||'<tr class="empty"><td colspan="5">No items received</td></tr>'} refresh();setInterval(refresh,500)
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function refresh(){const v=await fetch('/state').then(r=>r.json());document.querySelector('#title').textContent=v.menu?v.menu.title:'No menu open';document.querySelector('#items').innerHTML=v.items.map(i=>'<tr><td>'+esc(i.slot)+'</td><td>'+esc(i.itemId)+'</td><td>'+esc(i.amount)+'</td><td>'+esc(i.name)+'</td><td>'+esc(i.lore)+'</td></tr>').join('')||'<tr class="empty"><td colspan="5">No items received</td></tr>'} refresh();setInterval(refresh,500)
 </script>`;
