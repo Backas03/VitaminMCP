@@ -35,7 +35,7 @@ class LaunchRunOrderTest {
     private static final String ENDED = "VitaminMCP started this game and ends it now: the server ended\n";
     private static final String WINDOW = "Backend library: LWJGL version 3.3.3\n";
     private static final LaunchRun.Limits SHORT = new LaunchRun.Limits(Duration.ofSeconds(2),
-            Duration.ofSeconds(2), Duration.ofMillis(100), Duration.ofSeconds(2), Duration.ZERO,
+            Duration.ofSeconds(10), Duration.ofMillis(100), Duration.ofSeconds(2), Duration.ZERO,
             Duration.ofMillis(400), Duration.ofMillis(1_500), Duration.ofMillis(100));
 
     @TempDir

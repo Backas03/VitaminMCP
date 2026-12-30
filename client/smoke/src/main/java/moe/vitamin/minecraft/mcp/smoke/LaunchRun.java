@@ -515,12 +515,13 @@ final class LaunchRun {
     private long millisToTheLastGame(long from, AtomicBoolean serverEnded) {
         AtomicReference<Long> none = new AtomicReference<>();
         return Await.until("every game to be gone", limits.ends(), () -> {
+            boolean last = serverEnded.get();
             if (standIn.games().stream().anyMatch(this::alive)) {
                 none.set(null);
                 return null;
             }
             none.compareAndSet(null, millisSince(from));
-            return serverEnded.get() ? none.get() : null;
+            return last ? none.get() : null;
         });
     }
 
