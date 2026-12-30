@@ -22,6 +22,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import java.util.function.Supplier;
@@ -52,9 +54,10 @@ final class LaunchRun {
     }
 
     record Limits(Duration ready, Duration ends, Duration absent, Duration answers, Duration survives, Duration gone,
-            Duration held) {
+            Duration closes, Duration held) {
         static final Limits USUAL = new Limits(Duration.ofMinutes(10), Duration.ofSeconds(60), Duration.ofSeconds(10),
-                Duration.ofSeconds(90), Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(1));
+                Duration.ofSeconds(90), Duration.ofSeconds(30), Duration.ofSeconds(10), Duration.ofSeconds(25),
+                Duration.ofSeconds(1));
     }
 
     record Servers(Supplier<Mcp> jar, Supplier<Mcp> packaged, Supplier<Mcp> withoutDisplay) {
@@ -490,26 +493,42 @@ final class LaunchRun {
 
     void endAndTime(Mcp mcp, boolean killed) {
         long from = System.nanoTime();
-        CompletableFuture<Long> gone = CompletableFuture.supplyAsync(() -> {
-            Await.until("every game to be gone", limits.ends(),
-                    () -> standIn.games().stream().noneMatch(this::alive) ? true : null);
-            return millisSince(from);
-        }, watch -> Thread.ofPlatform().daemon().name("smoke-game-end").start(watch));
-        end(mcp, killed);
-        longestEndMillis = Math.max(longestEndMillis, millisSince(from));
+        AtomicBoolean serverEnded = new AtomicBoolean();
+        CompletableFuture<Long> gone = CompletableFuture.supplyAsync(() -> millisToTheLastGame(from, serverEnded),
+                watch -> Thread.ofPlatform().daemon().name("smoke-game-end").start(watch));
+        try {
+            end(mcp, killed);
+        } finally {
+            serverEnded.set(true);
+        }
+        long closed = millisSince(from);
+        longestEndMillis = Math.max(longestEndMillis, closed);
         checks.note("longestSecondsToEndTheServer", longestEndMillis / 1000.0);
         long millis = goneAfter(gone);
         longestGoneMillis = Math.max(longestGoneMillis, millis);
         checks.note("longestSecondsFromTheEndToTheGameGone", longestGoneMillis / 1000.0);
         require(millis <= limits.gone().toMillis(),
                 "the game was gone only " + millis + " ms after the MCP server was ended");
+        require(closed <= limits.closes().toMillis(), "the MCP server took " + closed + " ms to end");
+    }
+
+    private long millisToTheLastGame(long from, AtomicBoolean serverEnded) {
+        AtomicReference<Long> none = new AtomicReference<>();
+        return Await.until("every game to be gone", limits.ends(), () -> {
+            if (standIn.games().stream().anyMatch(this::alive)) {
+                none.set(null);
+                return null;
+            }
+            none.compareAndSet(null, millisSince(from));
+            return serverEnded.get() ? none.get() : null;
+        });
     }
 
     private static long goneAfter(CompletableFuture<Long> gone) {
         try {
             return gone.join();
         } catch (CompletionException e) {
-            if (e.getCause() instanceof SmokeException failed) {
+            if (e.getCause() instanceof RuntimeException failed) {
                 throw failed;
             }
             throw e;

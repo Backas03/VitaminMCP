@@ -25,7 +25,7 @@ class LaunchRunTest {
     private static final String PLAYER = "MarkerClient";
     private static final LaunchRun.Limits SHORT = new LaunchRun.Limits(Duration.ofSeconds(2),
             Duration.ofMillis(300), Duration.ofMillis(200), Duration.ofMillis(300), Duration.ZERO,
-            Duration.ofSeconds(1), Duration.ofMillis(100));
+            Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofMillis(100));
 
     @TempDir
     Path folder;

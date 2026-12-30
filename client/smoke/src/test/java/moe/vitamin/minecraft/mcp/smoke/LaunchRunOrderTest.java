@@ -1,6 +1,7 @@
 package moe.vitamin.minecraft.mcp.smoke;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -35,7 +36,7 @@ class LaunchRunOrderTest {
     private static final String WINDOW = "Backend library: LWJGL version 3.3.3\n";
     private static final LaunchRun.Limits SHORT = new LaunchRun.Limits(Duration.ofSeconds(2),
             Duration.ofSeconds(2), Duration.ofMillis(100), Duration.ofSeconds(2), Duration.ZERO,
-            Duration.ofMillis(400), Duration.ofMillis(100));
+            Duration.ofMillis(400), Duration.ofMillis(1_500), Duration.ofMillis(100));
 
     @TempDir
     Path folder;
@@ -53,6 +54,8 @@ class LaunchRunOrderTest {
     private boolean stalls;
     private long lingerMillis;
     private long closingMillis;
+    private Runnable whileClosing = () -> {
+    };
     private Path log;
 
     @BeforeEach
@@ -295,6 +298,7 @@ class LaunchRunOrderTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            whileClosing.run();
         }
     }
 
@@ -568,5 +572,29 @@ class LaunchRunOrderTest {
         Map<String, Object> notes = run.checks().notes();
         assertTrue((double) notes.get("longestSecondsFromTheEndToTheGameGone") < 0.4, notes.toString());
         assertTrue((double) notes.get("longestSecondsToEndTheServer") >= 0.6, notes.toString());
+    }
+
+    @Test
+    void failsAServerThatTakesLongerThanTheLimitToEnd() {
+        closingMillis = 1_700;
+        LaunchRun run = run();
+        Mcp server = server(true);
+
+        SmokeException failed = assertThrows(SmokeException.class, () -> run.endAndTime(server, false));
+
+        assertTrue(failed.getMessage().startsWith("the MCP server took "), failed.getMessage());
+    }
+
+    @Test
+    void timesAGameThatStartsWhileTheServerEnds() {
+        closingMillis = 200;
+        lingerMillis = 700;
+        whileClosing = () -> endByTheMod(startGame());
+        LaunchRun run = run();
+        Mcp server = server(true);
+
+        SmokeException failed = assertThrows(SmokeException.class, () -> run.endAndTime(server, false));
+
+        assertTrue(failed.getMessage().startsWith("the game was gone only "), failed.getMessage());
     }
 }
