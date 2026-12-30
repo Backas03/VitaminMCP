@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -80,6 +82,7 @@ final class LaunchRun {
     Consumer<List<String>> byHandUntilItEnds = more -> waitFor(byHand(more.toArray(String[]::new)));
     Checks.Body personsGame = this::survives;
     private long longestGoneMillis;
+    private long longestEndMillis;
 
     LaunchRun(Spec spec, Servers servers, StandInData standIn, Site site, Path home, Path out,
             Hands hands, boolean raised, Path minecraft, Limits limits) {
@@ -487,14 +490,34 @@ final class LaunchRun {
 
     void endAndTime(Mcp mcp, boolean killed) {
         long from = System.nanoTime();
+        CompletableFuture<Long> gone = CompletableFuture.supplyAsync(() -> {
+            Await.until("every game to be gone", limits.ends(),
+                    () -> standIn.games().stream().noneMatch(this::alive) ? true : null);
+            return millisSince(from);
+        }, watch -> Thread.ofPlatform().daemon().name("smoke-game-end").start(watch));
         end(mcp, killed);
-        Await.until("every game to be gone", limits.ends(),
-                () -> standIn.games().stream().noneMatch(this::alive) ? true : null);
-        long millis = Duration.ofNanos(System.nanoTime() - from).toMillis();
+        longestEndMillis = Math.max(longestEndMillis, millisSince(from));
+        checks.note("longestSecondsToEndTheServer", longestEndMillis / 1000.0);
+        long millis = goneAfter(gone);
         longestGoneMillis = Math.max(longestGoneMillis, millis);
         checks.note("longestSecondsFromTheEndToTheGameGone", longestGoneMillis / 1000.0);
         require(millis <= limits.gone().toMillis(),
                 "the game was gone only " + millis + " ms after the MCP server was ended");
+    }
+
+    private static long goneAfter(CompletableFuture<Long> gone) {
+        try {
+            return gone.join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof SmokeException failed) {
+                throw failed;
+            }
+            throw e;
+        }
+    }
+
+    private static long millisSince(long from) {
+        return Duration.ofNanos(System.nanoTime() - from).toMillis();
     }
 
     private void awaitAbsent() {

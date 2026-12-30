@@ -52,6 +52,7 @@ class LaunchRunOrderTest {
     private boolean unconfirmed;
     private boolean stalls;
     private long lingerMillis;
+    private long closingMillis;
     private Path log;
 
     @BeforeEach
@@ -70,7 +71,7 @@ class LaunchRunOrderTest {
         }
     }
 
-    private long startGame() {
+    private synchronized long startGame() {
         long pid = nextPid++;
         alive.add(pid);
         write(folder.resolve("stand-in.games"), "started " + pid + "\n");
@@ -81,7 +82,7 @@ class LaunchRunOrderTest {
         write(folder.resolve("stand-in.games"), "ended " + pid + " 0\n");
     }
 
-    private void endByTheMod(long pid) {
+    private synchronized void endByTheMod(long pid) {
         if (alive.contains(pid)) {
             write(log, ENDED);
             if (!bot) {
@@ -92,14 +93,14 @@ class LaunchRunOrderTest {
         }
     }
 
-    private boolean running(long pid) {
+    private synchronized boolean running(long pid) {
         if (endsAt.containsKey(pid) && System.nanoTime() - endsAt.get(pid) >= 0 && alive.remove(pid)) {
             record(pid);
         }
         return alive.contains(pid);
     }
 
-    private void kill(long pid) {
+    private synchronized void kill(long pid) {
         if (alive.remove(pid)) {
             record(pid);
             online.remove(PLAYER);
@@ -288,6 +289,11 @@ class LaunchRunOrderTest {
                 endByTheMod(late);
             } else {
                 endByTheMod(game);
+            }
+            try {
+                Thread.sleep(closingMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
     }
@@ -549,5 +555,18 @@ class LaunchRunOrderTest {
 
         assertTrue(run.checks().failed().contains("serverIsClosedWhileTheGameIsPlayed"),
                 run.checks().results().toString());
+    }
+
+    @Test
+    void doesNotCountTheTimeTheServerTakesToCloseAsTimeOfTheGame() {
+        closingMillis = 600;
+        LaunchRun run = run();
+
+        run.ends();
+
+        assertEquals(List.of(), run.checks().failed(), run.checks().results().toString());
+        Map<String, Object> notes = run.checks().notes();
+        assertTrue((double) notes.get("longestSecondsFromTheEndToTheGameGone") < 0.4, notes.toString());
+        assertTrue((double) notes.get("longestSecondsToEndTheServer") >= 0.6, notes.toString());
     }
 }
