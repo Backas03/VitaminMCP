@@ -28,7 +28,7 @@ final class Ffmpeg {
     static final String SETTING = "VITAMINMCP_FFMPEG";
 
     private static final String NOT_FOUND = "No ffmpeg with libx264 was found, so the video is "
-            + Videos.A_GIF + ". With ffmpeg installed and this MCP server restarted it is an MP4.";
+            + Videos.A_GIF + ". With ffmpeg installed and the MCP client restarted it is an MP4.";
     private static final List<String> HOMEBREW = List.of("/opt/homebrew/bin", "/usr/local/bin");
     private static final Pattern LIBX264 = Pattern.compile("(?m)^\\s*V\\S*\\s+libx264\\s");
     private static final Duration CHECK_LIMIT = Duration.ofSeconds(5);
@@ -72,7 +72,7 @@ final class Ffmpeg {
             String problem = named == null ? "is not an absolute path" : whyNot(named);
             return problem == null ? works(named) : new Found(null, SETTING + "="
                     + ClientReport.printable(set, MAX_SAID_CHARS) + " " + problem + ", so the "
-                    + "video is " + Videos.A_GIF + ". With that corrected and this MCP server "
+                    + "video is " + Videos.A_GIF + ". With that corrected and the MCP client "
                     + "restarted it is an MP4.");
         }
         for (Path program : installed()) {

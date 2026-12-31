@@ -74,7 +74,7 @@ class FfmpegTest {
 
         environment.put(Ffmpeg.SETTING, named.toString());
         assertNote("VITAMINMCP_FFMPEG=" + named + " has no libx264, so the video is a GIF with fewer pixels and only 10 pictures a second. "
-                + "With that corrected and this MCP server restarted it is an MP4.");
+                + "With that corrected and the MCP client restarted it is an MP4.");
         environment.put(Ffmpeg.SETTING, "ffmpeg");
         assertNote("VITAMINMCP_FFMPEG=ffmpeg is not an absolute path, so ");
         environment.put(Ffmpeg.SETTING, temp.resolve("gone").toString());
@@ -202,7 +202,7 @@ class FfmpegTest {
 
     private void assertNotFound() {
         assertNote("No ffmpeg with libx264 was found, so the video is a GIF with fewer pixels and only 10 pictures a second. "
-                + "With ffmpeg installed and this MCP server restarted it is an MP4.");
+                + "With ffmpeg installed and the MCP client restarted it is an MP4.");
     }
 
     private void assertNote(String starts) {

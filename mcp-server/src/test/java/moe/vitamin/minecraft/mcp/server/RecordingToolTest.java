@@ -38,7 +38,7 @@ class RecordingToolTest {
     private static final String FRAMES = "GET /v1/record/frames" + ITS_ID;
     private static final String ENDS = "DELETE /v1/record" + ITS_ID;
     private static final String NO_FFMPEG = "No ffmpeg with libx264 was found, so the video is a "
-            + "GIF with fewer pixels and only 10 pictures a second. With ffmpeg installed and this MCP server restarted it is an MP4.";
+            + "GIF with fewer pixels and only 10 pictures a second. With ffmpeg installed and the MCP client restarted it is an MP4.";
 
     private static final String LEFT = "The recording ended when the game left the server, or when "
             + "the person took the server off allowed-servers.";
