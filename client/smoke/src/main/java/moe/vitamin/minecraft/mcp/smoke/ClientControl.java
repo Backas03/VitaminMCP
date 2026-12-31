@@ -134,7 +134,7 @@ final class ClientControl implements AutoCloseable {
         Await.until("the game to draw its next frame", NEXT_FRAME, () -> frame() > drawnBefore ? true : null);
     }
 
-    private long frame() {
+    long frame() {
         return ((Number) state().get("frame")).longValue();
     }
 
@@ -151,6 +151,23 @@ final class ClientControl implements AutoCloseable {
         send("DELETE", "/v1/act", Json.write(Map.of("holder", holder)));
     }
 
+    Map<String, Object> record() {
+        return send("POST", "/v1/record", "");
+    }
+
+    Map<String, Object> stopRecording() {
+        return send("DELETE", "/v1/record", "");
+    }
+
+    byte[] recorded(String id) {
+        HttpResponse<byte[]> response = exchange("GET", "/v1/record/frames?recording=" + id, "", null, Map.of(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() != 200) {
+            throw new SmokeException("the frames were refused with HTTP " + response.statusCode());
+        }
+        return response.body();
+    }
+
     void quit() {
         send("POST", "/harness/quit", "");
     }
@@ -160,14 +177,20 @@ final class ClientControl implements AutoCloseable {
     }
 
     Response probe(String method, String path, String body, String bearer, Map<String, String> headers) {
+        HttpResponse<String> response = exchange(
+                method, path, body, bearer, headers, HttpResponse.BodyHandlers.ofString());
+        return new Response(response.statusCode(), response.body());
+    }
+
+    private <T> HttpResponse<T> exchange(String method, String path, String body, String bearer,
+            Map<String, String> headers, HttpResponse.BodyHandler<T> reader) {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + path))
                 .header("Authorization", "Bearer " + (bearer == null ? token : bearer))
                 .timeout(Duration.ofSeconds(90))
                 .method(method, HttpRequest.BodyPublishers.ofString(body));
         headers.forEach(request::header);
         try {
-            HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
-            return new Response(response.statusCode(), response.body());
+            return http.send(request.build(), reader);
         } catch (IOException e) {
             throw new SmokeException("client " + method + " " + path + " failed: " + e);
         } catch (InterruptedException e) {

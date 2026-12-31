@@ -24,6 +24,7 @@ final class SmokeMain {
             Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofMinutes(3));
     private static final Duration PATIENCE = Duration.ofSeconds(8);
     private static final Duration BORDER_FADES = Duration.ofSeconds(40);
+    private static final Duration RECORDED_FOR = Duration.ofSeconds(4);
     private static final Duration LISTED_WITHIN = Duration.ofSeconds(60);
     private static final Duration ANSWERS = Duration.ofMinutes(1);
     private static final Duration ACT_ANSWERS = Duration.ofSeconds(20);
@@ -165,6 +166,9 @@ final class SmokeMain {
                     settings.out().resolve("extra"), PATIENCE, BORDER_FADES);
             run.report().put("control", checks.report());
             run.report().put("window", window.report());
+            RecordRun record = new RecordRun(spec, new DirectCamera(spec, transport, client.control()),
+                    client.control(), settings.out().resolve("extra"), RECORDED_FOR);
+            run.report().put("record", record.report());
             int exit = judged(settings, run.run(settings.shots(), new SmokeRun.Stage() {
                 @Override
                 public void beforeCaptures() {
@@ -174,10 +178,11 @@ final class SmokeMain {
                 @Override
                 public void afterCaptures() {
                     window.afterCaptures();
+                    record.afterCaptures();
                     checks.afterCaptures();
                 }
             }));
-            return exit == 0 && !(checks.passed() && window.passed()) ? 1 : exit;
+            return exit == 0 && !(checks.passed() && window.passed() && record.passed()) ? 1 : exit;
         }
     }
 

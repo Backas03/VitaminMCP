@@ -356,7 +356,7 @@ final class WindowRun implements SmokeRun.Stage {
         return difference(image, plain, margin, SAME_CHANNEL);
     }
 
-    private static String difference(BufferedImage image, BufferedImage plain, int margin, int limit) {
+    static String difference(BufferedImage image, BufferedImage plain, int margin, int limit) {
         if (image.getWidth() != plain.getWidth() || image.getHeight() != plain.getHeight()) {
             return " is " + image.getWidth() + "x" + image.getHeight();
         }
