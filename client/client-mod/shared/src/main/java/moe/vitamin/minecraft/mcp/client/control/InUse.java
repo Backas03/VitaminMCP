@@ -39,8 +39,11 @@ public final class InUse {
         last = null;
     }
 
-    public synchronized float glow(boolean controlled, boolean allowed) {
+    public synchronized float glow(boolean controlled, boolean recorded, boolean allowed) {
         long now = nanos.getAsLong();
+        if (recorded) {
+            last = now;
+        }
         if (controlled) {
             last = now;
             double turn = 2 * Math.PI * Math.floorMod(now, PULSE) / PULSE;

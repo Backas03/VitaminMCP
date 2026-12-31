@@ -6,11 +6,8 @@ import moe.vitamin.minecraft.mcp.client.control.WindowPicture;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
-import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
@@ -24,8 +21,6 @@ public final class Border {
     private static final int RGB = 3;
     private static final int[] SWITCHES = {GL11.GL_BLEND, GL11.GL_DEPTH_TEST, GL11.GL_CULL_FACE,
             GL11.GL_SCISSOR_TEST, GL11.GL_STENCIL_TEST, GL11.GL_COLOR_LOGIC_OP};
-    private static final int[] PACKING = {GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH, GL11.GL_PACK_SKIP_ROWS,
-            GL11.GL_PACK_SKIP_PIXELS, GL12.GL_PACK_IMAGE_HEIGHT, GL12.GL_PACK_SKIP_IMAGES};
     private static final String VERTEX = """
             #version 150
             void main() {
@@ -138,18 +133,10 @@ public final class Border {
         int[] height = new int[1];
         GLFW.glfwGetFramebufferSize(GLFW.glfwGetCurrentContext(), width, height);
         int framebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int buffer = GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
-        int[] packing = new int[PACKING.length];
-        for (int i = 0; i < PACKING.length; i++) {
-            packing[i] = GL11.glGetInteger(PACKING[i]);
-        }
         ByteBuffer pixels = MemoryUtil.memAlloc(width[0] * height[0] * RGB);
+        PixelPacking packing = PixelPacking.tight(0);
         try {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
-            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
-            for (int one : PACKING) {
-                GL11.glPixelStorei(one, one == GL11.GL_PACK_ALIGNMENT ? 1 : 0);
-            }
             GL11.glReadPixels(0, 0, width[0], height[0], GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, pixels);
             byte[] rgb = new byte[pixels.remaining()];
             pixels.get(rgb);
@@ -157,10 +144,7 @@ public final class Border {
                     Base64.getEncoder().encodeToString(rgb));
         } finally {
             MemoryUtil.memFree(pixels);
-            for (int i = 0; i < PACKING.length; i++) {
-                GL11.glPixelStorei(PACKING[i], packing[i]);
-            }
-            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, buffer);
+            packing.restore();
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
         }
     }

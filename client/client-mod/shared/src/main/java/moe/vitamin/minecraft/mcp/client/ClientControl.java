@@ -50,6 +50,7 @@ import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.CursorGrab;
 import moe.vitamin.minecraft.mcp.client.game.DrawnView;
 import moe.vitamin.minecraft.mcp.client.game.FrameGrabber;
+import moe.vitamin.minecraft.mcp.client.game.FrameTap;
 import moe.vitamin.minecraft.mcp.client.game.GameHands;
 import moe.vitamin.minecraft.mcp.client.game.GameWindow;
 import moe.vitamin.minecraft.mcp.client.game.GraphicsCard;
@@ -69,6 +70,7 @@ import moe.vitamin.minecraft.mcp.client.input.InputRunner;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
 import moe.vitamin.minecraft.mcp.client.input.RunReport;
 import moe.vitamin.minecraft.mcp.client.launch.LaunchedGame;
+import moe.vitamin.minecraft.mcp.client.record.Recorder;
 import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
 import moe.vitamin.minecraft.mcp.contract.client.ActResult;
@@ -81,6 +83,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RecordRequest;
+import moe.vitamin.minecraft.mcp.contract.client.Recording;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
@@ -118,8 +122,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             ClientHello.FEATURE_ACT_JOINING,
             ClientHello.FEATURE_RESIZE,
             ClientHello.FEATURE_PROXY_COMMAND,
-            ClientHello.FEATURE_REJOIN);
+            ClientHello.FEATURE_REJOIN,
+            ClientHello.FEATURE_RECORD);
     private static final String RECENTLY_USED = " [VitaminMCP]";
+    private static final String RECORDED = " [VitaminMCP is recording]";
     private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
     private static final int RELEASE_SECONDS = 5;
     private static final int GRACE_MILLIS = 5_000;
@@ -151,6 +157,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private final Border border = new Border();
     private final DrawnView view = new DrawnView();
     private final KeptPicture kept = new KeptPicture();
+    private final Recorder recorder = new Recorder(new FrameTap(), () -> link.look().allowed(), System::nanoTime);
     private final Queue<CompletableFuture<WindowPicture>> windowPictures = new ConcurrentLinkedQueue<>();
     private final Terrain terrain = new Terrain();
     private final Diagnosis diagnosis = new Diagnosis(instanceId, link::stay, PrivateFolders.of(
@@ -303,7 +310,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             state = observe(terrainReady);
             captures.frameFinished(state, now);
         }
-        String mark = input.held() ? IN_CONTROL : use.recent() ? RECENTLY_USED : null;
+        String mark = input.held() ? IN_CONTROL : recorder.running() ? RECORDED : use.recent() ? RECENTLY_USED : null;
         if (!Objects.equals(mark, titleMark)) {
             titleMark = mark;
             Minecraft.getInstance().updateTitle();
@@ -322,7 +329,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         } else {
             kept.forget();
         }
-        border.draw(inUse.glow(input.held(), place.allowed()));
+        recorder.beforeFlip();
+        border.draw(inUse.glow(input.held(), recorder.running(), place.allowed()));
         for (CompletableFuture<WindowPicture> asked = windowPictures.poll(); asked != null;
                 asked = windowPictures.poll()) {
             asked.complete(Border.picture(view.width(), view.height(), DrawnView.guiScale()));
@@ -549,6 +557,21 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
         return new RejoinReply(end.joined(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - arrivedAt),
                 end.place().phase().wire(), end.place().visitNumber(), end.place().server(), end.screen(),
                 end.reason());
+    }
+
+    @Override
+    public Recording record(RecordRequest request) {
+        return whileAllowed(() -> recorder.start(request.maxMillis()));
+    }
+
+    @Override
+    public Recording stopRecording() {
+        return recorder.stop();
+    }
+
+    @Override
+    public Recorder.Reel recorded(String id) {
+        return recorder.reel(id);
     }
 
     private ActResult result(ActRequest request, RunReport report) {

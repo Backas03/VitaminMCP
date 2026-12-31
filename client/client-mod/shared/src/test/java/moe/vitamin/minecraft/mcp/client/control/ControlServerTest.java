@@ -11,6 +11,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -18,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -26,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import moe.vitamin.minecraft.mcp.client.input.InputOutcome;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.client.record.Recorder;
 import moe.vitamin.minecraft.mcp.contract.client.ActExpect;
 import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
 import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
@@ -39,6 +42,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RecordRequest;
+import moe.vitamin.minecraft.mcp.contract.client.Recording;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
@@ -638,12 +643,72 @@ class ControlServerTest {
         return "Authorization: Bearer " + TOKEN + "\r\n";
     }
 
+    @Test
+    void startsAndStopsARecordingExactlyAsAgreed() throws IOException {
+        JsonElement running = WireFixturesTest.read("recording-running.json");
+        game.recording = JSON.fromJson(running, Recording.class);
+        Response started = authorized("POST", ClientWire.RECORD, "{\"maxMillis\":5000}");
+        assertEquals(200, started.status);
+        assertEquals(running.toString(), started.json().toString());
+        assertEquals(new RecordRequest(5_000), game.recordingAsked);
+
+        JsonElement ended = WireFixturesTest.read("recording-ended.json");
+        game.recording = JSON.fromJson(ended, Recording.class);
+        Response stopped = authorized("DELETE", ClientWire.RECORD, "");
+        assertEquals(200, stopped.status);
+        assertEquals(ended.toString(), stopped.json().toString());
+
+        JsonObject none = WireFixturesTest.read("error-not-recording.json").getAsJsonObject();
+        game.refusal = new Refusal(ClientError.NOT_RECORDING, none.get("message").getAsString());
+        for (Response refused : List.of(authorized("DELETE", ClientWire.RECORD, ""),
+                authorized("GET", ClientWire.RECORD_FRAMES + "?recording=a", ""))) {
+            assertEquals(409, refused.status);
+            assertEquals(none.toString(), refused.json().toString());
+        }
+    }
+
+    @Test
+    void sendsTheRecordedPicturesAsTheyAre() throws IOException {
+        game.film = "0123456789".repeat(50_000).getBytes(StandardCharsets.UTF_8);
+        Response whole = authorized("GET", ClientWire.RECORD_FRAMES + "?recording=some-id", "");
+        assertEquals(200, whole.status);
+        assertEquals("0123456789".repeat(50_000), whole.body);
+        assertEquals("some-id", game.read);
+        game.film = new byte[0];
+        Response empty = authorized("GET", ClientWire.RECORD_FRAMES + "?recording=some-id", "");
+        assertEquals(200, empty.status);
+        assertEquals("", empty.body);
+    }
+
+    @Test
+    void aRecordingThatBreaksOffEndsBeforeItsLength() throws IOException {
+        game.film = new byte[100_000];
+        game.breaksAfter = 70_000;
+        String answer = raw("GET", ClientWire.RECORD_FRAMES + "?recording=some-id", host(), bearer(), "");
+        assertTrue(answer.toLowerCase(Locale.ROOT).contains("content-length: 100000\r\n"), answer.substring(0, 200));
+        assertEquals(70_000, answer.substring(answer.indexOf("\r\n\r\n") + 4).length());
+    }
+
+    @Test
+    void refusesToReadARecordingThatIsNotNamed() throws IOException {
+        for (String query : List.of("", "?recording=a&recording=b", "?recording=a&from=1", "?id=a")) {
+            assertEquals("bad_request", authorized("GET", ClientWire.RECORD_FRAMES + query, "").error(), query);
+        }
+        assertNull(game.read);
+    }
+
     private Response authorized(String method, String target, String body) throws IOException {
         return send(method, target, host(), bearer(), body);
     }
 
     private Response send(String method, String target, String host, String headers, String body)
             throws IOException {
+        String answer = raw(method, target, host, headers, body);
+        int blank = answer.indexOf("\r\n\r\n");
+        return new Response(Integer.parseInt(answer.split(" ")[1]), answer.substring(blank + 4));
+    }
+
+    private String raw(String method, String target, String host, String headers, String body) throws IOException {
         try (Socket socket = new Socket(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), server.port())) {
             socket.setSoTimeout(5000);
             byte[] content = body.getBytes(StandardCharsets.UTF_8);
@@ -652,9 +717,7 @@ class ControlServerTest {
                     .getBytes(StandardCharsets.UTF_8));
             socket.getOutputStream().write(content);
             socket.getOutputStream().flush();
-            String answer = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int blank = answer.indexOf("\r\n\r\n");
-            return new Response(Integer.parseInt(answer.split(" ")[1]), answer.substring(blank + 4));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -694,6 +757,11 @@ class ControlServerTest {
         private volatile ActRelease released;
         private volatile RejoinRequest rejoined;
         private volatile RejoinReply joined;
+        private volatile RecordRequest recordingAsked;
+        private volatile Recording recording;
+        private volatile String read;
+        private volatile byte[] film = new byte[0];
+        private volatile int breaksAfter = Integer.MAX_VALUE;
         private volatile CompletableFuture<WindowPicture> window = new CompletableFuture<>();
 
         @Override
@@ -771,6 +839,45 @@ class ControlServerTest {
                 throw refusal;
             }
             return joined;
+        }
+
+        @Override
+        public Recording record(RecordRequest request) {
+            recordingAsked = request;
+            if (refusal != null) {
+                throw refusal;
+            }
+            return recording;
+        }
+
+        @Override
+        public Recording stopRecording() {
+            if (refusal != null) {
+                throw refusal;
+            }
+            return recording;
+        }
+
+        @Override
+        public Recorder.Reel recorded(String id) {
+            read = id;
+            if (refusal != null) {
+                throw refusal;
+            }
+            return new Recorder.Reel() {
+                @Override
+                public long bytes() {
+                    return film.length;
+                }
+
+                @Override
+                public void writeTo(OutputStream out) throws IOException {
+                    out.write(film, 0, Math.min(film.length, breaksAfter));
+                    if (breaksAfter < film.length) {
+                        throw new IOException("Another recording has started");
+                    }
+                }
+            };
         }
 
         @Override

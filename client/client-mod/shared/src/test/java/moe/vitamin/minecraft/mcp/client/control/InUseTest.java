@@ -12,7 +12,7 @@ class InUseTest {
     private final InUse use = new InUse(() -> now);
 
     private float glow() {
-        return use.glow(false, true);
+        return use.glow(false, false, true);
     }
 
     private void pass(Duration time) {
@@ -43,8 +43,8 @@ class InUseTest {
 
     @Test
     void nothingShowsOnAServerThatIsNotAllowed() {
-        assertEquals(0, use.during(() -> use.glow(false, false)));
-        assertEquals(0, use.glow(false, false));
+        assertEquals(0, use.during(() -> use.glow(false, false, false)));
+        assertEquals(0, use.glow(false, false, false));
     }
 
     @Test
@@ -54,7 +54,7 @@ class InUseTest {
         float brightest = 0;
         for (int i = 0; i < 200; i++) {
             pass(Duration.ofMillis(10));
-            float glow = use.glow(true, false);
+            float glow = use.glow(true, false, false);
             faintest = Math.min(faintest, glow);
             brightest = Math.max(brightest, glow);
         }
@@ -63,8 +63,18 @@ class InUseTest {
     }
 
     @Test
+    void aRecordingShowsTheBorderAsLongAsItRuns() {
+        assertEquals(InUse.WATCHED, use.glow(false, true, true));
+        pass(Duration.ofMinutes(1));
+        assertEquals(InUse.WATCHED, use.glow(false, true, true));
+        assertEquals(InUse.WATCHED, glow());
+        pass(Duration.ofSeconds(20));
+        assertEquals(0, glow());
+    }
+
+    @Test
     void controlLeavesTheBorderForTwentySecondsUnlessThePersonStoppedIt() {
-        use.glow(true, true);
+        use.glow(true, false, true);
         assertEquals(InUse.WATCHED, glow());
         use.stopped();
         assertEquals(0, glow());

@@ -18,6 +18,15 @@ final class QueryParameters {
         }
     }
 
+    static String recording(String query) {
+        Map<String, String> parameters = split(query);
+        String id = parameters.get("recording");
+        if (id == null || parameters.size() > 1) {
+            throw Refusal.badRequest("Say which recording to read, and nothing else: recording=<its id>.");
+        }
+        return id;
+    }
+
     static DiagnosticsQuery diagnostics(String query) {
         ClientLogCursor cursor = null;
         Long since = null;

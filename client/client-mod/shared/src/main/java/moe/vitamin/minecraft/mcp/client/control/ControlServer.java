@@ -26,6 +26,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.input.InputScript;
+import moe.vitamin.minecraft.mcp.client.record.Recorder;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
@@ -39,10 +40,14 @@ public final class ControlServer {
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final byte[] LOOPBACK = {127, 0, 0, 1};
     private static final int MILLIS_PER_TICK = 50;
+    private static final int NO_BODY = -1;
     private static final String QUIT = "POST /harness/quit";
     private static final String ACT = "POST " + ClientWire.ACT;
     private static final String HELLO = "GET " + ClientWire.HELLO;
     private static final String RELEASE = "DELETE " + ClientWire.ACT;
+    private static final String RECORD = "POST " + ClientWire.RECORD;
+    private static final String STOP_RECORDING = "DELETE " + ClientWire.RECORD;
+    private static final String FRAMES = "GET " + ClientWire.RECORD_FRAMES;
     private static final Gson EVERY_FIELD = new GsonBuilder().serializeNulls().create();
     static final Gson JSON = new GsonBuilder().serializeNulls().disableHtmlEscaping()
             .registerTypeAdapter(ClientState.class, (JsonSerializer<ClientState>) ControlServer::windowOnlyWhenKnown)
@@ -140,9 +145,14 @@ public final class ControlServer {
         try (exchange) {
             try {
                 game.authenticated();
-                reply(exchange, 200, encoded(harness && route.startsWith("/harness/", route.indexOf('/'))
+                Object answer = harness && route.startsWith("/harness/", route.indexOf('/'))
                         ? harness(route, exchange)
-                        : answer(route, exchange)));
+                        : answer(route, exchange);
+                if (answer instanceof Recorder.Reel reel) {
+                    send(exchange, reel);
+                    return;
+                }
+                reply(exchange, 200, encoded(answer));
             } catch (Refusal refusal) {
                 reply(exchange, refusal.status(), error(route, refusal));
                 return;
@@ -175,10 +185,13 @@ public final class ControlServer {
                 yield new JsonObject();
             }
             case "POST " + ClientWire.REJOIN -> game.rejoin(RejoinBody.parse(body(exchange)));
+            case RECORD -> game.record(RecordBody.parse(body(exchange)));
+            case STOP_RECORDING -> game.stopRecording();
+            case FRAMES -> game.recorded(QueryParameters.recording(exchange.getRequestURI().getRawQuery()));
             default -> throw new Refusal(ClientError.NOT_FOUND, "There is no " + route + ". This mod answers GET "
                     + ClientWire.HELLO + ", POST " + ClientWire.SCREENSHOT + ", GET " + ClientWire.STATE + ", GET "
-                    + ClientWire.DIAGNOSTICS + ", POST " + ClientWire.WAIT + ", " + ACT + ", " + RELEASE + " and POST "
-                    + ClientWire.REJOIN + ".");
+                    + ClientWire.DIAGNOSTICS + ", POST " + ClientWire.WAIT + ", " + ACT + ", " + RELEASE + ", POST "
+                    + ClientWire.REJOIN + ", " + RECORD + ", " + STOP_RECORDING + " and " + FRAMES + ".");
         };
     }
 
@@ -262,6 +275,16 @@ public final class ControlServer {
         json.addProperty("error", refusal.code());
         json.addProperty("message", refusal.getMessage());
         return JSON.toJson(json).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void send(HttpExchange exchange, Recorder.Reel reel) throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
+        long bytes = reel.bytes();
+        exchange.sendResponseHeaders(200, bytes == 0 ? NO_BODY : bytes);
+        if (bytes > 0) {
+            reel.writeTo(exchange.getResponseBody());
+            exchange.getResponseBody().flush();
+        }
     }
 
     private static void reply(HttpExchange exchange, int status, byte[] json) throws IOException {

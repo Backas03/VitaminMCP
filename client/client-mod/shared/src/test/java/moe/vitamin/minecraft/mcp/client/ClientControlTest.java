@@ -110,7 +110,7 @@ class ClientControlTest {
         ClientHello hello = JSON.fromJson(answer.body(), ClientHello.class);
         assertEquals(new ClientHello(ClientWire.VERSION, handshake.instanceId(), handshake.modVersion(),
                 handshake.minecraftVersion(), List.of("screenshot", "annotate", "state", "diagnostics", "wait",
-                "act", "act_joining", "resize", "proxy_command", "rejoin"), ClientPhase.TITLE.wire(), 0, null, null,
+                "act", "act_joining", "resize", "proxy_command", "rejoin", "record"), ClientPhase.TITLE.wire(), 0, null, null,
                 false), hello);
 
         for (String[] request : new String[][] {{"POST", ClientWire.SCREENSHOT, ""}, {"GET", ClientWire.STATE, ""},

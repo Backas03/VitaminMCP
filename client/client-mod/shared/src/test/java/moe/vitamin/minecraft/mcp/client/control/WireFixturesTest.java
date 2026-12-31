@@ -21,6 +21,7 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientDiagnostics;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
+import moe.vitamin.minecraft.mcp.contract.client.Recording;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
@@ -82,12 +83,16 @@ class WireFixturesTest {
         if (name.startsWith("screenshot-") && name.endsWith("request.json")) {
             return new Gson().toJsonTree(ScreenshotBody.parse(written.toString()));
         }
+        if (name.equals("record-request.json")) {
+            return JSON.toJsonTree(RecordBody.parse(written.toString()));
+        }
         Class<?> type = name.startsWith("hello-") ? ClientHello.class
                 : name.startsWith("state-") ? ClientState.class
                 : name.startsWith("diagnostics-") ? ClientDiagnostics.class
                 : name.startsWith("act-") ? ActResult.class
                 : name.startsWith("screenshot-") ? Screenshot.class
                 : name.startsWith("rejoin-") ? RejoinReply.class
+                : name.startsWith("recording-") ? Recording.class
                 : name.endsWith("request.json") ? WaitRequest.class : WaitReply.class;
         return JSON.toJsonTree(JSON.fromJson(written, type));
     }
