@@ -25,7 +25,8 @@ record Settings(
         Path bungeeJar,
         Path botRunner,
         Path testPluginJar,
-        Launching launching) {
+        Launching launching,
+        Path ffmpeg) {
 
     enum Check {
         CAPTURE, CONTROL, ATTACH, REFUSALS, PAIRING, PROXY, PROXY_BUNGEE, DIAGNOSE, ACT, LAUNCH, LAUNCH_ENDS,
@@ -93,7 +94,8 @@ record Settings(
                 check == Check.DIAGNOSE || check == Check.ACT ? path(required(property, "test.plugin.jar")) : null,
                 tool ? new Launching(path(required(property, "launcher")), path(required(property, "mod.jars")),
                         path(required(property, "runner.script")), path(property.apply("npm.package")),
-                        "true".equals(property.apply("windows.medium"))) : null);
+                        "true".equals(property.apply("windows.medium"))) : null,
+                path(property.apply("ffmpeg")));
     }
 
     private static Check check(String checks) {

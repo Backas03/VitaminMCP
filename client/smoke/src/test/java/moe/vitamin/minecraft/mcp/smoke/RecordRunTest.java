@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -27,6 +28,8 @@ class RecordRunTest {
     @TempDir
     Path out;
 
+    private String expected = VideoFile.MP4;
+
     private RecordRun check(Consumer<FakeFilm> fault) throws IOException {
         FakeTransport transport = new FakeTransport();
         try (FakeClient client = new FakeClient(number -> Screens.normal(transport.shown));
@@ -34,8 +37,14 @@ class RecordRunTest {
             FakeFilm film = new FakeFilm(() -> transport.shown, () -> client.openScreen != null);
             client.film = film;
             fault.accept(film);
+            FakeMcp mcp = new FakeMcp(out, session -> null);
+            mcp.inspects = arguments -> {
+                assertEquals(client.instanceId, arguments.get("client"));
+                return film.inspected((String) arguments.get("what"), out.resolve("made.video"));
+            };
             RecordRun run = new RecordRun(Screens.spec(), new DirectCamera(Screens.spec(), transport, control),
-                    control, out.resolve("extra"), Duration.ofMillis(20));
+                    control, () -> mcp, client.instanceId, expected, (file, format, width, height) -> film.played(),
+                    out.resolve("extra"), Duration.ofMillis(20));
             run.afterCaptures();
             return run;
         }
@@ -53,19 +62,19 @@ class RecordRunTest {
         RecordRun run = check(film -> {
         });
         assertTrue(run.passed(), run.report().toString());
-        for (String name : List.of("recorded-first", "recorded-last-b", "recorded-menu")) {
-            assertTrue(Files.isRegularFile(out.resolve("extra").resolve(name + ".jpg")), name);
+        for (String name : List.of("recorded-first.jpg", "recorded-last-b.jpg", "recorded-menu.jpg", "video.mp4")) {
+            assertTrue(Files.isRegularFile(out.resolve("extra").resolve(name)), name);
         }
         assertEquals(1.0, (double) run.report().get("shareOfTheFramesToTake"), 0.2);
     }
 
     @Test
     void failsWhenThePicturesAreNotWhatTheWindowShowed() throws IOException {
-        fails("the first frame does not show set a", film -> film.upsideDown = true);
-        fails("no frame shows set b", film -> film.frozen = true);
+        fails("the first picture of the recording does not show set a", film -> film.upsideDown = true);
+        fails("no picture of the recording shows set b", film -> film.frozen = true);
         fails("the first frame differs from the normal picture", film -> film.bordered = true);
-        fails("between the first and the last of set b show something else", film -> film.showsTheOtherSize = true);
-        fails("the last frame shows no pointer where it is", film -> film.withoutPointer = true);
+        fails("pictures between the first and the last of set b in the recording show something else", film -> film.showsTheOtherSize = true);
+        fails("the last picture of the recording shows no pointer where it is", film -> film.withoutPointer = true);
     }
 
     @Test
@@ -83,6 +92,27 @@ class RecordRunTest {
         fails("frames and sent", film -> film.lost = 3);
         fails("the recording has no frames", film -> film.empty = true);
         fails("not_rendering", film -> film.refusal = "not_rendering");
+    }
+
+    @Test
+    void passesWithAGifWhereThereIsNoFfmpeg() throws IOException {
+        expected = VideoFile.GIF;
+        RecordRun run = check(film -> film.format = "gif");
+        assertTrue(run.passed(), run.report().toString());
+        assertTrue(Files.isRegularFile(out.resolve("extra").resolve("video.gif")));
+    }
+
+    @Test
+    void failsWhenTheVideoIsNotWhatWasRecorded() throws IOException {
+        fails("record_start says the video will be a gif, expected mp4: no ffmpeg", film -> film.format = "gif");
+        fails("the video lasts", film -> film.videoIsShorterBy = 100);
+        fails("the last picture of the video shows no pointer where it is", film -> film.videoHasNoPointer = true);
+        fails("the first picture of the video does not show set a", film -> film.videoStartsLate = true);
+        fails("the last picture of the video shows no open menu", film -> film.videoStopsEarly = true);
+        fails("record_stop failed: not_recording", film -> film.stopFails = true);
+        fails("record_stop shows the model a picture", film -> film.showsTheModel = true);
+        fails("the video has 640x360", film -> film.videoHeight = 360);
+        fails("the video ended as time_limit", film -> film.videoEnded = "time_limit");
     }
 
     static final class FakeFilm {
@@ -104,6 +134,15 @@ class RecordRunTest {
         private String ended = "stopped";
         private String refusal;
         private String startedWith;
+        private String format = "mp4";
+        private String videoEnded = "stopped";
+        private boolean videoHasNoPointer;
+        private boolean videoStartsLate;
+        private boolean videoStopsEarly;
+        private boolean stopFails;
+        private boolean showsTheModel;
+        private int videoIsShorterBy;
+        private int videoHeight;
 
         FakeFilm(Supplier<String> set, BooleanSupplier menu) {
             this.set = set;
@@ -114,6 +153,7 @@ class RecordRunTest {
             if (refusal != null) {
                 return new ClientControl.Response(409, Json.write(Map.of("error", refusal, "message", refusal)));
             }
+            frames.clear();
             running = true;
             startedWith = set.get();
             at = first;
@@ -134,6 +174,37 @@ class RecordRunTest {
             shoot(6);
             running = false;
             return answer(ended);
+        }
+
+        synchronized Mcp.Reply inspected(String what, Path file) {
+            Map<String, Object> answer = new LinkedHashMap<>(Map.of("format", format, "note", "no ffmpeg"));
+            if (what.equals("record_start")) {
+                withoutPointer = videoHasNoPointer;
+                start();
+                return FakeMcp.text(answer);
+            }
+            assertEquals("record_stop", what);
+            if (stopFails) {
+                return new Mcp.Reply(true, "not_recording: nobody", List.of());
+            }
+            stop();
+            try {
+                Files.writeString(file, "a video");
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+            int height = videoHeight > 0 ? videoHeight : format.equals("gif") ? 480 : 720;
+            answer.putAll(Map.of("file", file.toString(), "ended", videoEnded, "seconds", (at - step + tail) / 1_000.0,
+                    "width", height * 16 / 9, "height", height));
+            Mcp.Reply reply = FakeMcp.text(answer);
+            return showsTheModel
+                    ? new Mcp.Reply(false, reply.text(), List.of(new Mcp.Image("image/png", new byte[1]))) : reply;
+        }
+
+        synchronized VideoFile played() {
+            List<BufferedImage> pictures = frames.stream().map(RecordRun.Frame::image).toList();
+            return new VideoFile(pictures.size(), at - step + tail - videoIsShorterBy,
+                    pictures.subList(videoStartsLate ? 8 : 0, pictures.size() - (videoStopsEarly ? 6 : 0)));
         }
 
         private void shoot(int count) {

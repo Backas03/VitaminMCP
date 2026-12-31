@@ -37,6 +37,7 @@
     "StandInDataTest",
     "TimingsTest",
     "TransportTest",
+    "VideoFileTest",
     "WalkerTest",
     "WindowRunTest"
   ]

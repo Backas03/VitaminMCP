@@ -167,7 +167,9 @@ final class SmokeMain {
             run.report().put("control", checks.report());
             run.report().put("window", window.report());
             RecordRun record = new RecordRun(spec, new DirectCamera(spec, transport, client.control()),
-                    client.control(), settings.out().resolve("extra"), RECORDED_FOR);
+                    client.control(), () -> mcpServer(settings), client.instanceId(),
+                    settings.ffmpeg() == null ? VideoFile.GIF : VideoFile.MP4, VideoFile.player(settings.ffmpeg()),
+                    settings.out().resolve("extra"), RECORDED_FOR);
             run.report().put("record", record.report());
             int exit = judged(settings, run.run(settings.shots(), new SmokeRun.Stage() {
                 @Override
