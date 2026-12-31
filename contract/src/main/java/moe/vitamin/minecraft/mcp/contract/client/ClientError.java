@@ -22,6 +22,7 @@ public enum ClientError {
     CANCELLED(409),
     NOT_PAIRED(409),
     NOT_RESTARTED(409),
+    NOT_RECORDING(409),
     TOO_LARGE(413),
     INTERNAL(500);
 

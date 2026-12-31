@@ -20,6 +20,8 @@ class ClientErrorTest {
         assertEquals(409, ClientError.NOT_PAIRED.status());
         assertEquals("not_restarted", ClientError.NOT_RESTARTED.wire());
         assertEquals(409, ClientError.NOT_RESTARTED.status());
+        assertEquals("not_recording", ClientError.NOT_RECORDING.wire());
+        assertEquals(409, ClientError.NOT_RECORDING.status());
     }
 
     @Test
