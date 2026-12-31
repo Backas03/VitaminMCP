@@ -151,7 +151,7 @@ final class RecordRun implements SmokeRun.Stage {
         save(frames.get(Math.max(lastB, 0)), "recorded-last-b");
         save(frames.getLast(), "recorded-menu");
         expect(shown.getFirst() == Shows.A, "the first frame does not show set a: "
-                + judge.mismatches(frames.getFirst().image(), "a"));
+                + judge.mismatches(frames.getFirst().image(), "a", SAME_CHANNEL));
         expect(firstB > 0, "no frame shows set b");
         if (firstB > 0) {
             expect(shown.lastIndexOf(Shows.A) < firstB, "set a comes again after set b");
@@ -208,8 +208,8 @@ final class RecordRun implements SmokeRun.Stage {
     }
 
     private Shows shows(BufferedImage image) {
-        return judge.mismatches(image, "a").isEmpty() ? Shows.A
-                : judge.mismatches(image, "b").isEmpty() ? Shows.B : Shows.NEITHER;
+        return judge.mismatches(image, "a", SAME_CHANNEL).isEmpty() ? Shows.A
+                : judge.mismatches(image, "b", SAME_CHANNEL).isEmpty() ? Shows.B : Shows.NEITHER;
     }
 
     private void expect(boolean holds, String otherwise) {

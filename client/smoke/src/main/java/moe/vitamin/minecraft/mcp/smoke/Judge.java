@@ -32,6 +32,10 @@ final class Judge {
     }
 
     List<String> mismatches(BufferedImage image, String set) {
+        return mismatches(image, set, spec.integer("guiMarker", "judge", "channelTolerance"));
+    }
+
+    List<String> mismatches(BufferedImage image, String set, int guiTolerance) {
         List<String> mismatches = new ArrayList<>();
         int width = spec.integer("image", "width");
         int height = spec.integer("image", "height");
@@ -40,7 +44,7 @@ final class Judge {
                     + ", expected " + width + "x" + height);
             return mismatches;
         }
-        gui(image, set, mismatches);
+        gui(image, set, guiTolerance, mismatches);
         world(image, set, mismatches);
         return mismatches;
     }
@@ -56,9 +60,8 @@ final class Judge {
         return mismatches;
     }
 
-    private void gui(BufferedImage image, String set, List<String> mismatches) {
+    private void gui(BufferedImage image, String set, int tolerance, List<String> mismatches) {
         Spec.Rect region = spec.rect("guiMarker", "judge", "region");
-        int tolerance = spec.integer("guiMarker", "judge", "channelTolerance");
         double required = spec.decimal("guiMarker", "judge", "minimumMatchingShare");
         int[] expected = spec.rgb("guiMarker", "glyphs", set, "rgb");
 
