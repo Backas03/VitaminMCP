@@ -8,13 +8,18 @@ import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -48,6 +53,9 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientHello;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RecordRequest;
+import moe.vitamin.minecraft.mcp.contract.client.RecordedFrame;
+import moe.vitamin.minecraft.mcp.contract.client.Recording;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
@@ -114,6 +122,14 @@ public final class ClientLink implements AutoCloseable {
     }
 
     public record Client(ClientHandshake handshake, ClientHello hello) {
+    }
+
+    public interface Frames extends AutoCloseable {
+
+        RecordedFrame next();
+
+        @Override
+        void close();
     }
 
     public record Discovery(
@@ -274,6 +290,54 @@ public final class ClientLink implements AutoCloseable {
                 RejoinReply.class);
     }
 
+    public Recording startRecording(Client client, RecordRequest request) {
+        requireFeature(client, ClientHello.FEATURE_RECORD);
+        return post(client, ClientWire.RECORD, request, ANSWER_MARGIN, ClientError.TOO_LARGE,
+                NEVER_THAT_BIG, Recording.class);
+    }
+
+    public Recording stopRecording(Client client) {
+        requireFeature(client, ClientHello.FEATURE_RECORD);
+        HttpRequest delete =
+                request(client.handshake(), ClientWire.RECORD, ANSWER_MARGIN).DELETE().build();
+        return await(recordingStopped(delete).exceptionallyCompose(failure -> brokenOff(failure)
+                ? recordingStopped(delete)
+                : CompletableFuture.failedFuture(failure)), ANSWER_MARGIN);
+    }
+
+    private CompletableFuture<Recording> recordingStopped(HttpRequest delete) {
+        return http.sendAsync(delete, info -> new Capped(
+                        ClientWire.MAX_RESPONSE_BYTES, ClientError.TOO_LARGE, NEVER_THAT_BIG))
+                .thenApply(response -> read(response, Recording.class));
+    }
+
+    public Frames frames(Client client, Recording recording, CompletableFuture<Void> stopped) {
+        return frames(client, recording, stopped, ANSWER_MARGIN);
+    }
+
+    Frames frames(Client client, Recording recording, CompletableFuture<Void> stopped,
+            Duration eachWithin) {
+        requireFeature(client, ClientHello.FEATURE_RECORD);
+        HttpRequest get = request(client.handshake(), ClientWire.RECORD_FRAMES + "?recording="
+                + URLEncoder.encode(recording.id(), StandardCharsets.UTF_8)).GET().build();
+        HttpResponse<InputStream> response = await(http.sendAsync(get,
+                info -> info.statusCode() == 200
+                        ? HttpResponse.BodySubscribers.ofInputStream()
+                        : HttpResponse.BodySubscribers.mapping(
+                                new Capped(ClientWire.MAX_RESPONSE_BYTES, ClientError.TOO_LARGE,
+                                        NEVER_THAT_BIG), ByteArrayInputStream::new)), eachWithin);
+        if (response.statusCode() != 200) {
+            try (InputStream refusal = response.body()) {
+                throw refused(response.statusCode(), refusal.readAllBytes());
+            } catch (IOException e) {
+                throw unreadable(response.statusCode(), e);
+            }
+        }
+        FrameStream frames = new FrameStream(response.body(), recording.frames(), eachWithin);
+        stopped.thenRun(frames::stop);
+        return frames;
+    }
+
     private <T> T controlling(Client client, String path, String json, Duration within,
             CompletableFuture<Void> stopped, Class<T> type) {
         CompletableFuture<T> answer = http.sendAsync(
@@ -406,9 +470,12 @@ public final class ClientLink implements AutoCloseable {
 
     private static HttpRequest.Builder request(
             ClientHandshake handshake, String path, Duration timeout) {
+        return request(handshake, path).timeout(timeout);
+    }
+
+    private static HttpRequest.Builder request(ClientHandshake handshake, String path) {
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + handshake.port() + path))
-                .header("Authorization", "Bearer " + handshake.token())
-                .timeout(timeout);
+                .header("Authorization", "Bearer " + handshake.token());
     }
 
     private static <T> T await(CompletableFuture<T> future, Duration timeout) {
@@ -474,14 +541,7 @@ public final class ClientLink implements AutoCloseable {
     private static <T> T read(HttpResponse<byte[]> response, Class<T> type) {
         try {
             if (response.statusCode() != 200) {
-                JsonNode error = MAPPER.readTree(response.body());
-                String code = error == null ? "" : error.path("error").asText("");
-                throw new ClientException(
-                        code.isEmpty() ? ClientError.INTERNAL.wire() : code,
-                        code.isEmpty()
-                                ? "The client returned HTTP " + response.statusCode()
-                                : error.path("message").asText(""),
-                        doneBefore(error));
+                throw refused(response.statusCode(), response.body());
             }
             T value = MAPPER.readValue(response.body(), type);
             if (value == null) {
@@ -490,10 +550,24 @@ public final class ClientLink implements AutoCloseable {
             }
             return value;
         } catch (IOException e) {
-            throw new ClientException(ClientError.INTERNAL.wire(),
-                    "The client answered HTTP " + response.statusCode()
-                            + " with a body this server cannot read", e);
+            throw unreadable(response.statusCode(), e);
         }
+    }
+
+    private static ClientException refused(int status, byte[] body) throws IOException {
+        JsonNode error = MAPPER.readTree(body);
+        String code = error == null ? "" : error.path("error").asText("");
+        return new ClientException(
+                code.isEmpty() ? ClientError.INTERNAL.wire() : code,
+                code.isEmpty()
+                        ? "The client returned HTTP " + status
+                        : error.path("message").asText(""),
+                doneBefore(error));
+    }
+
+    private static ClientException unreadable(int status, IOException cause) {
+        return new ClientException(ClientError.INTERNAL.wire(), "The client answered HTTP "
+                + status + " with a body this server cannot read", cause);
     }
 
     private static ActFailure doneBefore(JsonNode error) {
@@ -535,6 +609,64 @@ public final class ClientLink implements AutoCloseable {
 
         public ActFailure act() {
             return act;
+        }
+    }
+
+    private static final class FrameStream implements Frames {
+
+        private final DataInputStream in;
+        private final int expected;
+        private final Duration eachWithin;
+        private volatile boolean stopped;
+        private int read;
+
+        FrameStream(InputStream in, int expected, Duration eachWithin) {
+            this.in = new DataInputStream(in);
+            this.expected = expected;
+            this.eachWithin = eachWithin;
+        }
+
+        @Override
+        public RecordedFrame next() {
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            late.completeOnTimeout(null, eachWithin.toMillis(), TimeUnit.MILLISECONDS)
+                    .thenRun(this::close);
+            try {
+                RecordedFrame frame = RecordedFrame.read(in);
+                if (frame != null) {
+                    read++;
+                } else if (read != expected) {
+                    throw new EOFException("the stream ended");
+                }
+                return frame;
+            } catch (IOException e) {
+                throw stopped
+                        ? new ClientException(ClientError.CANCELLED.wire(),
+                                "Reading the recording was cancelled.", e)
+                        : new ClientException(late.isDone()
+                                        ? ClientError.TIMEOUT.wire() : NO_CLIENT,
+                                "The recording broke off after " + read + " of " + expected
+                                        + " frames (" + (late.isDone() ? "the client sent nothing "
+                                                + "for " + eachWithin.toMillis() + " ms" : e)
+                                        + "). While that game runs, it keeps the recording until "
+                                        + "a new one starts, so it can be read again.", e);
+            } finally {
+                late.cancel(false);
+            }
+        }
+
+        private void stop() {
+            stopped = true;
+            close();
+        }
+
+        @Override
+        public void close() {
+            try {
+                in.close();
+            } catch (IOException e) {
+                System.err.println("VitaminMCP could not close a recording: " + e);
+            }
         }
     }
 

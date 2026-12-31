@@ -1,7 +1,9 @@
 package moe.vitamin.minecraft.mcp.testkit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -11,6 +13,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.BindException;
 import java.net.ConnectException;
@@ -25,6 +29,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -36,6 +41,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import moe.vitamin.minecraft.mcp.contract.client.ActFailure;
 import moe.vitamin.minecraft.mcp.contract.client.ActRelease;
 import moe.vitamin.minecraft.mcp.contract.client.ActRequest;
@@ -49,6 +55,9 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RecordRequest;
+import moe.vitamin.minecraft.mcp.contract.client.RecordedFrame;
+import moe.vitamin.minecraft.mcp.contract.client.Recording;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinRequest;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
@@ -87,6 +96,9 @@ class ClientLinkTest {
     private volatile byte[] waited;
     private volatile byte[] acted;
     private volatile byte[] rejoined;
+    private volatile byte[] recording;
+    private volatile byte[] frames = {};
+    private volatile int framesPromised = -1;
     private volatile CountDownLatch heldBack = new CountDownLatch(0);
 
     @BeforeEach
@@ -101,6 +113,7 @@ class ClientLinkTest {
         waited = fixture("wait-matched.json");
         acted = fixture("act-break.json");
         rejoined = fixture("rejoin-joined.json");
+        recording = fixture("recording-running.json");
         mod = HttpServer.create(
                 new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         mod.createContext(ClientWire.HELLO, exchange -> answer(exchange, hello));
@@ -110,6 +123,8 @@ class ClientLinkTest {
                 exchange -> answer(exchange, fixture("diagnostics-broken-packs.json")));
         mod.createContext(ClientWire.WAIT, exchange -> answer(exchange, waited, heldBack));
         mod.createContext(ClientWire.REJOIN, exchange -> answer(exchange, rejoined, heldBack));
+        mod.createContext(ClientWire.RECORD, exchange -> answer(exchange, recording));
+        mod.createContext(ClientWire.RECORD_FRAMES, this::frames);
         mod.createContext(ClientWire.ACT, exchange -> {
             boolean release = "DELETE".equals(exchange.getRequestMethod());
             answer(exchange, release ? "{}".getBytes(StandardCharsets.UTF_8) : acted,
@@ -169,6 +184,191 @@ class ClientLinkTest {
         roundTrip("rejoin-joined.json", RejoinReply.class);
         roundTrip("rejoin-refused.json", RejoinReply.class);
         roundTrip("rejoin-waiting.json", RejoinReply.class);
+        roundTrip("record-request.json", RecordRequest.class);
+        roundTrip("recording-running.json", Recording.class);
+        roundTrip("recording-ended.json", Recording.class);
+    }
+
+    @Test
+    void startsAndStopsARecordingInTheAgreedShape() throws IOException {
+        ClientLink.Client client = recordingClient();
+
+        Recording running = link.startRecording(client, new RecordRequest(60_000));
+        recording = fixture("recording-ended.json");
+        Recording ended = link.stopRecording(client);
+
+        assertEquals(MAPPER.readValue(fixture("recording-running.json"), Recording.class), running);
+        assertEquals(MAPPER.readValue(fixture("recording-ended.json"), Recording.class), ended);
+        assertEquals(List.of("POST /v1/record Bearer secret null "
+                        + MAPPER.readTree(fixture("record-request.json")),
+                "DELETE /v1/record Bearer secret null "), seen);
+    }
+
+    @Test
+    void aRefusedRecordingSaysWhy() throws IOException {
+        ClientLink.Client client = recordingClient();
+        status = 409;
+        recording = fixture("error-not-recording.json");
+        for (Executable call : List.<Executable>of(() -> link.stopRecording(client),
+                () -> link.startRecording(client, new RecordRequest(1_000)),
+                () -> link.frames(client, recordingOf(1), NEVER))) {
+            frames = recording;
+            ClientLink.ClientException refused =
+                    assertThrows(ClientLink.ClientException.class, call);
+            assertEquals(ClientError.NOT_RECORDING.wire(), refused.code());
+            assertEquals("This game has no recording. Start one first.", refused.getMessage());
+        }
+    }
+
+    @Test
+    void stopsARecordingAgainWhenTheConnectionBreaksButNeverStartsOneTwice() throws IOException {
+        ClientLink.Client client = recordingClient();
+        AtomicInteger broken = new AtomicInteger(1);
+        mod.removeContext(ClientWire.RECORD);
+        mod.createContext(ClientWire.RECORD, exchange -> {
+            if (broken.getAndDecrement() > 0) {
+                seen.add("broken " + exchange.getRequestMethod());
+                exchange.close();
+            } else {
+                answer(exchange, recording);
+            }
+        });
+        recording = fixture("recording-ended.json");
+
+        assertEquals(371, link.stopRecording(client).frames());
+        broken.set(1);
+        assertEquals(ClientLink.NO_CLIENT, assertThrows(ClientLink.ClientException.class,
+                () -> link.startRecording(client, new RecordRequest(1_000))).code());
+
+        assertEquals(List.of("broken DELETE", "DELETE /v1/record Bearer secret null ",
+                "broken POST"), seen);
+    }
+
+    @Test
+    void readsTheFramesOneByOneAndAsOftenAsAsked() throws IOException {
+        ClientLink.Client client = recordingClient();
+        frames = framesAt(0, 34, 1_000);
+
+        for (int time = 0; time < 2; time++) {
+            try (ClientLink.Frames read = link.frames(client, recordingOf(3), NEVER)) {
+                for (int millis : new int[] {0, 34, 1_000}) {
+                    RecordedFrame frame = read.next();
+                    assertEquals(millis, frame.millis());
+                    assertArrayEquals(picture(millis), frame.jpeg());
+                }
+                assertNull(read.next());
+            }
+        }
+
+        String asked = "GET /v1/record/frames?recording=a+recording%261 Bearer secret null ";
+        assertEquals(List.of(asked, asked), seen);
+    }
+
+    @Test
+    void framesThatBreakOffAreAnErrorAndNotAShorterRecording() throws IOException {
+        ClientLink.Client client = recordingClient();
+        byte[] all = framesAt(0, 34, 67);
+        int each = all.length / 3;
+
+        for (int length : new int[] {all.length - 1, 2 * each + 3}) {
+            frames = Arrays.copyOf(all, length);
+            assertBreaksOff(client, 2, ClientLink.NO_CLIENT);
+        }
+        frames = Arrays.copyOf(all, 2 * each);
+        assertBreaksOff(client, 2, ClientLink.NO_CLIENT);
+
+        framesPromised = all.length;
+        for (int length : new int[] {all.length - 1, 2 * each}) {
+            frames = Arrays.copyOf(all, length);
+            assertBreaksOff(client, 2, ClientLink.NO_CLIENT);
+        }
+    }
+
+    @Test
+    void framesThatStopComingAreGivenUpOn() throws IOException {
+        ClientLink.Client client = recordingClient();
+        frames = framesAt(0, 34);
+        heldBack = new CountDownLatch(1);
+
+        assertTrue(assertBreaksOff(client, 2, ClientError.TIMEOUT.wire())
+                .contains("sent nothing for 700 ms"));
+    }
+
+    @Test
+    void readingFramesEndsOnceItIsCancelled() throws Exception {
+        ClientLink.Client client = recordingClient();
+        frames = framesAt(0);
+        heldBack = new CountDownLatch(1);
+        CompletableFuture<Void> stopped = new CompletableFuture<>();
+        ClientLink.Frames read = link.frames(client, recordingOf(2), stopped);
+        assertEquals(0, read.next().millis());
+        CompletableFuture<RecordedFrame> next = CompletableFuture.supplyAsync(read::next, threads);
+        assertFalse(next.isDone());
+
+        stopped.complete(null);
+
+        CompletionException ended = assertThrows(CompletionException.class,
+                () -> next.orTimeout(5, TimeUnit.SECONDS).join());
+        assertEquals(ClientError.CANCELLED.wire(),
+                ((ClientLink.ClientException) ended.getCause()).code());
+        assertEquals(ClientError.CANCELLED.wire(), assertThrows(ClientLink.ClientException.class,
+                () -> link.frames(client, recordingOf(2), stopped).next()).code());
+    }
+
+    private String assertBreaksOff(ClientLink.Client client, int whole, String code) {
+        try (ClientLink.Frames read = link.frames(
+                client, recordingOf(3), NEVER, Duration.ofMillis(700))) {
+            for (int i = 0; i < whole; i++) {
+                read.next();
+            }
+            ClientLink.ClientException broken =
+                    assertThrows(ClientLink.ClientException.class, read::next);
+            assertEquals(code, broken.code(), broken.getMessage());
+            assertTrue(broken.getMessage().startsWith(
+                    "The recording broke off after " + whole + " of 3 frames ("),
+                    broken.getMessage());
+            return broken.getMessage();
+        }
+    }
+
+    private static byte[] framesAt(int... times) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        for (int millis : times) {
+            new RecordedFrame(millis, picture(millis)).write(new DataOutputStream(bytes));
+        }
+        return bytes.toByteArray();
+    }
+
+    private static byte[] picture(int millis) {
+        byte[] picture = new byte[50_000];
+        Arrays.fill(picture, (byte) millis);
+        return picture;
+    }
+
+    private static Recording recordingOf(int frames) {
+        return new Recording("a recording&1", false, Recording.ENDED_STOPPED, 1920, 1080, frames, 0,
+                2_000, 1);
+    }
+
+    private ClientLink.Client recordingClient() throws IOException {
+        ClientHandshake handshake = handshake(ID, mod.getAddress().getPort(), 1);
+        ObjectNode hello = MAPPER.valueToTree(client(handshake).hello());
+        hello.withArray("features").add("record");
+        return new ClientLink.Client(handshake, MAPPER.treeToValue(hello, ClientHello.class));
+    }
+
+    private void frames(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            seen.add(exchange.getRequestMethod() + " " + exchange.getRequestURI() + " "
+                    + exchange.getRequestHeaders().getFirst("Authorization") + " "
+                    + exchange.getRequestHeaders().getFirst("Origin") + " ");
+            exchange.sendResponseHeaders(status, framesPromised < 0 ? 0 : framesPromised);
+            exchange.getResponseBody().write(frames);
+            exchange.getResponseBody().flush();
+            heldBack.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test
@@ -383,6 +583,9 @@ class ClientLinkTest {
         refusedAsTooOld("wait", () -> link.waitFor(
                 old, new WaitRequest("settled", null, 1_000), NEVER));
         refusedAsTooOld("act", () -> link.act(old, request("act-break-request.json"), NEVER));
+        refusedAsTooOld("record", () -> link.startRecording(old, new RecordRequest(1_000)));
+        refusedAsTooOld("record", () -> link.stopRecording(old));
+        refusedAsTooOld("record", () -> link.frames(old, recordingOf(1), NEVER));
         assertEquals(List.of(), seen);
 
         assertEquals(18342, link.screenshot(old, new ScreenshotRequest(1_000, "none")).frame());
