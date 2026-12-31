@@ -19,6 +19,8 @@ public final class Border {
     private static final float REACH = 0.06f;
     private static final int LEAST_REACH = 16;
     private static final int RGB = 3;
+    private static final float[] USED = {0.851f, 0.467f, 0.341f};
+    private static final float[] RECORDED = {0.863f, 0.149f, 0.149f};
     private static final int[] SWITCHES = {GL11.GL_BLEND, GL11.GL_DEPTH_TEST, GL11.GL_CULL_FACE,
             GL11.GL_SCISSOR_TEST, GL11.GL_STENCIL_TEST, GL11.GL_COLOR_LOGIC_OP};
     private static final String VERTEX = """
@@ -33,6 +35,7 @@ public final class Border {
             uniform vec2 size;
             uniform float reach;
             uniform float strength;
+            uniform vec3 shade;
             out vec4 color;
             void main() {
                 vec2 inside = min(gl_FragCoord.xy, size - gl_FragCoord.xy);
@@ -40,7 +43,7 @@ public final class Border {
                 if (glow <= 0.0) {
                     discard;
                 }
-                color = vec4(0.851, 0.467, 0.341, strength * glow * glow);
+                color = vec4(shade, strength * glow * glow);
             }
             """;
 
@@ -49,9 +52,10 @@ public final class Border {
     private int size;
     private int reach;
     private int strength;
+    private int shade;
     private boolean broken;
 
-    public void draw(float glow) {
+    public void draw(float glow, boolean recorded) {
         long window = GLFW.glfwGetCurrentContext();
         if (broken || glow <= 0 || window == 0) {
             return;
@@ -68,7 +72,7 @@ public final class Border {
                 if (program == 0) {
                     prepare();
                 }
-                paint(width[0], height[0], glow);
+                paint(width[0], height[0], glow, recorded ? RECORDED : USED);
             } finally {
                 before.restore();
             }
@@ -79,7 +83,7 @@ public final class Border {
         }
     }
 
-    private void paint(int width, int height, float glow) {
+    private void paint(int width, int height, float glow, float[] colour) {
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
         GL11.glViewport(0, 0, width, height);
         for (int one : SWITCHES) {
@@ -94,6 +98,7 @@ public final class Border {
         GL20.glUniform2f(size, width, height);
         GL20.glUniform1f(reach, Math.max(LEAST_REACH, Math.min(width, height) * REACH));
         GL20.glUniform1f(strength, glow);
+        GL20.glUniform3f(shade, colour[0], colour[1], colour[2]);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
     }
 
@@ -113,6 +118,7 @@ public final class Border {
         size = GL20.glGetUniformLocation(linked, "size");
         reach = GL20.glGetUniformLocation(linked, "reach");
         strength = GL20.glGetUniformLocation(linked, "strength");
+        shade = GL20.glGetUniformLocation(linked, "shade");
         vertices = GL30.glGenVertexArrays();
         program = linked;
     }

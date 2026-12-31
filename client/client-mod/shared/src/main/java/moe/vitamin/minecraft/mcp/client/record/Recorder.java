@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
@@ -30,7 +31,8 @@ public final class Recorder {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final long INTERVAL = TimeUnit.SECONDS.toNanos(1) / Recording.FRAMES_PER_SECOND;
-    private static final long KEPT = TimeUnit.MINUTES.toNanos(10);
+    private static final long KEPT = TimeUnit.MINUTES.toNanos(Recording.KEPT_MINUTES);
+    private static final int HUNG_MILLIS = 1_000;
     private static final int START_MILLIS = 5_000;
     private static final int STOP_MILLIS = 10_000;
 
@@ -70,32 +72,52 @@ public final class Recorder {
                 throw new Refusal(ClientError.BUSY, "This game is being recorded already, or its last recording is "
                         + "being read. Stop that recording first.");
             }
-            discard();
+            started.before = take;
             take = started;
         }
         try {
             return started.begun.get(startMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException late) {
-            started.end(Recording.ENDED_FAILED);
+            giveUp(started);
             throw new Refusal(ClientError.NOT_RENDERING, "The game drew nothing to record in " + startMillis
                     + " ms. If its window is minimized, restore it and try again.");
         } catch (ExecutionException failure) {
+            giveUp(started);
             throw failure.getCause() instanceof Refusal refusal
                     ? refusal : new IllegalStateException(failure.getCause());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            started.end(Recording.ENDED_FAILED);
+            giveUp(started);
             throw new Refusal(ClientError.TIMEOUT, "The game is shutting down.");
+        }
+    }
+
+    private void giveUp(Take started) {
+        started.endWithoutTheGame(Recording.ENDED_FAILED);
+        synchronized (this) {
+            if (take == started && started.before != null) {
+                take = started.before;
+                started.before = null;
+            }
+        }
+    }
+
+    public void personStopped() {
+        Take now = take;
+        if (now != null) {
+            now.stopAsked = Recording.ENDED_PERSON;
         }
     }
 
     public Recording stop(String id) {
         Take now = id == null ? taken() : taken(id);
-        now.stopAsked = true;
+        if (now.stopAsked == null) {
+            now.stopAsked = Recording.ENDED_STOPPED;
+        }
         try {
             now.over.get(stopMillis, TimeUnit.MILLISECONDS);
         } catch (TimeoutException frozen) {
-            now.end(Recording.ENDED_STOPPED);
+            now.endWithoutTheGame(Recording.ENDED_STOPPED);
         } catch (ExecutionException impossible) {
             throw new IllegalStateException(impossible.getCause());
         } catch (InterruptedException interrupted) {
@@ -168,15 +190,14 @@ public final class Recorder {
         if (now != null && now.outlived()) {
             synchronized (this) {
                 if (take == now && now.readers == 0) {
-                    discard();
+                    take = null;
+                    discard(now);
                 }
             }
         }
     }
 
-    private void discard() {
-        Take old = take;
-        take = null;
+    private static void discard(Take old) {
         if (old != null && old.film != null) {
             try {
                 old.film.discard();
@@ -194,7 +215,9 @@ public final class Recorder {
 
         private volatile Film film;
         private volatile String ended;
-        private volatile boolean stopAsked;
+        private final ReentrantLock turn = new ReentrantLock();
+
+        private volatile String stopAsked;
         private volatile int skipped;
         private volatile long first;
         private volatile long last;
@@ -202,6 +225,7 @@ public final class Recorder {
         private long spent;
         private int seen;
         private int readers;
+        private Take before;
 
         private Take(int maxMillis) {
             this.maxMillis = maxMillis;
@@ -219,10 +243,18 @@ public final class Recorder {
             return film != null && over.isDone() && nanos.getAsLong() - last > KEPT;
         }
 
-        private synchronized void frame() throws IOException {
-            if (ended != null) {
-                return;
+        private void frame() throws IOException {
+            turn.lock();
+            try {
+                if (ended == null) {
+                    takeTurn();
+                }
+            } finally {
+                turn.unlock();
             }
+        }
+
+        private void takeTurn() throws IOException {
             long now = nanos.getAsLong();
             if (film == null) {
                 begin(now);
@@ -243,6 +275,9 @@ public final class Recorder {
             if (!allowed.getAsBoolean()) {
                 return;
             }
+            if (lensOpen) {
+                lens.close();
+            }
             lensOpen = true;
             FrameSize size = lens.open();
             if (size == null) {
@@ -251,13 +286,17 @@ public final class Recorder {
             first = now;
             due = now;
             film = studio.film(size);
+            synchronized (Recorder.this) {
+                discard(before);
+                before = null;
+            }
             shoot(now);
             begun.complete(recording());
         }
 
         private String reasonToEnd(long now) {
-            if (stopAsked) {
-                return Recording.ENDED_STOPPED;
+            if (stopAsked != null) {
+                return stopAsked;
             }
             if (!allowed.getAsBoolean()) {
                 return Recording.ENDED_LEFT_SERVER;
@@ -290,10 +329,37 @@ public final class Recorder {
             end(Recording.ENDED_FAILED);
         }
 
-        private synchronized void end(String reason) {
-            if (ended != null) {
-                return;
+        private void end(String reason) {
+            turn.lock();
+            try {
+                if (ended == null) {
+                    finish(reason);
+                }
+            } finally {
+                turn.unlock();
             }
+        }
+
+        private void endWithoutTheGame(String reason) {
+            boolean mine;
+            try {
+                mine = turn.tryLock(HUNG_MILLIS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                mine = false;
+            }
+            if (!mine) {
+                throw new Refusal(ClientError.TIMEOUT, "The game hangs in the middle of a picture, so the recording "
+                        + "could not be ended. Try again when it responds.");
+            }
+            try {
+                end(reason);
+            } finally {
+                turn.unlock();
+            }
+        }
+
+        private void finish(String reason) {
             last = film == null ? 0 : Math.min(nanos.getAsLong(), first + TimeUnit.MILLISECONDS.toNanos(maxMillis));
             ended = reason;
             if (film == null) {

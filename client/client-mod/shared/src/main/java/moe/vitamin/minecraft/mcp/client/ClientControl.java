@@ -45,6 +45,7 @@ import moe.vitamin.minecraft.mcp.client.control.WindowPicture;
 import moe.vitamin.minecraft.mcp.client.diagnostics.Diagnosis;
 import moe.vitamin.minecraft.mcp.client.diagnostics.LogTap;
 import moe.vitamin.minecraft.mcp.client.diagnostics.PrivateFolders;
+import moe.vitamin.minecraft.mcp.client.game.Attention;
 import moe.vitamin.minecraft.mcp.client.game.Border;
 import moe.vitamin.minecraft.mcp.client.game.Crosshair;
 import moe.vitamin.minecraft.mcp.client.game.CursorGrab;
@@ -127,8 +128,10 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     private static final String RECENTLY_USED = " [VitaminMCP]";
     private static final String RECORDED = " [VitaminMCP is recording]";
     private static final String IN_CONTROL = " [VitaminMCP in control, Esc to stop]";
+    private static final String RECORDED_IN_CONTROL = " [VitaminMCP in control and recording, Esc to stop both]";
     private static final int RELEASE_SECONDS = 5;
     private static final int GRACE_MILLIS = 5_000;
+    private static final int LIST_MILLIS = 1_000;
 
     private static volatile ClientControl active;
 
@@ -230,6 +233,7 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     private void personStopped() {
         inUse.stopped();
+        recorder.personStopped();
         if (launched != null) {
             launched.personStopped();
         }
@@ -310,7 +314,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             state = observe(terrainReady);
             captures.frameFinished(state, now);
         }
-        String mark = input.held() ? IN_CONTROL : recorder.running() ? RECORDED : use.recent() ? RECENTLY_USED : null;
+        String mark = input.held() ? recorder.running() ? RECORDED_IN_CONTROL : IN_CONTROL
+                : recorder.running() ? RECORDED : use.recent() ? RECENTLY_USED : null;
         if (!Objects.equals(mark, titleMark)) {
             titleMark = mark;
             Minecraft.getInstance().updateTitle();
@@ -330,7 +335,11 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
             kept.forget();
         }
         recorder.beforeFlip();
-        border.draw(inUse.glow(input.held(), recorder.running(), place.allowed()));
+        boolean recorded = recorder.running();
+        if (recorded) {
+            Attention.keep();
+        }
+        border.draw(inUse.glow(input.held(), recorded, place.allowed()), recorded);
         for (CompletableFuture<WindowPicture> asked = windowPictures.poll(); asked != null;
                 asked = windowPictures.poll()) {
             asked.complete(Border.picture(view.width(), view.height(), DrawnView.guiScale()));
@@ -561,7 +570,20 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public Recording record(RecordRequest request) {
-        return whileAllowed(() -> recorder.start(request.maxMillis()));
+        Recording started = whileAllowed(() -> recorder.start(request.maxMillis()));
+        Thread.ofPlatform().daemon().name("VitaminMCP-client-recording").start(this::watchTheList);
+        return started;
+    }
+
+    private void watchTheList() {
+        try {
+            while (recorder.running()) {
+                Thread.sleep(LIST_MILLIS);
+                link.access().refresh();
+            }
+        } catch (InterruptedException shuttingDown) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

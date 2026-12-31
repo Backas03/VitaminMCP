@@ -30,4 +30,18 @@ class FrameSizeTest {
         assertEquals(new FrameSize(1280, 360), recording.shown(3000, 844));
         assertEquals(new FrameSize(1280, 1), recording.shown(10_000, 1));
     }
+
+    @Test
+    void noWindowGetsBarsOfOneLine() {
+        for (int width = 320; width < 4_000; width += 2) {
+            for (int height : new int[] {240, 480, 720, 1_008, 1_080, 1_234, 1_440, 2_160}) {
+                FrameSize size = FrameSize.of(width, height);
+                FrameSize shown = size.shown(width, height);
+                assertEquals(size, shown, width + "x" + height);
+                if (width <= 1_920 && height <= 1_080) {
+                    assertEquals(new FrameSize(width, height), size);
+                }
+            }
+        }
+    }
 }

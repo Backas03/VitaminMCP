@@ -17,11 +17,14 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import moe.vitamin.minecraft.mcp.client.control.Refusal;
 import moe.vitamin.minecraft.mcp.contract.client.RecordedFrame;
 import moe.vitamin.minecraft.mcp.contract.client.Recording;
@@ -212,6 +215,74 @@ class RecorderTest {
     }
 
     @Test
+    void aRecordingAfterAFreezeHasNothingOfTheOneBefore() throws Exception {
+        recorder = recorder(5_000, 100);
+        start(60_000);
+        play(20_000, 10);
+        lens.slow = true;
+        play(100, 10);
+        recorder.stop(null);
+        lens.slow = false;
+        lens.window = new FrameSize(32, 8);
+        clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
+
+        Recording next = start(60_000);
+        assertEquals(32, next.width());
+        play(300, 10);
+        Recording ended = stop();
+        List<RecordedFrame> frames = frames(ended.id());
+        assertEquals(0, frames.getFirst().millis());
+        assertTrue(frames.getLast().millis() <= 300, frames.getLast().millis() + " ms");
+    }
+
+    @Test
+    void aStartThatIsRefusedKeepsTheLastRecording() throws Exception {
+        recorder = recorder(200, 10_000);
+        Recording last = start(60_000);
+        play(300, 10);
+        stop();
+        lens.window = null;
+        assertEquals("not_rendering", refusal(starting()).code());
+        assertEquals(last.id(), recorder.stop(null).id());
+        assertFalse(frames(last.id()).isEmpty());
+        lens.window = SIZE;
+        lens.brokenFrom = 0;
+        assertThrows(ExecutionException.class, starting()::get);
+    }
+
+    @Test
+    void thePersonEndsItWithoutAnyRequest() throws Exception {
+        start(60_000);
+        play(300, 10);
+        recorder.personStopped();
+        play(10, 10);
+        assertFalse(recorder.running());
+        Recording ended = recorder.stop(null);
+        assertEquals(Recording.ENDED_PERSON, ended.ended());
+        assertEquals(310, ended.millis());
+    }
+
+    @Test
+    void saysWhenTheGameHangsInTheMiddleOfAPicture() throws Exception {
+        recorder = recorder(5_000, 100);
+        start(60_000);
+        CountDownLatch hangs = new CountDownLatch(1);
+        CountDownLatch goesOn = new CountDownLatch(1);
+        lens.onAim = () -> {
+            hangs.countDown();
+            goesOn.await();
+            return null;
+        };
+        CompletableFuture<Void> game = CompletableFuture.runAsync(() -> play(40, 40));
+        assertTrue(hangs.await(5, TimeUnit.SECONDS));
+        assertEquals("timeout", assertThrows(Refusal.class, () -> recorder.stop(null)).code());
+        lens.onAim = null;
+        goesOn.countDown();
+        game.get(5, TimeUnit.SECONDS);
+        assertEquals(Recording.ENDED_STOPPED, stop().ended());
+    }
+
+    @Test
     void aFailureOfTheGraphicsCardEndsOnlyTheRecording() throws Exception {
         start(60_000);
         play(300, 10);
@@ -238,21 +309,24 @@ class RecorderTest {
     }
 
     private Recording start(int maxMillis) throws Exception {
-        CompletableFuture<Recording> answer = CompletableFuture.supplyAsync(() -> recorder.start(maxMillis));
+        return flipping(() -> recorder.start(maxMillis)).get();
+    }
+
+    private CompletableFuture<Recording> starting() {
+        return flipping(() -> recorder.start(60_000));
+    }
+
+    private CompletableFuture<Recording> flipping(Supplier<Recording> request) {
+        CompletableFuture<Recording> answer = CompletableFuture.supplyAsync(request);
         while (!answer.isDone()) {
             recorder.beforeFlip();
             Thread.onSpinWait();
         }
-        return answer.get();
+        return answer;
     }
 
     private Recording stop() throws Exception {
-        CompletableFuture<Recording> answer = CompletableFuture.supplyAsync(() -> recorder.stop(null));
-        while (!answer.isDone()) {
-            recorder.beforeFlip();
-            Thread.onSpinWait();
-        }
-        return answer.get();
+        return flipping(() -> recorder.stop(null)).get();
     }
 
     private void play(int millis, int frameMillis) {
@@ -283,16 +357,32 @@ class RecorderTest {
         private boolean open;
         private boolean full;
         private boolean broken;
+        private boolean slow;
+        private int brokenFrom = Integer.MAX_VALUE;
+        private FrameSize window = SIZE;
+        private FrameSize opened;
+        private volatile Callable<Void> onAim;
 
         @Override
         public FrameSize open() {
             open = true;
-            return SIZE;
+            if (opened == null) {
+                opened = window;
+            }
+            return opened;
         }
 
         @Override
         public boolean aim(int millis) {
-            if (broken) {
+            Callable<Void> first = onAim;
+            if (first != null) {
+                try {
+                    first.call();
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                }
+            }
+            if (broken || millis >= brokenFrom) {
                 throw new IllegalStateException("The graphics card is gone");
             }
             if (full) {
@@ -305,6 +395,9 @@ class RecorderTest {
 
         @Override
         public void collect(Film film, boolean all) {
+            if (slow) {
+                return;
+            }
             for (Integer millis = pending.poll(); millis != null; millis = pending.poll()) {
                 ByteBuffer blank = film.nextBlank();
                 film.expose(blank.position(blank.limit()).flip(), millis);
@@ -314,6 +407,7 @@ class RecorderTest {
         @Override
         public void close() {
             open = false;
+            opened = null;
             pending.clear();
         }
     }

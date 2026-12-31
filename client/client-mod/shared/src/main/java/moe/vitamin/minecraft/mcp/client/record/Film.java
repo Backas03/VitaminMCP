@@ -1,5 +1,7 @@
 package moe.vitamin.minecraft.mcp.client.record;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -94,7 +96,6 @@ public final class Film {
         return task -> {
             Thread thread = new Thread(task, name);
             thread.setDaemon(true);
-            thread.setPriority(Thread.MIN_PRIORITY);
             return thread;
         };
     }
@@ -149,8 +150,9 @@ public final class Film {
     }
 
     private void append(RecordedFrame frame) throws IOException {
-        ByteBuffer whole = ByteBuffer.allocate(RecordedFrame.HEADER_BYTES + frame.jpeg().length)
-                .putInt(frame.millis()).putInt(frame.jpeg().length).put(frame.jpeg()).flip();
+        ByteArrayOutputStream written = new ByteArrayOutputStream(RecordedFrame.HEADER_BYTES + frame.jpeg().length);
+        frame.write(new DataOutputStream(written));
+        ByteBuffer whole = ByteBuffer.wrap(written.toByteArray());
         long at = bytes;
         while (whole.hasRemaining()) {
             at += file.write(whole, at);

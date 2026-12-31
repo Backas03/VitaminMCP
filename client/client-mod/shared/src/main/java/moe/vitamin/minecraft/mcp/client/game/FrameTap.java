@@ -20,6 +20,7 @@ import org.lwjgl.opengl.GL32;
 public final class FrameTap implements Lens {
 
     private static final int BUFFERS = 3;
+    private static final int MOST_ERRORS = 16;
     private static final long LONGEST_READ = TimeUnit.SECONDS.toNanos(1);
 
     private record Shot(int buffer, long fence, int millis) {
@@ -31,6 +32,7 @@ public final class FrameTap implements Lens {
     private FrameSize size;
     private Canvas frame;
     private Canvas half;
+    private boolean checked;
 
     @Override
     public FrameSize open() {
@@ -65,6 +67,9 @@ public final class FrameTap implements Lens {
         if (buffer == null) {
             return false;
         }
+        if (!checked) {
+            errors();
+        }
         Painting before = Painting.now();
         try {
             draw(window[0], window[1]);
@@ -79,7 +84,22 @@ public final class FrameTap implements Lens {
             before.restore();
         }
         pending.add(new Shot(buffer, GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0), millis));
+        if (!checked) {
+            int error = errors();
+            if (error != GL11.GL_NO_ERROR) {
+                throw new IllegalStateException("The graphics card refused to copy the window, error " + error);
+            }
+            checked = true;
+        }
         return true;
+    }
+
+    private static int errors() {
+        int first = GL11.glGetError();
+        for (int i = 0, next = first; i < MOST_ERRORS && next != GL11.GL_NO_ERROR; i++) {
+            next = GL11.glGetError();
+        }
+        return first;
     }
 
     private void draw(int windowWidth, int windowHeight) {
@@ -98,7 +118,7 @@ public final class FrameTap implements Lens {
         }
         int left = (size.width() - shown.width()) / 2;
         int top = (size.height() - shown.height()) / 2;
-        if (left > 0 || top > 0) {
+        if (!shown.equals(size)) {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, frame.framebuffer());
             GL11.glClearColor(0, 0, 0, 1);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
@@ -185,13 +205,18 @@ public final class FrameTap implements Lens {
             half = null;
         }
         size = null;
+        checked = false;
     }
 
     private static int[] windowSize() {
         int[] width = new int[1];
         int[] height = new int[1];
         GLFW.glfwGetFramebufferSize(GameWindow.handle(), width, height);
-        return new int[] {width[0], height[0]};
+        return new int[] {even(width[0]), even(height[0])};
+    }
+
+    private static int even(int length) {
+        return length > 1 ? length / 2 * 2 : length;
     }
 
     private record Canvas(int framebuffer, int pixels, int width, int height) {
