@@ -822,6 +822,33 @@ jobs:
             "https://github.com/SpigotMC/BungeeCord/releases/download/build/${BUNGEECORD_BUILD}/BungeeCord.jar"
           echo "${BUNGEECORD_SHA256}  bungeecord.jar" | sha256sum -c -
 
+      - name: Install ffmpeg where a recording becomes an MP4
+        if: matrix.check == 'control' && (runner.os == 'Linux' || matrix.mc == '1.21.8') && matrix.os != 'macos-15-intel'
+        shell: bash
+        env:
+          FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z
+          FFMPEG_SHA256: 835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get install -y --no-install-recommends ffmpeg
+              program=$(command -v ffmpeg) ;;
+            macOS)
+              brew install ffmpeg
+              program=$(command -v ffmpeg) ;;
+            Windows)
+              temp=$(cygpath -u "$RUNNER_TEMP")
+              $CURL -o "$temp/ffmpeg.7z" "$FFMPEG_URL"
+              echo "$FFMPEG_SHA256  $temp/ffmpeg.7z" | sha256sum -c -
+              7z x -y -o"$(cygpath -w "$temp/ffmpeg")" "$(cygpath -w "$temp/ffmpeg.7z")" > /dev/null
+              program=$(ls "$temp"/ffmpeg/*/bin/ffmpeg.exe)
+              cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
+              program=$(cygpath -m "$program") ;;
+          esac
+          echo "FFMPEG=$program" >> "$GITHUB_ENV"
+
       - name: Set up Node for the bot runner
         if: contains(fromJSON('["proxy", "proxy-bungee"]'), matrix.check)
         uses: actions/setup-node@v5
@@ -930,6 +957,9 @@ jobs:
             control | attach | refusals | pairing | proxy | proxy-bungee | diagnose | act)
               jars=("-Pmcp.jar=$(path "$PWD/jars/mcp-server.jar")" "-Pagent.jar=$(path "$PWD/jars/VitaminMCP.jar")") ;;
           esac
+          if [ -n "${FFMPEG:-}" ]; then
+            jars+=("-Pffmpeg=$FFMPEG")
+          fi
           if [ "$CHECK" = "pairing" ] || [ "$CHECK" = "proxy" ]; then
             jars+=("-Pvelocity.jar=$(path "$PWD/velocity.jar")")
           fi
