@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.awt.Color;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -29,6 +30,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -259,6 +261,33 @@ class ControlStopTest {
                 "command_exec {\"command\":\"second\"}"), commands());
         assertEquals(1, acts().size());
         assertEquals(List.of(released(acts().get(0))), releases());
+    }
+
+    @Test
+    void theEndOfTheInputStopsAVideoThatIsBeingMade() throws Exception {
+        mod.filming(64, 64, 100, Film.of(64, 64, 100, Color.RED));
+        mod.framesSent = 10;
+        mod.silent = Set.of(ClientWire.RECORD_FRAMES);
+        CountDownLatch reading = new CountDownLatch(1);
+        mod.during = path -> {
+            if (path.equals(ClientWire.RECORD_FRAMES)) {
+                reading.countDown();
+            }
+        };
+        Stdio stdio = new Stdio();
+        stdio.send(start(1));
+        stdio.send(record(2, "record_start"));
+        stdio.send(record(3, "record_stop"));
+        assertEquals(1, stdio.next().path("id").asInt());
+        assertFalse(stdio.next().path("result").path("isError").asBoolean(true));
+        await(reading);
+        stdio.send(record(4, "record_start"));
+        stdio.send(command(5, "last"));
+
+        assertEquals(List.of(5),
+                stdio.rest().stream().map(line -> line.path("id").asInt()).toList());
+        assertEquals(List.of("POST", "DELETE", "GET"), mod.asked(ClientWire.RECORD).stream()
+                .map(asked -> asked.substring(0, asked.indexOf(' '))).toList());
     }
 
     @Test
@@ -509,6 +538,10 @@ class ControlStopTest {
     private static String act(int id, String step) {
         return call(id, "client_act",
                 MAPPER.createObjectNode().set("steps", json("[" + step + "]")));
+    }
+
+    private static String record(int id, String what) {
+        return call(id, "client_inspect", MAPPER.createObjectNode().put("what", what));
     }
 
     private static String scenario(int id, String... steps) {

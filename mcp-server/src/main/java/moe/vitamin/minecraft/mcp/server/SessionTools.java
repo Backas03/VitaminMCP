@@ -269,8 +269,9 @@ final class SessionTools {
         return tools;
     }
 
-    static boolean controlsClient(String name, JsonNode arguments) {
-        if (ClientTools.ACT.equals(name)) {
+    static boolean endsWithTheInput(String name, JsonNode arguments) {
+        if (ClientTools.ACT.equals(name)
+                || ClientTools.INSPECT.equals(name) && ClientTools.records(given(arguments))) {
             return true;
         }
         if (!"bot_run_scenario".equals(name) || arguments == null) {
@@ -285,7 +286,7 @@ final class SessionTools {
 
     ToolResult invoke(String name, JsonNode arguments, Call call) {
         if (ClientTools.INSPECT.equals(name)) {
-            return withClient(name).inspect(given(arguments), sessions);
+            return withClient(name).inspect(given(arguments), sessions, call);
         }
         if (ClientTools.ACT.equals(name)) {
             return withClient(name).act(given(arguments), sessions, call);

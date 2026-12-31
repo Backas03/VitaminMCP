@@ -54,8 +54,8 @@ public final class VitaminMcpServer {
 
     record Accepted(JsonNode id, String method, JsonNode params, Call call) {
 
-        private boolean controlsClient() {
-            return "tools/call".equals(method) && SessionTools.controlsClient(
+        private boolean endsWithTheInput() {
+            return "tools/call".equals(method) && SessionTools.endsWithTheInput(
                     params.path("name").asText(""), params.get("arguments"));
         }
     }
@@ -175,7 +175,7 @@ public final class VitaminMcpServer {
                 });
             }
         } finally {
-            waiting.values().stream().filter(Accepted::controlsClient)
+            waiting.values().stream().filter(Accepted::endsWithTheInput)
                     .forEach(accepted -> accepted.call().cancel());
             tools.closeLaunch();
             worker.close();

@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -32,6 +33,7 @@ import javax.imageio.ImageIO;
 import moe.vitamin.minecraft.mcp.contract.client.ClientError;
 import moe.vitamin.minecraft.mcp.contract.client.ClientHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.ClientWire;
+import moe.vitamin.minecraft.mcp.contract.client.RecordedFrame;
 
 final class StandInMod implements AutoCloseable {
 
@@ -50,6 +52,8 @@ final class StandInMod implements AutoCloseable {
     final ObjectNode screenshot = fixture("screenshot-slots");
     final ObjectNode wait = fixture("wait-matched");
     final ObjectNode rejoined = fixture("rejoin-joined");
+    final ObjectNode recordingRunning = fixture("recording-running");
+    final ObjectNode recordingEnded = fixture("recording-ended");
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     volatile Consumer<String> during = path -> { };
     volatile Set<String> silent = Set.of();
@@ -61,6 +65,11 @@ final class StandInMod implements AutoCloseable {
     volatile boolean actsUntilStopped;
     volatile boolean hangsUpOnAct;
     volatile boolean actIsSilent;
+    volatile boolean recordingRuns;
+    volatile boolean recordingKept;
+    volatile ObjectNode recordFailure;
+    volatile byte[] frames = {};
+    volatile int framesSent = Integer.MAX_VALUE;
     final Semaphore released = new Semaphore(0);
     final BlockingQueue<Integer> actStatuses = new LinkedBlockingQueue<>();
     private final Map<String, CompletableFuture<Void>> ended = new ConcurrentHashMap<>();
@@ -89,6 +98,8 @@ final class StandInMod implements AutoCloseable {
         server.createContext(ClientWire.WAIT, exchange -> answer(exchange, wait));
         server.createContext(ClientWire.REJOIN, exchange -> answer(exchange, rejoined));
         server.createContext(ClientWire.ACT, this::act);
+        server.createContext(ClientWire.RECORD, this::record);
+        server.createContext(ClientWire.RECORD_FRAMES, this::frames);
         server.start();
         new ClientHandshake(id, server.getAddress().getPort(), "secret", ClientWire.VERSION,
                 "0.1.0", "1.21.8").write();
@@ -104,6 +115,68 @@ final class StandInMod implements AutoCloseable {
     StandInMod knowingProxies() {
         ((ArrayNode) hello.path("features")).add("proxy_command").add("rejoin");
         return this;
+    }
+
+    StandInMod filming(int width, int height, long millis, List<RecordedFrame> film)
+            throws IOException {
+        ((ArrayNode) hello.path("features")).add("record");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        for (RecordedFrame frame : film) {
+            frame.write(new DataOutputStream(bytes));
+        }
+        frames = bytes.toByteArray();
+        for (ObjectNode recording : List.of(recordingRunning, recordingEnded)) {
+            recording.put("width", width).put("height", height);
+        }
+        recordingEnded.put("millis", millis).put("frames", film.size()).put("bytes", bytes.size());
+        return this;
+    }
+
+    void leavesTheServer() {
+        hello.put("phase", "title").putNull("player").putNull("server");
+    }
+
+    private void record(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            String asked = new String(
+                    exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            requests.add((exchange.getRequestMethod() + " " + exchange.getRequestURI() + " "
+                    + asked).strip());
+            during.accept(ClientWire.RECORD);
+            boolean starts = "POST".equals(exchange.getRequestMethod());
+            if (recordFailure != null) {
+                send(exchange, status(recordFailure), recordFailure);
+            } else if (starts && recordingRuns) {
+                send(exchange, 409, failure("busy", "This game is being recorded already."));
+            } else if (!starts && !recordingKept) {
+                send(exchange, 409, fixture("error-not-recording"));
+            } else {
+                recordingRuns = starts;
+                recordingKept = true;
+                send(exchange, 200, starts ? recordingRunning : recordingEnded);
+            }
+        }
+    }
+
+    private void frames(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            during.accept(ClientWire.RECORD_FRAMES);
+            if (!recordingKept || !("recording=" + recordingEnded.path("id").asText())
+                    .equals(exchange.getRequestURI().getQuery())) {
+                send(exchange, 409, fixture("error-not-recording"));
+                return;
+            }
+            exchange.sendResponseHeaders(200, frames.length);
+            exchange.getResponseBody().write(
+                    frames, 0, Math.min(framesSent, frames.length));
+            exchange.getResponseBody().flush();
+            if (silent.contains(ClientWire.RECORD_FRAMES)) {
+                closed.await();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     static ObjectNode fixture(String name) {

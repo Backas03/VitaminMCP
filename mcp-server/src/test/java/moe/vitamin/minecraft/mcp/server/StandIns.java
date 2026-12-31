@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,8 +26,8 @@ final class StandIns {
 
     final Map<String, Session> sessions = new LinkedHashMap<>();
     final AtomicLong skippedNanos = new AtomicLong();
-    final ClientTools tools =
-            new ClientTools(PATIENCE, () -> System.nanoTime() + skippedNanos.get());
+    final Map<String, String> environment = new HashMap<>();
+    final ClientTools tools;
     private final Path home;
     private final String realHome;
     private final List<AutoCloseable> open = new ArrayList<>();
@@ -36,6 +37,8 @@ final class StandIns {
         this.home = home;
         realHome = System.getProperty("user.home");
         System.setProperty("user.home", home.toString());
+        tools = new ClientTools(PATIENCE, () -> System.nanoTime() + skippedNanos.get(),
+                StandInFfmpeg.with(environment::get));
         open.add(tools::close);
     }
 
@@ -99,7 +102,11 @@ final class StandIns {
     }
 
     JsonNode state() {
-        return tools.inspect(MAPPER.createObjectNode().put("what", "state"), sessions).payload();
+        return inspect("{'what':'state'}", new Call());
+    }
+
+    JsonNode inspect(String arguments, Call call) {
+        return tools.inspect(json(arguments), sessions, call).payload();
     }
 
     static JsonNode json(String text) {

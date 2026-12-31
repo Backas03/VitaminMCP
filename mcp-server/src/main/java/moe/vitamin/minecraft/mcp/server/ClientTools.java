@@ -44,6 +44,8 @@ import moe.vitamin.minecraft.mcp.contract.client.ClientLogCursor;
 import moe.vitamin.minecraft.mcp.contract.client.ClientPhase;
 import moe.vitamin.minecraft.mcp.contract.client.ClientState;
 import moe.vitamin.minecraft.mcp.contract.client.DiagnosticsQuery;
+import moe.vitamin.minecraft.mcp.contract.client.RecordRequest;
+import moe.vitamin.minecraft.mcp.contract.client.Recording;
 import moe.vitamin.minecraft.mcp.contract.client.RejoinReply;
 import moe.vitamin.minecraft.mcp.contract.client.Screenshot;
 import moe.vitamin.minecraft.mcp.contract.client.ScreenshotRequest;
@@ -68,11 +70,14 @@ final class ClientTools {
     private static final String SCREENSHOT = "screenshot";
     private static final String STATE = "state";
     private static final String DIAGNOSTICS = "diagnostics";
-    private static final List<String> READINGS = List.of(SCREENSHOT, STATE, DIAGNOSTICS);
+    private static final String RECORD_START = "record_start";
+    private static final String RECORD_STOP = "record_stop";
+    private static final List<String> READINGS =
+            List.of(SCREENSHOT, STATE, DIAGNOSTICS, RECORD_START, RECORD_STOP);
     private static final Map<String, String> BELONGS_TO = Map.of(
             "timeoutMillis", SCREENSHOT, "region", SCREENSHOT, "annotate", SCREENSHOT,
             "width", SCREENSHOT, "height", SCREENSHOT, "guiScale", SCREENSHOT,
-            "cursor", DIAGNOSTICS, "limit", DIAGNOSTICS);
+            "cursor", DIAGNOSTICS, "limit", DIAGNOSTICS, "maxSeconds", RECORD_START);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Duration ROSTER_WAIT = Duration.ofSeconds(1);
@@ -149,6 +154,8 @@ final class ClientTools {
     private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
             + "client_pack_loaded when a pack was sent.";
     private static final Pattern CODED = Pattern.compile("((?:[a-z_]+: )?)(.*)", Pattern.DOTALL);
+    private static final int MIN_SECONDS = RecordRequest.MIN_MILLIS / 1_000;
+    private static final int MAX_SECONDS = RecordRequest.MAX_MILLIS / 1_000;
     private static final int SYNC_TICKS = 2;
     private static final int SYNC_TIMEOUT_MILLIS = 5_000;
     private static final int MAX_SCREEN_CHARS = 200;
@@ -165,19 +172,22 @@ final class ClientTools {
     private final Duration agentLimit;
     private final LongSupplier nanos;
     private final ClientControl control;
+    private final Ffmpeg ffmpeg;
+    private Chosen lastRecorded;
 
     ClientTools() {
-        this(AGENT_LIMIT, System::nanoTime);
+        this(AGENT_LIMIT, System::nanoTime, new Ffmpeg());
     }
 
-    ClientTools(Duration agentLimit, LongSupplier nanos) {
-        this(new ClientLink(), new ShotStore(), new HashMap<>(), null, agentLimit, nanos);
+    ClientTools(Duration agentLimit, LongSupplier nanos, Ffmpeg ffmpeg) {
+        this(new ClientLink(), new ShotStore(), ffmpeg, new HashMap<>(), null, agentLimit, nanos);
     }
 
-    private ClientTools(ClientLink link, ShotStore store,
+    private ClientTools(ClientLink link, ShotStore store, Ffmpeg ffmpeg,
             Map<String, ClientPairing.Remembered> remembered, Long deadline,
             Duration agentLimit, LongSupplier nanos) {
         this.link = link;
+        this.ffmpeg = ffmpeg;
         this.control = new ClientControl(link, nanos);
         this.store = store;
         this.remembered = remembered;
@@ -312,6 +322,11 @@ final class ClientTools {
                 .put("description", "For what='diagnostics': most log lines to return. Default "
                         + DiagnosticsQuery.DEFAULT_LIMIT + ", at most "
                         + DiagnosticsQuery.MAX_LIMIT + ".");
+        properties.putObject("maxSeconds")
+                .put("type", "integer")
+                .put("description", "For what='record_start': after this many seconds the "
+                        + "recording ends by itself. " + MIN_SECONDS + " to " + MAX_SECONDS
+                        + ", default " + MAX_SECONDS + ".");
     }
 
     static String description() {
@@ -323,6 +338,12 @@ final class ClientTools {
                 + "what='diagnostics' says why something looks wrong: the status of each resource "
                 + "pack the server sent, missing textures, models, fonts and glyphs, broken pack "
                 + "files, why the client was disconnected, and the game's log. "
+                + "what='record_start' starts a video for the person to watch, and "
+                + "what='record_stop' ends it and returns its 'file': give them that path, the "
+                + "video is not shown to you. Use other tools in between. It has no sound; the "
+                + "mouse pointer is drawn into it while a menu is open. It is filmed only while "
+                + "the game is on an allowed server and ends when the game leaves it; record_stop "
+                + "still works then, and without 'client' it takes the client last recorded. "
                 + "Start the session first so the client can be "
                 + "paired with it; 'pairedBy' says how sure that is ('last_pair' and 'address' "
                 + "are inferences, not identity). The image is shrunk to at most 1280 pixels on "
@@ -381,7 +402,11 @@ final class ClientTools {
         }
     }
 
-    ToolResult inspect(JsonNode args, Map<String, Session> sessions) {
+    static boolean records(JsonNode args) {
+        return List.of(RECORD_START, RECORD_STOP).contains(args.path("what").asText());
+    }
+
+    ToolResult inspect(JsonNode args, Map<String, Session> sessions, Call call) {
         String what = args.path("what").asText(SCREENSHOT);
         if (!READINGS.contains(what)) {
             throw new IllegalArgumentException("bad_request: 'what' must be one of " + READINGS
@@ -396,11 +421,14 @@ final class ClientTools {
         ScreenshotRequest shot = request(args);
         ShotImage.Region region = region(args.get("region"));
         DiagnosticsQuery query = query(args);
+        int seconds = seconds(args);
         Asked asked = asked(
                 args.path("client").asText(""), session(args, sessions), false, sessions);
         return said(() -> switch (what) {
             case STATE -> ToolResult.of(state(asked));
             case DIAGNOSTICS -> ToolResult.of(diagnostics(asked, query));
+            case RECORD_START -> ToolResult.of(startRecording(asked, seconds, call));
+            case RECORD_STOP -> ToolResult.of(stopRecording(asked, call));
             default -> picture(asked, shot, region);
         });
     }
@@ -1454,7 +1482,7 @@ final class ClientTools {
                 ScreenshotRequest.ANNOTATE_NONE);
         Asked asked = asked(client, session, true, new LinkedHashMap<>(sessions))
                 .forAStartedGame();
-        ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
+        ClientTools hurried = new ClientTools(link, store, ffmpeg, new HashMap<>(remembered),
                 System.nanoTime() + limit.toNanos(), agentLimit, System::nanoTime);
         FutureTask<ToolResult> work = new FutureTask<>(
                 () -> said(() -> hurried.picture(asked, request, null)));
@@ -1705,6 +1733,139 @@ final class ClientTools {
         return new ToolResult(result, List.of(new ToolResult.Image("image/png", shown.png())));
     }
 
+    private ObjectNode startRecording(Asked asked, int seconds, Call call) {
+        Ffmpeg.Found found = ffmpeg.find();
+        Chosen chosen = choose(asked);
+        Recording running;
+        try {
+            running = link.startRecording(chosen.client(), new RecordRequest(seconds * 1_000));
+        } catch (ClientLink.ClientException e) {
+            throw !ClientError.BUSY.wire().equals(e.code()) ? e : new IllegalStateException(
+                    e.code() + ": " + withoutFullStop(
+                            ClientReport.printable(e.getMessage(), MAX_MESSAGE_CHARS))
+                            + ". A recording ends with what='" + RECORD_STOP + "'.", e);
+        }
+        if (call.cancelled()) {
+            link.stopRecording(chosen.client());
+            throw new IllegalStateException(ClientError.CANCELLED.wire()
+                    + ": the recording was stopped again.");
+        }
+        lastRecorded = chosen;
+        ObjectNode result = identified(chosen);
+        putFailures(result, asked.failures());
+        result.put("recording", true);
+        result.put("width", running.width());
+        result.put("height", running.height());
+        result.put("maxSeconds", seconds);
+        result.put("format", found.program() == null ? Videos.GIF : Videos.MP4);
+        if (found.note() != null) {
+            result.put("note", found.note());
+        }
+        return result;
+    }
+
+    private ObjectNode stopRecording(Asked asked, Call call) {
+        Chosen chosen = recorded(asked);
+        Recording ended;
+        try {
+            ended = link.stopRecording(chosen.client());
+        } catch (ClientLink.ClientException e) {
+            if (ClientError.NOT_RECORDING.wire().equals(e.code())) {
+                forgetRecorded(chosen);
+            }
+            throw e;
+        }
+        if (ended.frames() < 1) {
+            forgetRecorded(chosen);
+            throw new IllegalStateException(ClientError.INTERNAL.wire() + ": the recording has "
+                    + "no picture in it (" + ended.ended() + "), so there is no video.");
+        }
+        CompletableFuture<Void> stopped = new CompletableFuture<>();
+        call.onCancel(() -> stopped.complete(null));
+        ObjectNode result = identified(chosen);
+        putFailures(result, asked.failures());
+        try {
+            Videos.Made made = new Videos(store, ffmpeg).make(
+                    ended, () -> link.frames(chosen.client(), ended, stopped), stopped);
+            ObjectNode video = described(ended, made);
+            byte[] record = MAPPER.writeValueAsBytes(result.deepCopy().setAll(video));
+            result.put("file",
+                    store.keep(made.unfinished(), made.format(), record).toString());
+            result.setAll(video);
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "internal: the video could not be saved: " + e.getMessage(), e);
+        }
+        forgetRecorded(chosen);
+        return result;
+    }
+
+    private static ObjectNode described(Recording ended, Videos.Made made) {
+        ObjectNode video = MAPPER.createObjectNode();
+        video.put("format", made.format());
+        video.put("seconds", ended.millis() / 1_000.0);
+        video.put("width", made.width());
+        video.put("height", made.height());
+        video.put("framesRecorded", ended.frames());
+        video.put("framesSkipped", ended.skipped());
+        video.put("ended", ended.ended());
+        String note = inOne(whyItEnded(ended.ended()), made.note());
+        if (note != null) {
+            video.put("note", note);
+        }
+        return video;
+    }
+
+    private static String whyItEnded(String ended) {
+        return switch (ended) {
+            case Recording.ENDED_STOPPED -> null;
+            case Recording.ENDED_TIME_LIMIT -> "The recording ended by itself after maxSeconds, "
+                    + "so what came later is not in the video.";
+            case Recording.ENDED_SIZE_LIMIT -> "The recording ended by itself because it had "
+                    + "become too large, so what came later is not in the video.";
+            case Recording.ENDED_LEFT_SERVER -> "The recording ended when the game left the "
+                    + "server.";
+            default -> "The recording broke off in the game, so the end is missing. The game's "
+                    + "log may say why: what='" + DIAGNOSTICS + "'.";
+        };
+    }
+
+    private Chosen recorded(Asked asked) {
+        if (!asked.client().isEmpty()) {
+            ClientLink.Client client = named(asked.client(), discover());
+            return isLastRecorded(client) ? lastRecorded : resolve(client, true, asked.session(),
+                    asked.sessions(), asked.failures());
+        }
+        if (lastRecorded == null || !asked.session().isEmpty()
+                && !asked.session().equals(lastRecorded.session())) {
+            return choose(asked);
+        }
+        Chosen last = lastRecorded;
+        try {
+            link.hello(last.client().handshake(), INSPECT_WAIT);
+            return last;
+        } catch (ClientLink.ClientException e) {
+            if (ClientError.TIMEOUT.wire().equals(e.code())) {
+                throw e;
+            }
+            forgetRecorded(last);
+            throw new IllegalStateException(ClientLink.NO_CLIENT + ": client '"
+                    + last.client().hello().instanceId() + "', which was recorded last, does not "
+                    + "answer any more, and a recording is lost when its game ends.", e);
+        }
+    }
+
+    private boolean isLastRecorded(ClientLink.Client client) {
+        return lastRecorded != null && lastRecorded.client().hello().instanceId()
+                .equals(client.hello().instanceId());
+    }
+
+    private void forgetRecorded(Chosen chosen) {
+        if (isLastRecorded(chosen.client())) {
+            lastRecorded = null;
+        }
+    }
+
     private static byte[] png(Screenshot shot) {
         try {
             return shot.image();
@@ -1885,7 +2046,7 @@ final class ClientTools {
     }
 
     private String evidenceOf(Asked asked, long since) {
-        ClientTools hurried = new ClientTools(link, store, new HashMap<>(remembered),
+        ClientTools hurried = new ClientTools(link, store, ffmpeg, new HashMap<>(remembered),
                 System.nanoTime() + EVIDENCE_WORK.toNanos(), agentLimit, System::nanoTime);
         Evidence evidence = new Evidence();
         FutureTask<Void> work =
@@ -2300,6 +2461,15 @@ final class ClientTools {
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("bad_request: " + e.getMessage(), e);
         }
+    }
+
+    private static int seconds(JsonNode args) {
+        Integer seconds = whole(args, "maxSeconds");
+        if (seconds != null && (seconds < MIN_SECONDS || seconds > MAX_SECONDS)) {
+            throw new IllegalArgumentException("bad_request: 'maxSeconds' must be from "
+                    + MIN_SECONDS + " to " + MAX_SECONDS + " but was " + seconds + ".");
+        }
+        return seconds == null ? MAX_SECONDS : seconds;
     }
 
     private static Integer whole(JsonNode args, String argument) {

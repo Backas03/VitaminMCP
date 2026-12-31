@@ -137,6 +137,11 @@ class ClientReadingTest {
                 "{\"what\":\"diagnostics\",\"annotate\":\"none\"}",
                 "{\"what\":\"diagnostics\",\"region\":{\"x\":0,\"y\":0,\"width\":1,\"height\":1}}",
                 "{\"what\":\"screenshot\",\"cursor\":\"client-1:2\"}",
+                "{\"what\":\"record_start\",\"timeoutMillis\":1000}",
+                "{\"what\":\"record_start\",\"width\":1920,\"height\":1080}",
+                "{\"what\":\"record_stop\",\"cursor\":\"client-1:2\"}",
+                "{\"what\":\"record_stop\",\"maxSeconds\":5}",
+                "{\"maxSeconds\":5}",
                 "{\"limit\":5}")) {
             assertRefused(inspect(arguments), "bad_request", "belongs to what=");
         }
@@ -146,6 +151,10 @@ class ClientReadingTest {
         assertRefused(inspect("{\"width\":1920.5,\"height\":1080}"), "bad_request", "'width'");
         assertRefused(inspect("{\"guiScale\":25}"), "bad_request", "guiScale must be from 0");
         assertRefused(inspect("{\"timeoutMillis\":60001}"), "bad_request", "timeoutMillis");
+        for (String seconds : List.of("0", "61", "1.5", "\"5\"")) {
+            assertRefused(inspect("{\"what\":\"record_start\",\"maxSeconds\":" + seconds + "}"),
+                    "bad_request", "'maxSeconds'");
+        }
         for (String limit : List.of("0", "201", "\"5\"", "1.5")) {
             assertRefused(inspect("{\"what\":\"diagnostics\",\"limit\":" + limit + "}"),
                     "bad_request", "limit");
@@ -324,10 +333,12 @@ class ClientReadingTest {
         ObjectNode properties = MAPPER.createObjectNode();
         ClientTools.describe(properties);
 
-        assertEquals("[\"screenshot\",\"state\",\"diagnostics\"]",
+        assertEquals("[\"screenshot\",\"state\",\"diagnostics\",\"record_start\","
+                        + "\"record_stop\"]",
                 properties.path("what").path("enum").toString());
         for (String argument : List.of("session", "client", "timeoutMillis", "region",
-                "annotate", "width", "height", "guiScale", "cursor", "limit")) {
+                "annotate", "width", "height", "guiScale", "cursor", "limit",
+                "maxSeconds")) {
             assertFalse(properties.path(argument).path("description").asText().isEmpty(),
                     argument);
         }

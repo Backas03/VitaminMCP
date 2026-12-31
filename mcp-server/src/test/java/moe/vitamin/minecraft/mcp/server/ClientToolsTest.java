@@ -398,7 +398,8 @@ class ClientToolsTest {
         VitaminMcpServer server = server(true);
 
         assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("what", "video")),
-                "bad_request", "[screenshot, state, diagnostics]");
+                "bad_request",
+                "[screenshot, state, diagnostics, record_start, record_stop]");
         assertRefused(call(server, "client_inspect",
                 MAPPER.createObjectNode().put("timeoutMillis", 60_001)), "bad_request", "60000");
         assertRefused(call(server, "client_inspect", MAPPER.createObjectNode().put("region", "a")),
