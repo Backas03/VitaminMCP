@@ -127,18 +127,18 @@ export async function ensureJar(version, name, { log = () => {} } = {}) {
 
   log(`downloading ${name} (${version})`);
 
-  const response = await fetch(url, { redirect: 'follow' });
-  if (!response.ok || !response.body) {
-    throw new Error(
-      `Could not download ${name}: ${response.status} ${response.statusText}\n  ${url}`,
-    );
-  }
-
-  const hash = createHash('sha256');
-  const source = Readable.fromWeb(response.body);
-  source.on('data', (chunk) => hash.update(chunk));
-
   try {
+    const response = await fetch(url, { redirect: 'follow' });
+    if (!response.ok || !response.body) {
+      throw new Error(
+        `Could not download ${name}: ${response.status} ${response.statusText}\n  ${url}`,
+      );
+    }
+
+    const hash = createHash('sha256');
+    const source = Readable.fromWeb(response.body);
+    source.on('data', (chunk) => hash.update(chunk));
+
     await pipeline(source, createWriteStream(partial));
 
     const actual = hash.digest('hex');
@@ -199,15 +199,14 @@ export async function ensureAsset(version, name, { log = () => {} } = {}) {
   await fs.writeFile(partial, '');
   const url = `${RELEASES}/${version}/${name}`;
   log(`downloading ${name} (${version})`);
-  const response = await fetch(url, { redirect: 'follow' });
-  if (!response.ok || !response.body) {
-    await fs.rm(partial, { force: true });
-    throw new Error(`Could not download ${name}: ${response.status} ${response.statusText}\n  ${url}`);
-  }
-  const hash = createHash('sha256');
-  const source = Readable.fromWeb(response.body);
-  source.on('data', (chunk) => hash.update(chunk));
   try {
+    const response = await fetch(url, { redirect: 'follow' });
+    if (!response.ok || !response.body) {
+      throw new Error(`Could not download ${name}: ${response.status} ${response.statusText}\n  ${url}`);
+    }
+    const hash = createHash('sha256');
+    const source = Readable.fromWeb(response.body);
+    source.on('data', (chunk) => hash.update(chunk));
     await pipeline(source, createWriteStream(partial));
     const actual = hash.digest('hex');
     if (actual !== expected) {
