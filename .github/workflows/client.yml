@@ -243,6 +243,8 @@ jobs:
       - name: Test the MCP server and the testkit
         run: |
           set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
           ./gradlew :mcp-server:test --rerun :testkit:test --rerun --no-daemon
           needs_a_server=(
             mcp-server/build/test-results/test/TEST-moe.vitamin.minecraft.mcp.server.SessionLiveTest.xml
@@ -321,7 +323,11 @@ jobs:
             filters+=(--tests "moe.vitamin.minecraft.mcp.smoke.${class}")
           done
           also=()
-          if [ "$PART" = "the rest" ]; then also=(pack); fi
+          if [ "$PART" = "the rest" ]; then
+            also=(pack)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
           ./gradlew -p client/smoke test --rerun -Ptest.forks=1 "${filters[@]}" ${also[@]+"${also[@]}"} --no-daemon
           failed=0
           for class in "${classes[@]}"; do
