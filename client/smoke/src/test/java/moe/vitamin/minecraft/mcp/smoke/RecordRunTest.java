@@ -143,10 +143,17 @@ class RecordRunTest {
         private boolean showsTheModel;
         private int videoIsShorterBy;
         private int videoHeight;
+        private int drawn;
 
         FakeFilm(Supplier<String> set, BooleanSupplier menu) {
             this.set = set;
             this.menu = menu;
+        }
+
+        synchronized int drawnSinceAsked() {
+            int since = drawn;
+            drawn = 0;
+            return since;
         }
 
         synchronized ClientControl.Response start() {
@@ -208,6 +215,7 @@ class RecordRunTest {
         }
 
         private void shoot(int count) {
+            drawn += count;
             for (int i = 0; i < count; i++) {
                 add(Screens.normal(frozen ? startedWith : set.get()), false);
             }

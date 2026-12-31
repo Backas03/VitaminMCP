@@ -48,6 +48,7 @@ final class RecordRun implements SmokeRun.Stage {
 
     static final int[] POINTER = {496, 378};
     static final String INVENTORY = "key.keyboard.e";
+    private static final String NO_ONE_USES = "key.keyboard.f9";
     private static final int MOST_A_SECOND = 30;
     private static final int MENU_TICKS = 20;
     private static final double LEAST_SHARE = 0.75;
@@ -112,9 +113,10 @@ final class RecordRun implements SmokeRun.Stage {
         BufferedImage plain = image(client.screenshot());
         report.put("framesPerSecondBefore", framesPerSecond());
         report.put("started", client.record());
-        double pace = framesPerSecond();
-        report.put("framesPerSecondWhileRecording", pace);
+        long before = client.frame();
+        report.put("framesPerSecondWhileRecording", framesPerSecond());
         play();
+        long drawn = client.frame() - before;
         Map<String, Object> ended = client.stopRecording();
         closeTheMenu();
         report.put("ended", ended);
@@ -122,7 +124,7 @@ final class RecordRun implements SmokeRun.Stage {
         if (frames.isEmpty()) {
             throw new SmokeException("the recording has no frames");
         }
-        times(ended, frames, pace);
+        times(ended, frames, drawn);
         pictures(frames, plain);
     }
 
@@ -196,7 +198,7 @@ final class RecordRun implements SmokeRun.Stage {
         }
     }
 
-    private void times(Map<String, Object> ended, List<Frame> frames, double pace) {
+    private void times(Map<String, Object> ended, List<Frame> frames, long drawn) {
         expect("stopped".equals(ended.get("ended")), "the recording ended as " + ended.get("ended"));
         expect(frames.size() == whole(ended, "frames"), "the game says " + ended.get("frames") + " frames and sent "
                 + frames.size());
@@ -211,11 +213,12 @@ final class RecordRun implements SmokeRun.Stage {
         int millis = whole(ended, "millis");
         expect(frames.getLast().millis() <= millis, "the last frame is at " + frames.getLast().millis()
                 + " ms of " + millis);
-        double expected = Math.min(MOST_A_SECOND, pace) * millis / 1_000;
-        double taken = frames.size() + whole(ended, "skipped");
+        double expected = Math.min(drawn, MOST_A_SECOND * millis / 1_000.0);
+        int taken = frames.size() + whole(ended, "skipped");
+        report.put("framesDrawnMeanwhile", drawn);
         report.put("shareOfTheFramesToTake", taken / expected);
-        expect(taken >= LEAST_SHARE * expected, String.format(
-                "the game took %.0f frames in %d ms and drew %.1f a second", taken, millis, pace));
+        expect(taken >= LEAST_SHARE * expected, "the game took " + taken + " frames in " + millis + " ms and drew "
+                + drawn);
         expect(frames.size() <= (MOST_A_SECOND + 1) * millis / 1_000.0 + 2, frames.size() + " frames in " + millis
                 + " ms are more than " + MOST_A_SECOND + " a second");
     }
@@ -307,6 +310,7 @@ final class RecordRun implements SmokeRun.Stage {
     }
 
     private double framesPerSecond() {
+        client.input(List.of(press(NO_ONE_USES), ticks(1)));
         long from = System.nanoTime();
         long before = client.frame();
         pause();

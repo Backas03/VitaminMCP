@@ -205,7 +205,7 @@ final class FakeClient implements AutoCloseable {
             statesBehind--;
             return lastState;
         }
-        frame += framesPerState;
+        frame += framesPerState + (film == null ? 0 : film.drawnSinceAsked());
         Map<String, Object> state = new HashMap<>(Map.of("inWorld", inWorld, "reloading", false,
                 "frame", frame, "renderer", "fake renderer", "focused", focused, "minimized", minimized));
         state.put("pointingAtBlock", pointingAtBlock);
