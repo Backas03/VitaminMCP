@@ -38,7 +38,7 @@ class ShotStoreTest {
 
     @Test
     void savesNumberedPairsUnderAFolderItNamedItself() throws IOException {
-        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000);
+        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000, 1_000);
 
         Path first = store.save(PNG, JSON);
         Path second = store.save(PNG, JSON);
@@ -57,7 +57,7 @@ class ShotStoreTest {
 
     @Test
     void keepsAVideoBesideItsRecordButNotAsAPicture() throws IOException {
-        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000);
+        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000, 1_000);
         for (String kind : List.of("mp4", "gif")) {
             Path unfinished = Files.write(store.unfinished(), PNG);
             assertOwnerOnly(unfinished, "rw-------");
@@ -85,7 +85,7 @@ class ShotStoreTest {
             Files.setPosixFilePermissions(shots, PosixFilePermissions.fromString("rwxr-xr-x"));
         }
 
-        Path shot = new ShotStore(shots, Clock.systemUTC(), 1_000).save(PNG, JSON);
+        Path shot = new ShotStore(shots, Clock.systemUTC(), 1_000, 1_000).save(PNG, JSON);
 
         assertOwnerOnly(shots, "rwx------");
         assertOwnerOnly(shot.getParent(), "rwx------");
@@ -100,7 +100,7 @@ class ShotStoreTest {
         Path expired = old(folder.resolve("000001.png"), 8);
         Path someoneElses = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
 
-        Thread thread = new ShotStore(shots, Clock.systemUTC(), 1_000).cleanUpInBackground();
+        Thread thread = new ShotStore(shots, Clock.systemUTC(), 1_000, 1_000).cleanUpInBackground();
         assertTrue(thread.isDaemon());
         thread.join();
 
@@ -111,7 +111,7 @@ class ShotStoreTest {
 
     @Test
     void cleaningUpCreatesNothing() throws Exception {
-        new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000)
+        new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000, 1_000)
                 .cleanUpInBackground().join();
 
         assertFalse(Files.exists(temp.resolve("shots")));
@@ -126,6 +126,7 @@ class ShotStoreTest {
         Path expiredVideo = old(old.resolve("000003.mp4"), 8);
         Path expiredGif = old(old.resolve("000004.gif"), 8);
         Path unfinished = old(old.resolve("shot-123.tmp"), 8);
+        Path unfinishedVideo = old(old.resolve("video-123.tmp"), 8);
         Path recent = old(old.resolve("000002.png"), 6);
         Path foreign = old(old.resolve("notes.txt"), 30);
         Path elsewhere = old(Files.createDirectories(shots.resolve("mine"))
@@ -134,13 +135,14 @@ class ShotStoreTest {
         Path emptied = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
         old(emptied.resolve("000001.png"), 9);
 
-        new ShotStore(shots, Clock.systemUTC(), 1_000_000).save(PNG, JSON);
+        new ShotStore(shots, Clock.systemUTC(), 1_000_000, 1_000_000).save(PNG, JSON);
 
         assertFalse(Files.exists(expired));
         assertFalse(Files.exists(expiredRecord));
         assertFalse(Files.exists(expiredVideo));
         assertFalse(Files.exists(expiredGif));
         assertFalse(Files.exists(unfinished));
+        assertFalse(Files.exists(unfinishedVideo));
         assertFalse(Files.exists(emptied));
         assertTrue(Files.exists(recent));
         assertTrue(Files.exists(foreign));
@@ -159,7 +161,7 @@ class ShotStoreTest {
                 "00000000-0000-0000-0000-000000000002")).resolve("000001.png"), 9);
 
         try (AutoCloseable lock = hold(held)) {
-            Path saved = new ShotStore(shots, Clock.systemUTC(), 1_000).save(PNG, JSON);
+            Path saved = new ShotStore(shots, Clock.systemUTC(), 1_000, 1_000).save(PNG, JSON);
 
             assertTrue(Files.exists(saved));
             assertTrue(Files.exists(held));
@@ -178,13 +180,34 @@ class ShotStoreTest {
     }
 
     @Test
+    void videosAndPicturesNeverPushEachOtherOut() throws IOException {
+        Path shots = temp.resolve("shots");
+        Path folder = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
+        Path picture = old(folder.resolve("000001.png"), 5);
+        Path oldVideo = old(folder.resolve("000002.mp4"), 4);
+        Path itsRecord = old(folder.resolve("000002.json"), 4);
+        Path video = old(folder.resolve("000003.gif"), 3);
+        long each = Files.size(picture);
+        ShotStore store = new ShotStore(shots, Clock.systemUTC(), 20 * each,
+                PNG.length + JSON.length + each);
+
+        Path saved = store.keep(Files.write(store.unfinished(), PNG), "mp4", JSON);
+
+        assertTrue(Files.exists(saved));
+        assertTrue(Files.exists(video));
+        assertFalse(Files.exists(oldVideo));
+        assertFalse(Files.exists(itsRecord));
+        assertTrue(Files.exists(picture));
+    }
+
+    @Test
     void removesTheOldestFirstWhenOverTheSizeLimit() throws IOException {
         Path shots = temp.resolve("shots");
         Path folder = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
         Path older = old(folder.resolve("000001.png"), 2);
         Path newer = old(folder.resolve("000002.mp4"), 1);
 
-        Path saved = new ShotStore(shots, Clock.systemUTC(), 12).save(PNG, JSON);
+        Path saved = new ShotStore(shots, Clock.systemUTC(), 8, 8).save(PNG, JSON);
 
         assertFalse(Files.exists(older));
         assertTrue(Files.exists(newer));
@@ -193,7 +216,7 @@ class ShotStoreTest {
 
     @Test
     void keepsTheShotJustWrittenEvenWhenItAloneIsTooBig() throws IOException {
-        Path saved = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1).save(PNG, JSON);
+        Path saved = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1, 1).save(PNG, JSON);
 
         assertTrue(Files.exists(saved));
         assertTrue(Files.exists(saved.resolveSibling("000001.json")));
@@ -208,7 +231,7 @@ class ShotStoreTest {
         link(link, outside);
 
         try {
-            new ShotStore(shots, Clock.systemUTC(), 1).save(PNG, JSON);
+            new ShotStore(shots, Clock.systemUTC(), 1, 1).save(PNG, JSON);
 
             assertTrue(Files.exists(precious));
         } finally {
@@ -219,7 +242,7 @@ class ShotStoreTest {
     @Test
     void readsARecordThroughNoLink() throws Exception {
         Path shots = temp.resolve("shots");
-        ShotStore store = new ShotStore(shots, Clock.systemUTC(), 1_000);
+        ShotStore store = new ShotStore(shots, Clock.systemUTC(), 1_000, 1_000);
         Path saved = store.save(PNG, JSON);
         assertArrayEquals(JSON, store.record(saved.toString()));
 
@@ -231,7 +254,7 @@ class ShotStoreTest {
             assertThrows(IllegalArgumentException.class,
                     () -> store.record(linkedFolder.resolve("000001.png").toString()));
             assertThrows(IllegalArgumentException.class,
-                    () -> new ShotStore(linkedRoot, Clock.systemUTC(), 1_000).record(linkedRoot
+                    () -> new ShotStore(linkedRoot, Clock.systemUTC(), 1_000, 1_000).record(linkedRoot
                             .resolve(saved.getParent().getFileName()).resolve("000001.png")
                             .toString()));
         } finally {
@@ -242,7 +265,7 @@ class ShotStoreTest {
 
     @Test
     void aRecordOverTheLimitIsNotReadWhole() throws IOException {
-        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000);
+        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000, 1_000);
         Path saved = store.save(PNG, new byte[ShotStore.MAX_RECORD_BYTES + 1]);
 
         assertThrows(IOException.class, () -> store.record(saved.toString()));

@@ -154,6 +154,7 @@ final class ClientTools {
     private static final String WAIT_FOR_LOADING = " Put client_settled before this step, or "
             + "client_pack_loaded when a pack was sent.";
     private static final Pattern CODED = Pattern.compile("((?:[a-z_]+: )?)(.*)", Pattern.DOTALL);
+    private static final Duration END_OF_A_RECORDING = Duration.ofSeconds(2);
     private static final int MIN_SECONDS = RecordRequest.MIN_MILLIS / 1_000;
     private static final int MAX_SECONDS = RecordRequest.MAX_MILLIS / 1_000;
     private static final int SYNC_TICKS = 2;
@@ -173,7 +174,7 @@ final class ClientTools {
     private final LongSupplier nanos;
     private final ClientControl control;
     private final Ffmpeg ffmpeg;
-    private Recorded lastRecorded;
+    private volatile Recorded lastRecorded;
 
     ClientTools() {
         this(AGENT_LIMIT, System::nanoTime, new Ffmpeg());
@@ -343,7 +344,9 @@ final class ClientTools {
                 + "video is not shown to you. Use other tools in between. It has no sound; the "
                 + "mouse pointer is drawn into it while a menu is open. It is filmed only while "
                 + "the game is on an allowed server and ends when the game leaves it; record_stop "
-                + "still works then, and without 'client' it takes the client last recorded. "
+                + "still works then, and without 'client' it takes the client last recorded. The "
+                + "game keeps only its last recording: fetch it with record_stop before you start "
+                + "another. "
                 + "Start the session first so the client can be "
                 + "paired with it; 'pairedBy' says how sure that is ('last_pair' and 'address' "
                 + "are inferences, not identity). The image is shrunk to at most 1280 pixels on "
@@ -1810,6 +1813,8 @@ final class ClientTools {
         video.put("framesRecorded", ended.frames());
         video.put("framesSkipped", ended.skipped());
         video.put("ended", ended.ended());
+        video.put("kept", "for " + ShotStore.MAX_AGE.toDays() + " days, or until newer videos fill "
+                + "the folder: the person has to copy it to keep it");
         String note = inOne(whyItEnded(ended.ended()), made.note());
         if (note != null) {
             video.put("note", note);
@@ -1826,6 +1831,8 @@ final class ClientTools {
                     + "become too large, so what came later is not in the video.";
             case Recording.ENDED_LEFT_SERVER -> "The recording ended when the game left the "
                     + "server.";
+            case Recording.ENDED_PERSON -> "The person ended the recording with Esc. Ask them "
+                    + "before you record again.";
             default -> "The recording broke off in the game, so the end is missing. The game's "
                     + "log may say why: what='" + DIAGNOSTICS + "'.";
         };
@@ -2158,7 +2165,14 @@ final class ClientTools {
     }
 
     CompletableFuture<Void> stopControl() {
-        return control.stop();
+        Recorded recorded = lastRecorded;
+        lastRecorded = null;
+        CompletableFuture<Void> ended = recorded == null
+                ? CompletableFuture.completedFuture(null)
+                : link.endRecording(recorded.chosen().client().handshake(), recorded.id())
+                        .completeOnTimeout(null, END_OF_A_RECORDING.toMillis(),
+                                TimeUnit.MILLISECONDS);
+        return CompletableFuture.allOf(control.stop(), ended);
     }
 
     void close() {

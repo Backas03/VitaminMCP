@@ -20,18 +20,19 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import moe.vitamin.minecraft.mcp.contract.client.Recording;
 
 final class Ffmpeg {
 
     static final String SETTING = "VITAMINMCP_FFMPEG";
 
-    private static final String NOT_FOUND = "No ffmpeg with libx264 was found, so the video is a "
-            + "smaller GIF. With ffmpeg installed and this MCP server restarted it is an MP4.";
+    private static final String NOT_FOUND = "No ffmpeg with libx264 was found, so the video is "
+            + Videos.A_GIF + ". With ffmpeg installed and this MCP server restarted it is an MP4.";
     private static final List<String> HOMEBREW = List.of("/opt/homebrew/bin", "/usr/local/bin");
     private static final Pattern LIBX264 = Pattern.compile("(?m)^\\s*V\\S*\\s+libx264\\s");
     private static final Duration CHECK_LIMIT = Duration.ofSeconds(5);
-    private static final Duration ENCODE_LIMIT = Duration.ofSeconds(50);
+    private static final Duration ENCODE_LIMIT = Duration.ofSeconds(35);
     private static final Duration DEATH_LIMIT = Duration.ofSeconds(5);
     private static final int MAX_LISTED_BYTES = 256 * 1024;
     private static final int MAX_SAID_BYTES = 4 * 1024;
@@ -71,8 +72,8 @@ final class Ffmpeg {
             String problem = named == null ? "is not an absolute path" : whyNot(named);
             return problem == null ? works(named) : new Found(null, SETTING + "="
                     + ClientReport.printable(set, MAX_SAID_CHARS) + " " + problem + ", so the "
-                    + "video is a smaller GIF. With that corrected and this MCP server restarted "
-                    + "it is an MP4.");
+                    + "video is " + Videos.A_GIF + ". With that corrected and this MCP server "
+                    + "restarted it is an MP4.");
         }
         for (Path program : installed()) {
             if (whyNot(program) == null) {
@@ -96,11 +97,16 @@ final class Ffmpeg {
                         path == null ? Stream.empty() : Stream.of(path.split(File.pathSeparator)),
                         os.startsWith("Mac") ? HOMEBREW.stream() : Stream.empty())
                 .map(Ffmpeg::absolute)
-                .filter(folder -> folder != null && !folder.equals(here))
+                .filter(folder -> folder != null && !ofAProject(folder, here))
                 .map(folder -> folder.resolve(name))
                 .filter(Files::isRegularFile)
                 .forEach(programs::add);
         return programs;
+    }
+
+    private static boolean ofAProject(Path folder, Path here) {
+        return folder.startsWith(here) || StreamSupport.stream(folder.spliterator(), false)
+                .anyMatch(part -> part.toString().equalsIgnoreCase("node_modules"));
     }
 
     private static Path absolute(String path) {

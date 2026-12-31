@@ -38,7 +38,7 @@ class RecordingToolTest {
     private static final String FRAMES = "GET /v1/record/frames" + ITS_ID;
     private static final String ENDS = "DELETE /v1/record" + ITS_ID;
     private static final String NO_FFMPEG = "No ffmpeg with libx264 was found, so the video is a "
-            + "smaller GIF. With ffmpeg installed and this MCP server restarted it is an MP4.";
+            + "GIF with fewer pixels and only 10 pictures a second. With ffmpeg installed and this MCP server restarted it is an MP4.";
 
     @TempDir
     Path home;
@@ -79,11 +79,12 @@ class RecordingToolTest {
         rest.remove("file");
         assertEquals("[\"client\",\"session\",\"pairedBy\",\"minecraftVersion\",\"file\","
                 + "\"format\",\"seconds\",\"width\",\"height\",\"framesRecorded\","
-                + "\"framesSkipped\",\"ended\"]", fields(stopped));
+                + "\"framesSkipped\",\"ended\",\"kept\"]", fields(stopped));
         assertEquals(StandIns.json("{'client':'" + StandInMod.FIRST + "','session':'lobby',"
                 + "'pairedBy':'uuid','minecraftVersion':'1.21.8','format':'mp4','seconds':1.5,"
                 + "'width':1280,'height':720,'framesRecorded':3,'framesSkipped':4,"
-                + "'ended':'stopped'}").toString(), rest.toString());
+                + "'ended':'stopped','kept':'for 7 days, or until newer videos fill the folder: the "
+                + "person has to copy it to keep it'}").toString(), rest.toString());
         assertEquals(rest.toString(), MAPPER.readTree(
                 file.resolveSibling("000001.json").toFile()).toString());
         assertEquals(List.of("POST /v1/record {\"maxMillis\":12000}", ENDS, FRAMES),
@@ -126,7 +127,7 @@ class RecordingToolTest {
         assertEquals("gif", stopped.path("format").asText());
         assertEquals("The recording ended by itself after maxSeconds, so what came later is not in "
                 + "the video. ffmpeg could not make an MP4 (" + StandInFfmpeg.SAID
-                + "), so the video is a smaller GIF.", stopped.path("note").asText());
+                + "), so the video is a GIF with fewer pixels and only 10 pictures a second.", stopped.path("note").asText());
         assertEquals(853, ImageIO.read(Path.of(stopped.path("file").asText()).toFile()).getWidth());
         assertEquals(List.of(FRAMES, FRAMES), mod.asked(ClientWire.RECORD_FRAMES));
         assertEquals(List.of("000001.gif", "000001.json"), saved());

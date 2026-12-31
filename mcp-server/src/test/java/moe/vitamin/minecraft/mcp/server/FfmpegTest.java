@@ -43,7 +43,7 @@ class FfmpegTest {
     }
 
     @Test
-    void looksNeitherInTheCurrentDirectoryNorInFoldersRelativeToIt() throws IOException {
+    void looksInNoFolderThatAProjectBringsAlong() throws IOException {
         Path here = Path.of("").toAbsolutePath();
         Path nested = Files.createTempDirectory(
                 Files.createDirectories(here.resolve("build").resolve("tmp")), "path");
@@ -51,11 +51,11 @@ class FfmpegTest {
         try {
             StandInFfmpeg.in(nested, StandInFfmpeg.WORKS);
             StandInFfmpeg.in(here, StandInFfmpeg.WORKS);
-            path("", ".", here.toString(), here.relativize(nested).toString(), "\0");
+            Path tools = temp.resolve("project").resolve("node_modules").resolve(".bin");
+            StandInFfmpeg.in(tools, StandInFfmpeg.WORKS);
+            path("", ".", here.toString(), here.relativize(nested).toString(), "\0",
+                    nested.toString(), tools.toString());
             assertNotFound();
-
-            path(nested.toString());
-            assertEquals(nested.resolve("ffmpeg"), ffmpeg.find().program());
         } finally {
             Files.deleteIfExists(beside);
             Files.deleteIfExists(nested.resolve("ffmpeg"));
@@ -70,7 +70,7 @@ class FfmpegTest {
         path(onThePath.getParent().toString());
 
         environment.put(Ffmpeg.SETTING, named.toString());
-        assertNote("VITAMINMCP_FFMPEG=" + named + " has no libx264, so the video is a smaller GIF. "
+        assertNote("VITAMINMCP_FFMPEG=" + named + " has no libx264, so the video is a GIF with fewer pixels and only 10 pictures a second. "
                 + "With that corrected and this MCP server restarted it is an MP4.");
         environment.put(Ffmpeg.SETTING, "ffmpeg");
         assertNote("VITAMINMCP_FFMPEG=ffmpeg is not an absolute path, so ");
@@ -198,7 +198,7 @@ class FfmpegTest {
     }
 
     private void assertNotFound() {
-        assertNote("No ffmpeg with libx264 was found, so the video is a smaller GIF. "
+        assertNote("No ffmpeg with libx264 was found, so the video is a GIF with fewer pixels and only 10 pictures a second. "
                 + "With ffmpeg installed and this MCP server restarted it is an MP4.");
     }
 

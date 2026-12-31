@@ -286,8 +286,23 @@ class ControlStopTest {
 
         assertEquals(List.of(5),
                 stdio.rest().stream().map(line -> line.path("id").asInt()).toList());
-        assertEquals(List.of("POST", "DELETE", "GET"), mod.asked(ClientWire.RECORD).stream()
+        assertEquals(List.of("POST", "DELETE", "GET", "DELETE"), mod.asked(ClientWire.RECORD).stream()
                 .map(asked -> asked.substring(0, asked.indexOf(' '))).toList());
+    }
+
+    @Test
+    void theEndOfTheInputEndsARecordingThatNobodyCouldFetchAnyMore() throws Exception {
+        mod.filming(320, 180, 1_000, Film.of(320, 180, 200, Color.RED));
+        Stdio stdio = new Stdio();
+        stdio.send(start(1));
+        stdio.send(record(2, "record_start"));
+        assertEquals(1, stdio.next().path("id").asInt());
+        assertFalse(stdio.next().path("result").path("isError").asBoolean(true));
+        assertTrue(mod.recordingRuns);
+
+        stdio.rest();
+
+        assertFalse(mod.recordingRuns);
     }
 
     @Test

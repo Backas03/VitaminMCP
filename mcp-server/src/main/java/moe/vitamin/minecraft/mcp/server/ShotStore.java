@@ -18,9 +18,11 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import moe.vitamin.minecraft.mcp.contract.LocalHandshake;
 import moe.vitamin.minecraft.mcp.contract.client.OwnerOnly;
@@ -29,38 +31,47 @@ final class ShotStore {
 
     static final Duration MAX_AGE = Duration.ofDays(7);
     static final long MAX_BYTES = 500L * 1024 * 1024;
+    static final long MAX_VIDEO_BYTES = 1024L * 1024 * 1024;
     static final int MAX_RECORD_BYTES = 1024 * 1024;
 
     private static final Pattern FOLDER = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern SHOT = Pattern.compile("[0-9]{6,}\\.(png|mp4|gif|json)");
-    private static final Pattern UNFINISHED = Pattern.compile("shot-[0-9]+\\.tmp");
+    private static final Pattern VIDEO = Pattern.compile("[0-9]{6,}\\.(mp4|gif)|video-[0-9]+\\.tmp");
+    private static final Pattern UNFINISHED = Pattern.compile("(shot|video)-[0-9]+\\.tmp");
 
     private final Path root;
     private final Clock clock;
     private final long maxBytes;
+    private final long maxVideoBytes;
     private final String id = UUID.randomUUID().toString();
     private int sequence;
 
     ShotStore() {
-        this(LocalHandshake.directory().resolveSibling("shots"), Clock.systemUTC(), MAX_BYTES);
+        this(LocalHandshake.directory().resolveSibling("shots"), Clock.systemUTC(), MAX_BYTES,
+                MAX_VIDEO_BYTES);
     }
 
-    ShotStore(Path root, Clock clock, long maxBytes) {
+    ShotStore(Path root, Clock clock, long maxBytes, long maxVideoBytes) {
         this.root = root.toAbsolutePath();
         this.clock = clock;
         this.maxBytes = maxBytes;
+        this.maxVideoBytes = maxVideoBytes;
     }
 
     Path save(byte[] png, byte[] json) throws IOException {
         return keep(unfinished(png), "png", json);
     }
 
-    synchronized Path unfinished() throws IOException {
+    Path unfinished() throws IOException {
+        return unfinished("video-");
+    }
+
+    private synchronized Path unfinished(String prefix) throws IOException {
         Path folder = root.resolve(id);
         OwnerOnly.createDirectory(root);
         OwnerOnly.createDirectory(folder);
-        return OwnerOnly.createTempFile(folder, "shot-", ".tmp");
+        return OwnerOnly.createTempFile(folder, prefix, ".tmp");
     }
 
     synchronized Path keep(Path unfinished, String kind, byte[] json) throws IOException {
@@ -143,7 +154,7 @@ final class ShotStore {
     }
 
     private Path unfinished(byte[] bytes) throws IOException {
-        Path unfinished = unfinished();
+        Path unfinished = unfinished("shot-");
         try (OutputStream out = Files.newOutputStream(unfinished)) {
             out.write(bytes);
             return unfinished;
@@ -196,24 +207,15 @@ final class ShotStore {
 
         stored.sort(Comparator.comparing(Stored::modified)
                 .thenComparing(entry -> entry.path().toString()));
-        long total = stored.stream().mapToLong(Stored::size).sum();
-        Instant oldest = clock.instant().minus(MAX_AGE);
+        Set<String> videos = stored.stream().map(Stored::path)
+                .filter(path -> VIDEO.matcher(path.getFileName().toString()).matches())
+                .map(ShotStore::stem).collect(Collectors.toSet());
+        Map<Boolean, List<Stored>> kinds = stored.stream().collect(
+                Collectors.partitioningBy(entry -> videos.contains(stem(entry.path()))));
         String keep = justWritten == null ? null : stem(justWritten);
         Set<Path> emptied = new LinkedHashSet<>();
-        for (Stored entry : stored) {
-            if (stem(entry.path()).equals(keep)) {
-                continue;
-            }
-            if (entry.modified().isBefore(oldest) || total > maxBytes) {
-                try {
-                    Files.deleteIfExists(entry.path());
-                    total -= entry.size();
-                    emptied.add(entry.path().getParent());
-                } catch (IOException e) {
-                    System.err.println("VitaminMCP could not remove an old screenshot: " + e);
-                }
-            }
-        }
+        remove(kinds.get(false), maxBytes, keep, emptied);
+        remove(kinds.get(true), maxVideoBytes, keep, emptied);
 
         for (Path folder : emptied) {
             try (Stream<Path> left = Files.list(folder)) {
@@ -222,6 +224,25 @@ final class ShotStore {
                 }
             } catch (IOException | UncheckedIOException e) {
                 System.err.println("VitaminMCP could not remove " + folder + ": " + e);
+            }
+        }
+    }
+
+    private void remove(List<Stored> oldestFirst, long most, String keep, Set<Path> emptied) {
+        long total = oldestFirst.stream().mapToLong(Stored::size).sum();
+        Instant oldest = clock.instant().minus(MAX_AGE);
+        for (Stored entry : oldestFirst) {
+            if (stem(entry.path()).equals(keep)) {
+                continue;
+            }
+            if (entry.modified().isBefore(oldest) || total > most) {
+                try {
+                    Files.deleteIfExists(entry.path());
+                    total -= entry.size();
+                    emptied.add(entry.path().getParent());
+                } catch (IOException e) {
+                    System.err.println("VitaminMCP could not remove an old picture: " + e);
+                }
             }
         }
     }

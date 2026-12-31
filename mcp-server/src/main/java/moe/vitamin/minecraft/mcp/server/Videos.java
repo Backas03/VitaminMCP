@@ -11,6 +11,7 @@ final class Videos {
 
     static final String MP4 = "mp4";
     static final String GIF = "gif";
+    static final String A_GIF = "a GIF with fewer pixels and only 10 pictures a second";
 
     private static final int MAX_REASON_CHARS = 200;
 
@@ -42,7 +43,7 @@ final class Videos {
             } catch (IOException e) {
                 note = "ffmpeg could not make an MP4 ("
                         + ClientReport.printable(e.getMessage(), MAX_REASON_CHARS)
-                        + "), so the video is a smaller GIF.";
+                        + "), so the video is " + A_GIF + ".";
             }
         }
         Gif.Size size = Gif.Size.of(recording.width(), recording.height());

@@ -306,6 +306,11 @@ public final class ClientLink implements AutoCloseable {
                 : CompletableFuture.failedFuture(failure)), ANSWER_MARGIN);
     }
 
+    public CompletableFuture<Void> endRecording(ClientHandshake client, String recording) {
+        return recordingStopped(request(client, ClientWire.RECORD + named(recording),
+                ANSWER_MARGIN).DELETE().build()).handle((ended, failure) -> null);
+    }
+
     private CompletableFuture<Recording> recordingStopped(HttpRequest delete) {
         return http.sendAsync(delete, info -> new Capped(
                         ClientWire.MAX_RESPONSE_BYTES, ClientError.TOO_LARGE, NEVER_THAT_BIG))
@@ -653,8 +658,9 @@ public final class ClientLink implements AutoCloseable {
                                 "The recording broke off after " + read + " of " + expected
                                         + " frames (" + (late.isDone() ? "the client sent nothing "
                                                 + "for " + eachWithin.toMillis() + " ms" : e)
-                                        + "). While that game runs, it keeps the recording until "
-                                        + "a new one starts, so it can be read again.", e);
+                                        + "). That game keeps the recording for "
+                                        + Recording.KEPT_MINUTES + " minutes, or until a new one "
+                                        + "starts, so it can be read again.", e);
             } finally {
                 late.cancel(false);
             }
