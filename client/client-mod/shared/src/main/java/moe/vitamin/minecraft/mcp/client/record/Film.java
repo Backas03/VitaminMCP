@@ -25,7 +25,7 @@ import org.lwjgl.system.MemoryUtil;
 public final class Film {
 
     private static final int MOST_PRESSES = 3;
-    private static final int CORES_FOR_A_PRESS = 3;
+    private static final int CORES_FOR_A_PRESS = 2;
     private static final int SPARE_BLANKS = 2;
     private static final int LONGEST_PRESS_SECONDS = 1;
     private static final long SPACE_TO_LEAVE = 1024L * 1024 * 1024;
