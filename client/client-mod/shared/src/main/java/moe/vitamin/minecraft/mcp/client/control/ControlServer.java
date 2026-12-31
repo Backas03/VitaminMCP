@@ -186,8 +186,9 @@ public final class ControlServer {
             }
             case "POST " + ClientWire.REJOIN -> game.rejoin(RejoinBody.parse(body(exchange)));
             case RECORD -> game.record(RecordBody.parse(body(exchange)));
-            case STOP_RECORDING -> game.stopRecording();
-            case FRAMES -> game.recorded(QueryParameters.recording(exchange.getRequestURI().getRawQuery()));
+            case STOP_RECORDING -> game.stopRecording(
+                    QueryParameters.recording(exchange.getRequestURI().getRawQuery(), false));
+            case FRAMES -> game.recorded(QueryParameters.recording(exchange.getRequestURI().getRawQuery(), true));
             default -> throw new Refusal(ClientError.NOT_FOUND, "There is no " + route + ". This mod answers GET "
                     + ClientWire.HELLO + ", POST " + ClientWire.SCREENSHOT + ", GET " + ClientWire.STATE + ", GET "
                     + ClientWire.DIAGNOSTICS + ", POST " + ClientWire.WAIT + ", " + ACT + ", " + RELEASE + ", POST "

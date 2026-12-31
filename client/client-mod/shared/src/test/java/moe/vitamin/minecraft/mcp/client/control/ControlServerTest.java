@@ -657,6 +657,10 @@ class ControlServerTest {
         Response stopped = authorized("DELETE", ClientWire.RECORD, "");
         assertEquals(200, stopped.status);
         assertEquals(ended.toString(), stopped.json().toString());
+        assertNull(game.stopped);
+        assertEquals(200, authorized("DELETE", ClientWire.RECORD + "?recording=some-id", "").status);
+        assertEquals("some-id", game.stopped);
+        assertEquals("bad_request", authorized("DELETE", ClientWire.RECORD + "?id=some-id", "").error());
 
         JsonObject none = WireFixturesTest.read("error-not-recording.json").getAsJsonObject();
         game.refusal = new Refusal(ClientError.NOT_RECORDING, none.get("message").getAsString());
@@ -760,6 +764,7 @@ class ControlServerTest {
         private volatile RecordRequest recordingAsked;
         private volatile Recording recording;
         private volatile String read;
+        private volatile String stopped;
         private volatile byte[] film = new byte[0];
         private volatile int breaksAfter = Integer.MAX_VALUE;
         private volatile CompletableFuture<WindowPicture> window = new CompletableFuture<>();
@@ -851,7 +856,8 @@ class ControlServerTest {
         }
 
         @Override
-        public Recording stopRecording() {
+        public Recording stopRecording(String id) {
+            stopped = id;
             if (refusal != null) {
                 throw refusal;
             }

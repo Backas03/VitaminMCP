@@ -18,10 +18,10 @@ final class QueryParameters {
         }
     }
 
-    static String recording(String query) {
+    static String recording(String query, boolean needed) {
         Map<String, String> parameters = split(query);
         String id = parameters.get("recording");
-        if (id == null || parameters.size() > 1) {
+        if (id == null && (needed || !parameters.isEmpty()) || parameters.size() > 1) {
             throw Refusal.badRequest("Say which recording to read, and nothing else: recording=<its id>.");
         }
         return id;

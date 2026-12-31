@@ -42,7 +42,7 @@ public interface GameControl {
 
     Recording record(RecordRequest request);
 
-    Recording stopRecording();
+    Recording stopRecording(String id);
 
     Recorder.Reel recorded(String id);
 

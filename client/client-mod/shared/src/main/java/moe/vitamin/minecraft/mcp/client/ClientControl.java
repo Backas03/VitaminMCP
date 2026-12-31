@@ -565,8 +565,8 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
     }
 
     @Override
-    public Recording stopRecording() {
-        return recorder.stop();
+    public Recording stopRecording(String id) {
+        return recorder.stop(id);
     }
 
     @Override

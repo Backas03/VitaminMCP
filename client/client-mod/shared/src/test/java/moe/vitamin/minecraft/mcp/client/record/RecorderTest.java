@@ -16,6 +16,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -60,11 +61,29 @@ class RecorderTest {
         List<RecordedFrame> frames = frames(ended.id());
         assertEquals(ended.frames(), frames.size());
         assertEquals(0, frames.getFirst().millis());
-        for (int i = 1; i < frames.size(); i++) {
-            int gap = frames.get(i).millis() - frames.get(i - 1).millis();
-            assertTrue(gap >= 26 && gap <= 41, "gap " + gap);
+        for (int i = 0; i < frames.size(); i++) {
+            assertEquals(i * 1_000.0 / 30, frames.get(i).millis(), 1);
         }
         assertFalse(lens.open);
+    }
+
+    @Test
+    void givesEveryThirtiethOfASecondItsPictureWhateverTheGameDraws() throws Exception {
+        for (double rate : new double[] {45, 60, 75, 144, 240}) {
+            lens.aimed.clear();
+            start(60_000);
+            Random jitter = new Random(7);
+            long begun = clock.get();
+            for (int frame = 1; frame <= 10 * rate; frame++) {
+                clock.set(begun + (long) ((frame + jitter.nextDouble() / 4) * 1e9 / rate));
+                recorder.beforeFlip();
+            }
+            stop();
+            assertEquals(300, lens.aimed.size(), 2, rate + " a second");
+            for (int i = 0; i < lens.aimed.size(); i++) {
+                assertEquals(i * 1_000.0 / 30, lens.aimed.get(i), 1, rate + " a second, picture " + i);
+            }
+        }
     }
 
     @Test
@@ -81,11 +100,11 @@ class RecorderTest {
         play(3_000, 10);
         assertFalse(recorder.running());
         assertFalse(lens.open);
-        Recording ended = recorder.stop();
+        Recording ended = recorder.stop(null);
         assertEquals(Recording.ENDED_TIME_LIMIT, ended.ended());
         assertEquals(1_000, ended.millis());
         assertTrue(frames(ended.id()).getLast().millis() < 1_000);
-        assertEquals(ended, recorder.stop());
+        assertEquals(ended, recorder.stop(null));
     }
 
     @Test
@@ -98,7 +117,7 @@ class RecorderTest {
         allowed.set(true);
         play(500, 10);
         assertEquals(before, lens.aimed.size());
-        Recording ended = recorder.stop();
+        Recording ended = recorder.stop(null);
         assertEquals(Recording.ENDED_LEFT_SERVER, ended.ended());
         assertEquals(before, ended.frames());
     }
@@ -114,7 +133,7 @@ class RecorderTest {
         assertEquals("not_rendering", refusal(answer).code());
         assertTrue(lens.aimed.isEmpty());
         assertFalse(recorder.running());
-        assertEquals("not_recording", assertThrows(Refusal.class, recorder::stop).code());
+        assertEquals("not_recording", assertThrows(Refusal.class, () -> recorder.stop(null)).code());
     }
 
     @Test
@@ -139,6 +158,16 @@ class RecorderTest {
         assertEquals("not_recording", assertThrows(Refusal.class, () -> recorder.reel(first.id())).code());
         stop();
         assertFalse(frames(second.id()).isEmpty());
+    }
+
+    @Test
+    void stopsOnlyTheRecordingThatIsMeant() throws Exception {
+        Recording first = start(60_000);
+        stop();
+        start(60_000);
+        assertEquals("not_recording", assertThrows(Refusal.class, () -> recorder.stop(first.id())).code());
+        assertTrue(recorder.running());
+        stop();
     }
 
     @Test
@@ -174,7 +203,7 @@ class RecorderTest {
         recorder = recorder(5_000, 100);
         start(60_000);
         play(300, 10);
-        Recording ended = recorder.stop();
+        Recording ended = recorder.stop(null);
         assertEquals(Recording.ENDED_STOPPED, ended.ended());
         assertTrue(ended.frames() > 0);
         assertTrue(lens.open);
@@ -188,7 +217,7 @@ class RecorderTest {
         play(300, 10);
         lens.broken = true;
         play(300, 10);
-        Recording ended = recorder.stop();
+        Recording ended = recorder.stop(null);
         assertEquals(Recording.ENDED_FAILED, ended.ended());
         assertFalse(lens.open);
         lens.broken = false;
@@ -202,10 +231,10 @@ class RecorderTest {
         stop();
         clock.addAndGet(TimeUnit.MINUTES.toNanos(10) - 1);
         recorder.beforeFlip();
-        recorder.stop();
+        recorder.stop(null);
         clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
         recorder.beforeFlip();
-        assertEquals("not_recording", assertThrows(Refusal.class, recorder::stop).code());
+        assertEquals("not_recording", assertThrows(Refusal.class, () -> recorder.stop(null)).code());
     }
 
     private Recording start(int maxMillis) throws Exception {
@@ -218,7 +247,7 @@ class RecorderTest {
     }
 
     private Recording stop() throws Exception {
-        CompletableFuture<Recording> answer = CompletableFuture.supplyAsync(() -> recorder.stop());
+        CompletableFuture<Recording> answer = CompletableFuture.supplyAsync(() -> recorder.stop(null));
         while (!answer.isDone()) {
             recorder.beforeFlip();
             Thread.onSpinWait();

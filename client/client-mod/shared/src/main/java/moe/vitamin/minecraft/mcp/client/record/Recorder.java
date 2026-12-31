@@ -89,8 +89,8 @@ public final class Recorder {
         }
     }
 
-    public Recording stop() {
-        Take now = taken();
+    public Recording stop(String id) {
+        Take now = id == null ? taken() : taken(id);
         now.stopAsked = true;
         try {
             now.over.get(stopMillis, TimeUnit.MILLISECONDS);
@@ -106,10 +106,7 @@ public final class Recorder {
     }
 
     public Reel reel(String id) {
-        Take now = taken();
-        if (!now.id.equals(id)) {
-            throw new Refusal(ClientError.NOT_RECORDING, "This recording is gone: the game keeps only its last one.");
-        }
+        Take now = taken(id);
         if (now.running()) {
             throw new Refusal(ClientError.BUSY, "This recording is still running. Stop it first.");
         }
@@ -137,6 +134,14 @@ public final class Recorder {
                 }
             }
         };
+    }
+
+    private Take taken(String id) {
+        Take now = taken();
+        if (!now.id.equals(id)) {
+            throw new Refusal(ClientError.NOT_RECORDING, "This recording is gone: the game keeps only its last one.");
+        }
+        return now;
     }
 
     private Take taken() {
@@ -268,8 +273,9 @@ public final class Recorder {
         }
 
         private void shoot(long now) {
-            due = now - due > INTERVAL ? now + INTERVAL : due + INTERVAL;
-            if (lens.aim((int) TimeUnit.NANOSECONDS.toMillis(now - first))) {
+            long at = now - due > INTERVAL ? now : due;
+            due = at + INTERVAL;
+            if (lens.aim((int) TimeUnit.NANOSECONDS.toMillis(at - first))) {
                 seen++;
             } else {
                 skipped = skipped + 1;
