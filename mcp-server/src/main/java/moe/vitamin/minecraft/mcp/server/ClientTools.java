@@ -173,7 +173,7 @@ final class ClientTools {
     private final LongSupplier nanos;
     private final ClientControl control;
     private final Ffmpeg ffmpeg;
-    private Chosen lastRecorded;
+    private Recorded lastRecorded;
 
     ClientTools() {
         this(AGENT_LIMIT, System::nanoTime, new Ffmpeg());
@@ -1746,11 +1746,11 @@ final class ClientTools {
                             + ". A recording ends with what='" + RECORD_STOP + "'.", e);
         }
         if (call.cancelled()) {
-            link.stopRecording(chosen.client());
+            link.stopRecording(chosen.client(), running.id());
             throw new IllegalStateException(ClientError.CANCELLED.wire()
                     + ": the recording was stopped again.");
         }
-        lastRecorded = chosen;
+        lastRecorded = new Recorded(chosen, running.id());
         ObjectNode result = identified(chosen);
         putFailures(result, asked.failures());
         result.put("recording", true);
@@ -1765,10 +1765,11 @@ final class ClientTools {
     }
 
     private ObjectNode stopRecording(Asked asked, Call call) {
-        Chosen chosen = recorded(asked);
+        Recorded recorded = recorded(asked);
+        Chosen chosen = recorded.chosen();
         Recording ended;
         try {
-            ended = link.stopRecording(chosen.client());
+            ended = link.stopRecording(chosen.client(), recorded.id());
         } catch (ClientLink.ClientException e) {
             if (ClientError.NOT_RECORDING.wire().equals(e.code())) {
                 forgetRecorded(chosen);
@@ -1830,20 +1831,23 @@ final class ClientTools {
         };
     }
 
-    private Chosen recorded(Asked asked) {
+    private record Recorded(Chosen chosen, String id) {
+    }
+
+    private Recorded recorded(Asked asked) {
         if (!asked.client().isEmpty()) {
             ClientLink.Client client = named(asked.client(), discover());
-            return isLastRecorded(client) ? lastRecorded : resolve(client, true, asked.session(),
-                    asked.sessions(), asked.failures());
+            return isLastRecorded(client) ? lastRecorded : new Recorded(resolve(client, true,
+                    asked.session(), asked.sessions(), asked.failures()), null);
         }
         if (lastRecorded == null || !asked.session().isEmpty()
-                && !asked.session().equals(lastRecorded.session())) {
-            return choose(asked);
+                && !asked.session().equals(lastRecorded.chosen().session())) {
+            return new Recorded(choose(asked), null);
         }
-        Chosen last = lastRecorded;
+        Chosen last = lastRecorded.chosen();
         try {
             link.hello(last.client().handshake(), INSPECT_WAIT);
-            return last;
+            return lastRecorded;
         } catch (ClientLink.ClientException e) {
             if (ClientError.TIMEOUT.wire().equals(e.code())) {
                 throw e;
@@ -1856,7 +1860,7 @@ final class ClientTools {
     }
 
     private boolean isLastRecorded(ClientLink.Client client) {
-        return lastRecorded != null && lastRecorded.client().hello().instanceId()
+        return lastRecorded != null && lastRecorded.chosen().client().hello().instanceId()
                 .equals(client.hello().instanceId());
     }
 

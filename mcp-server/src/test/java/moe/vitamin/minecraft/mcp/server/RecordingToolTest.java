@@ -34,8 +34,9 @@ class RecordingToolTest {
     private static final String STOP = "{'what':'record_stop'}";
     private static final String FIRST_STOP =
             "{'what':'record_stop','client':'" + StandInMod.FIRST + "'}";
-    private static final String FRAMES =
-            "GET /v1/record/frames?recording=5b0a4c7e-93d1-4f5e-8a53-0c6a2f7d1e44";
+    private static final String ITS_ID = "?recording=5b0a4c7e-93d1-4f5e-8a53-0c6a2f7d1e44";
+    private static final String FRAMES = "GET /v1/record/frames" + ITS_ID;
+    private static final String ENDS = "DELETE /v1/record" + ITS_ID;
     private static final String NO_FFMPEG = "No ffmpeg with libx264 was found, so the video is a "
             + "smaller GIF. With ffmpeg installed and this MCP server restarted it is an MP4.";
 
@@ -85,7 +86,7 @@ class RecordingToolTest {
                 + "'ended':'stopped'}").toString(), rest.toString());
         assertEquals(rest.toString(), MAPPER.readTree(
                 file.resolveSibling("000001.json").toFile()).toString());
-        assertEquals(List.of("POST /v1/record {\"maxMillis\":12000}", "DELETE /v1/record", FRAMES),
+        assertEquals(List.of("POST /v1/record {\"maxMillis\":12000}", ENDS, FRAMES),
                 mod.asked(ClientWire.RECORD));
         assertEquals(List.of("000001.json", "000001.mp4"), saved());
     }
@@ -129,6 +130,19 @@ class RecordingToolTest {
         assertEquals(853, ImageIO.read(Path.of(stopped.path("file").asText()).toFile()).getWidth());
         assertEquals(List.of(FRAMES, FRAMES), mod.asked(ClientWire.RECORD_FRAMES));
         assertEquals(List.of("000001.gif", "000001.json"), saved());
+    }
+
+    @Test
+    void neverTakesTheRecordingThatSomeoneElseStartedMeanwhileForItsOwn() throws IOException {
+        inspect(START);
+        mod.recordingEnded.put("id", "started-by-another");
+
+        assertTrue(assertThrows(IllegalStateException.class, () -> inspect(STOP)).getMessage()
+                .startsWith("not_recording: "));
+
+        assertEquals(List.of("POST /v1/record {\"maxMillis\":60000}", ENDS),
+                mod.asked(ClientWire.RECORD));
+        assertTrue(mod.recordingRuns);
     }
 
     @Test
@@ -289,7 +303,7 @@ class RecordingToolTest {
         assertTrue(assertThrows(IllegalStateException.class, () -> standIns.inspect(START, call))
                 .getMessage().startsWith("cancelled:"));
 
-        assertEquals(List.of("POST /v1/record {\"maxMillis\":60000}", "DELETE /v1/record"),
+        assertEquals(List.of("POST /v1/record {\"maxMillis\":60000}", ENDS),
                 mod.asked(ClientWire.RECORD));
     }
 

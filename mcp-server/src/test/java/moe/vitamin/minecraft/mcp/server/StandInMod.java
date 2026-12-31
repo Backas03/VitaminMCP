@@ -148,7 +148,8 @@ final class StandInMod implements AutoCloseable {
                 send(exchange, status(recordFailure), recordFailure);
             } else if (starts && recordingRuns) {
                 send(exchange, 409, failure("busy", "This game is being recorded already."));
-            } else if (!starts && !recordingKept) {
+            } else if (!starts && (!recordingKept
+                    || exchange.getRequestURI().getQuery() != null && !isNamed(exchange))) {
                 send(exchange, 409, fixture("error-not-recording"));
             } else {
                 recordingRuns = starts;
@@ -158,12 +159,16 @@ final class StandInMod implements AutoCloseable {
         }
     }
 
+    private boolean isNamed(HttpExchange exchange) {
+        return ("recording=" + recordingEnded.path("id").asText())
+                .equals(exchange.getRequestURI().getQuery());
+    }
+
     private void frames(HttpExchange exchange) throws IOException {
         try (exchange) {
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
             during.accept(ClientWire.RECORD_FRAMES);
-            if (!recordingKept || !("recording=" + recordingEnded.path("id").asText())
-                    .equals(exchange.getRequestURI().getQuery())) {
+            if (!recordingKept || !isNamed(exchange)) {
                 send(exchange, 409, fixture("error-not-recording"));
                 return;
             }

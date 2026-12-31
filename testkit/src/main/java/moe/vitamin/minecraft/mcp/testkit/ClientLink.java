@@ -296,10 +296,11 @@ public final class ClientLink implements AutoCloseable {
                 NEVER_THAT_BIG, Recording.class);
     }
 
-    public Recording stopRecording(Client client) {
+    public Recording stopRecording(Client client, String recording) {
         requireFeature(client, ClientHello.FEATURE_RECORD);
-        HttpRequest delete =
-                request(client.handshake(), ClientWire.RECORD, ANSWER_MARGIN).DELETE().build();
+        HttpRequest delete = request(client.handshake(),
+                ClientWire.RECORD + (recording == null ? "" : named(recording)),
+                ANSWER_MARGIN).DELETE().build();
         return await(recordingStopped(delete).exceptionallyCompose(failure -> brokenOff(failure)
                 ? recordingStopped(delete)
                 : CompletableFuture.failedFuture(failure)), ANSWER_MARGIN);
@@ -311,6 +312,10 @@ public final class ClientLink implements AutoCloseable {
                 .thenApply(response -> read(response, Recording.class));
     }
 
+    private static String named(String recording) {
+        return "?recording=" + URLEncoder.encode(recording, StandardCharsets.UTF_8);
+    }
+
     public Frames frames(Client client, Recording recording, CompletableFuture<Void> stopped) {
         return frames(client, recording, stopped, ANSWER_MARGIN);
     }
@@ -318,8 +323,8 @@ public final class ClientLink implements AutoCloseable {
     Frames frames(Client client, Recording recording, CompletableFuture<Void> stopped,
             Duration eachWithin) {
         requireFeature(client, ClientHello.FEATURE_RECORD);
-        HttpRequest get = request(client.handshake(), ClientWire.RECORD_FRAMES + "?recording="
-                + URLEncoder.encode(recording.id(), StandardCharsets.UTF_8)).GET().build();
+        HttpRequest get = request(client.handshake(),
+                ClientWire.RECORD_FRAMES + named(recording.id())).GET().build();
         HttpResponse<InputStream> response = await(http.sendAsync(get,
                 info -> info.statusCode() == 200
                         ? HttpResponse.BodySubscribers.ofInputStream()

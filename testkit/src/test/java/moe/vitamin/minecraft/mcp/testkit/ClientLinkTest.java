@@ -195,13 +195,13 @@ class ClientLinkTest {
 
         Recording running = link.startRecording(client, new RecordRequest(60_000));
         recording = fixture("recording-ended.json");
-        Recording ended = link.stopRecording(client);
+        Recording ended = link.stopRecording(client, running.id());
 
         assertEquals(MAPPER.readValue(fixture("recording-running.json"), Recording.class), running);
         assertEquals(MAPPER.readValue(fixture("recording-ended.json"), Recording.class), ended);
         assertEquals(List.of("POST /v1/record Bearer secret null "
                         + MAPPER.readTree(fixture("record-request.json")),
-                "DELETE /v1/record Bearer secret null "), seen);
+                "DELETE /v1/record?recording=" + running.id() + " Bearer secret null "), seen);
     }
 
     @Test
@@ -209,7 +209,7 @@ class ClientLinkTest {
         ClientLink.Client client = recordingClient();
         status = 409;
         recording = fixture("error-not-recording.json");
-        for (Executable call : List.<Executable>of(() -> link.stopRecording(client),
+        for (Executable call : List.<Executable>of(() -> link.stopRecording(client, null),
                 () -> link.startRecording(client, new RecordRequest(1_000)),
                 () -> link.frames(client, recordingOf(1), NEVER))) {
             frames = recording;
@@ -235,7 +235,7 @@ class ClientLinkTest {
         });
         recording = fixture("recording-ended.json");
 
-        assertEquals(371, link.stopRecording(client).frames());
+        assertEquals(371, link.stopRecording(client, null).frames());
         broken.set(1);
         assertEquals(ClientLink.NO_CLIENT, assertThrows(ClientLink.ClientException.class,
                 () -> link.startRecording(client, new RecordRequest(1_000))).code());
@@ -584,7 +584,7 @@ class ClientLinkTest {
                 old, new WaitRequest("settled", null, 1_000), NEVER));
         refusedAsTooOld("act", () -> link.act(old, request("act-break-request.json"), NEVER));
         refusedAsTooOld("record", () -> link.startRecording(old, new RecordRequest(1_000)));
-        refusedAsTooOld("record", () -> link.stopRecording(old));
+        refusedAsTooOld("record", () -> link.stopRecording(old, null));
         refusedAsTooOld("record", () -> link.frames(old, recordingOf(1), NEVER));
         assertEquals(List.of(), seen);
 
