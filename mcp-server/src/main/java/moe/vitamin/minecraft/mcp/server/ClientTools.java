@@ -174,7 +174,9 @@ final class ClientTools {
     private final LongSupplier nanos;
     private final ClientControl control;
     private final Ffmpeg ffmpeg;
+    private final Object ending = new Object();
     private volatile Recorded lastRecorded;
+    private CompletableFuture<Void> recordingEnded = CompletableFuture.completedFuture(null);
 
     ClientTools() {
         this(AGENT_LIMIT, System::nanoTime, new Ffmpeg());
@@ -1830,7 +1832,7 @@ final class ClientTools {
             case Recording.ENDED_SIZE_LIMIT -> "The recording ended by itself because it had "
                     + "become too large, so what came later is not in the video.";
             case Recording.ENDED_LEFT_SERVER -> "The recording ended when the game left the "
-                    + "server.";
+                    + "server, or when the person took the server off allowed-servers.";
             case Recording.ENDED_PERSON -> "The person ended the recording with Esc. Ask them "
                     + "before you record again.";
             default -> "The recording broke off in the game, so the end is missing. The game's "
@@ -2165,14 +2167,21 @@ final class ClientTools {
     }
 
     CompletableFuture<Void> stopControl() {
-        Recorded recorded = lastRecorded;
-        lastRecorded = null;
-        CompletableFuture<Void> ended = recorded == null
-                ? CompletableFuture.completedFuture(null)
-                : link.endRecording(recorded.chosen().client().handshake(), recorded.id())
+        return CompletableFuture.allOf(control.stop(), endTheRecording());
+    }
+
+    private CompletableFuture<Void> endTheRecording() {
+        synchronized (ending) {
+            Recorded recorded = lastRecorded;
+            if (recorded != null) {
+                lastRecorded = null;
+                recordingEnded = link.endRecording(
+                                recorded.chosen().client().handshake(), recorded.id())
                         .completeOnTimeout(null, END_OF_A_RECORDING.toMillis(),
                                 TimeUnit.MILLISECONDS);
-        return CompletableFuture.allOf(control.stop(), ended);
+            }
+            return recordingEnded;
+        }
     }
 
     void close() {

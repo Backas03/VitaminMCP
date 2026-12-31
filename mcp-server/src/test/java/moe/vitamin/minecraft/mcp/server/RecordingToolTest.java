@@ -40,6 +40,9 @@ class RecordingToolTest {
     private static final String NO_FFMPEG = "No ffmpeg with libx264 was found, so the video is a "
             + "GIF with fewer pixels and only 10 pictures a second. With ffmpeg installed and this MCP server restarted it is an MP4.";
 
+    private static final String LEFT = "The recording ended when the game left the server, or when "
+            + "the person took the server off allowed-servers.";
+
     @TempDir
     Path home;
 
@@ -157,7 +160,7 @@ class RecordingToolTest {
 
         assertEquals("lobby", stopped.path("session").asText());
         assertEquals("left_server", stopped.path("ended").asText());
-        assertEquals("The recording ended when the game left the server.",
+        assertEquals(LEFT,
                 stopped.path("note").asText());
 
         assertRefused(STOP, "no_client:", "No client is on any open session's server");
@@ -323,7 +326,7 @@ class RecordingToolTest {
         for (String[] end : new String[][] {
                 {"time_limit", "The recording ended by itself after maxSeconds,"},
                 {"size_limit", "The recording ended by itself because it had become too large,"},
-                {"left_server", "The recording ended when the game left the server."},
+                {"left_server", LEFT},
                 {"failed", "The recording broke off in the game, so the end is missing."}}) {
             mod.recordingEnded.put("ended", end[0]);
             inspect(START);

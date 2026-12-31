@@ -54,8 +54,11 @@ class FfmpegTest {
             Path tools = temp.resolve("project").resolve("node_modules").resolve(".bin");
             StandInFfmpeg.in(tools, StandInFfmpeg.WORKS);
             path("", ".", here.toString(), here.relativize(nested).toString(), "\0",
-                    nested.toString(), tools.toString());
+                    tools.toString());
             assertNotFound();
+
+            path(nested.toString());
+            assertEquals(nested.resolve("ffmpeg"), ffmpeg.find().program());
         } finally {
             Files.deleteIfExists(beside);
             Files.deleteIfExists(nested.resolve("ffmpeg"));

@@ -105,7 +105,7 @@ final class Ffmpeg {
     }
 
     private static boolean ofAProject(Path folder, Path here) {
-        return folder.startsWith(here) || StreamSupport.stream(folder.spliterator(), false)
+        return folder.equals(here) || StreamSupport.stream(folder.spliterator(), false)
                 .anyMatch(part -> part.toString().equalsIgnoreCase("node_modules"));
     }
 

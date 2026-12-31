@@ -482,6 +482,24 @@ class ControlStopTest {
     }
 
     @Test
+    void stoppingTheHttpServerEndsTheRecordingsOfItsClients() throws Exception {
+        mod.filming(320, 180, 1_000, Film.of(320, 180, 200, Color.RED));
+        for (int time = 1; time <= 5; time++) {
+            try (Http http = new Http()) {
+                String session = http.initialize();
+                http.post(start(1), session).join();
+                assertTrue(http.post(record(2, "record_start"), session).join().body()
+                        .contains("\\\"recording\\\":true"));
+                assertTrue(mod.recordingRuns);
+
+                http.server.close();
+
+                assertFalse(mod.recordingRuns, "time " + time);
+            }
+        }
+    }
+
+    @Test
     void stoppingTheHttpServerGivesTheControlsBack() throws Exception {
         mod.actsUntilStopped = true;
         try (Http http = new Http()) {
