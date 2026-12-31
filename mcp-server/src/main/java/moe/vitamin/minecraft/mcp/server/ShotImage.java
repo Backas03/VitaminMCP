@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
@@ -36,16 +37,21 @@ final class ShotImage {
     }
 
     static BufferedImage decode(byte[] png) {
+        return decode(png, "png");
+    }
+
+    static BufferedImage decode(byte[] image, String format) {
         try (ImageInputStream input =
-                new MemoryCacheImageInputStream(new ByteArrayInputStream(png))) {
+                new MemoryCacheImageInputStream(new ByteArrayInputStream(image))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) {
                 throw new IllegalStateException("internal: the client sent no readable image");
             }
             ImageReader reader = readers.next();
             try {
-                if (!"png".equalsIgnoreCase(reader.getFormatName())) {
-                    throw new IllegalStateException("internal: the client's image is not a PNG");
+                if (!format.equalsIgnoreCase(reader.getFormatName())) {
+                    throw new IllegalStateException("internal: the client's image is not a "
+                            + format.toUpperCase(Locale.ROOT));
                 }
                 reader.setInput(input, true, true);
                 if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_PIXELS) {
@@ -58,7 +64,8 @@ final class ShotImage {
             }
         } catch (IOException e) {
             throw new IllegalStateException(
-                    "internal: the client's PNG could not be read: " + e.getMessage(), e);
+                    "internal: the client's " + format.toUpperCase(Locale.ROOT)
+                            + " could not be read: " + e.getMessage(), e);
         }
     }
 
@@ -90,7 +97,7 @@ final class ShotImage {
         return new Shown(encode(image), width, height, region, scale, unnumbered);
     }
 
-    private static BufferedImage resize(BufferedImage source, int width, int height) {
+    static BufferedImage resize(BufferedImage source, int width, int height) {
         BufferedImage current = source;
         while (current.getWidth() / 2 >= width && current.getHeight() / 2 >= height) {
             current = draw(current, current.getWidth() / 2, current.getHeight() / 2);

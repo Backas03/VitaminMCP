@@ -56,6 +56,29 @@ class ShotStoreTest {
     }
 
     @Test
+    void keepsAVideoBesideItsRecordButNotAsAPicture() throws IOException {
+        ShotStore store = new ShotStore(temp.resolve("shots"), Clock.systemUTC(), 1_000);
+        for (String kind : List.of("mp4", "gif")) {
+            Path unfinished = Files.write(store.unfinished(), PNG);
+            assertOwnerOnly(unfinished, "rw-------");
+
+            Path video = store.keep(unfinished, kind, JSON);
+
+            assertFalse(Files.exists(unfinished));
+            assertTrue(video.toString().endsWith("." + kind));
+            assertArrayEquals(PNG, Files.readAllBytes(video));
+            assertOwnerOnly(video, "rw-------");
+            String json = video.toString().replace("." + kind, ".json");
+            assertArrayEquals(JSON, Files.readAllBytes(Path.of(json)));
+            assertThrows(IllegalArgumentException.class, () -> store.record(video.toString()));
+        }
+        Path unused = store.unfinished();
+        store.discard(unused);
+        assertFalse(Files.exists(unused));
+        assertEquals("000003.png", store.save(PNG, JSON).getFileName().toString());
+    }
+
+    @Test
     void createsEverythingForItsOwnerOnlyAndNarrowsWhatWasThere() throws IOException {
         Path shots = Files.createDirectory(temp.resolve("shots"));
         if (posix()) {
@@ -100,6 +123,9 @@ class ShotStoreTest {
         Path old = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
         Path expired = old(old.resolve("000001.png"), 8);
         Path expiredRecord = old(old.resolve("000001.json"), 8);
+        Path expiredVideo = old(old.resolve("000003.mp4"), 8);
+        Path expiredGif = old(old.resolve("000004.gif"), 8);
+        Path unfinished = old(old.resolve("shot-123.tmp"), 8);
         Path recent = old(old.resolve("000002.png"), 6);
         Path foreign = old(old.resolve("notes.txt"), 30);
         Path elsewhere = old(Files.createDirectories(shots.resolve("mine"))
@@ -112,6 +138,9 @@ class ShotStoreTest {
 
         assertFalse(Files.exists(expired));
         assertFalse(Files.exists(expiredRecord));
+        assertFalse(Files.exists(expiredVideo));
+        assertFalse(Files.exists(expiredGif));
+        assertFalse(Files.exists(unfinished));
         assertFalse(Files.exists(emptied));
         assertTrue(Files.exists(recent));
         assertTrue(Files.exists(foreign));
@@ -153,7 +182,7 @@ class ShotStoreTest {
         Path shots = temp.resolve("shots");
         Path folder = Files.createDirectories(shots.resolve(UUID.randomUUID().toString()));
         Path older = old(folder.resolve("000001.png"), 2);
-        Path newer = old(folder.resolve("000002.png"), 1);
+        Path newer = old(folder.resolve("000002.mp4"), 1);
 
         Path saved = new ShotStore(shots, Clock.systemUTC(), 12).save(PNG, JSON);
 

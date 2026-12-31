@@ -33,7 +33,7 @@ final class ShotStore {
 
     private static final Pattern FOLDER = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-    private static final Pattern SHOT = Pattern.compile("[0-9]{6,}\\.(png|json)");
+    private static final Pattern SHOT = Pattern.compile("[0-9]{6,}\\.(png|mp4|gif|json)");
     private static final Pattern UNFINISHED = Pattern.compile("shot-[0-9]+\\.tmp");
 
     private final Path root;
@@ -52,20 +52,36 @@ final class ShotStore {
         this.maxBytes = maxBytes;
     }
 
-    synchronized Path save(byte[] png, byte[] json) throws IOException {
+    Path save(byte[] png, byte[] json) throws IOException {
+        return keep(unfinished(png), "png", json);
+    }
+
+    synchronized Path unfinished() throws IOException {
         Path folder = root.resolve(id);
         OwnerOnly.createDirectory(root);
         OwnerOnly.createDirectory(folder);
+        return OwnerOnly.createTempFile(folder, "shot-", ".tmp");
+    }
+
+    synchronized Path keep(Path unfinished, String kind, byte[] json) throws IOException {
         String name = String.format(Locale.ROOT, "%06d", ++sequence);
-        Path image = folder.resolve(name + ".png");
-        write(folder, image, png);
-        write(folder, folder.resolve(name + ".json"), json);
+        Path file = unfinished.resolveSibling(name + "." + kind);
+        finish(unfinished, file);
+        finish(unfinished(json), file.resolveSibling(name + ".json"));
         try {
-            prune(image);
+            prune(file);
         } catch (IOException | RuntimeException e) {
             System.err.println("VitaminMCP could not clean up old screenshots: " + e);
         }
-        return image;
+        return file;
+    }
+
+    void discard(Path unfinished) {
+        try {
+            Files.deleteIfExists(unfinished);
+        } catch (IOException e) {
+            System.err.println("VitaminMCP could not remove an unfinished file: " + e);
+        }
     }
 
     byte[] record(String picture) throws IOException {
@@ -126,16 +142,23 @@ final class ShotStore {
         }
     }
 
-    private static void write(Path folder, Path file, byte[] bytes) throws IOException {
-        Path unfinished = OwnerOnly.createTempFile(folder, "shot-", ".tmp");
+    private Path unfinished(byte[] bytes) throws IOException {
+        Path unfinished = unfinished();
+        try (OutputStream out = Files.newOutputStream(unfinished)) {
+            out.write(bytes);
+            return unfinished;
+        } catch (IOException e) {
+            discard(unfinished);
+            throw e;
+        }
+    }
+
+    private void finish(Path unfinished, Path file) throws IOException {
         try {
-            try (OutputStream out = Files.newOutputStream(unfinished)) {
-                out.write(bytes);
-            }
             Files.move(unfinished, file, StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
         } finally {
-            Files.deleteIfExists(unfinished);
+            discard(unfinished);
         }
     }
 
