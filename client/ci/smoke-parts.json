@@ -29,6 +29,7 @@
     "PackChecksTest",
     "PackTest",
     "ProxyRunTest",
+    "RecordRunTest",
     "RefusalsRunTest",
     "ScenarioChecksTest",
     "SmokeMainTest",

@@ -49,7 +49,9 @@ final class RecordRun implements SmokeRun.Stage {
     private static final int MOST_A_SECOND = 30;
     private static final int MENU_TICKS = 20;
     private static final double LEAST_SHARE = 0.75;
-    private static final int JPEG_CHANNEL = 48;
+    private static final int TILE = 16;
+    private static final int SAME_CHANNEL = 12;
+    private static final double SAME_SHARE = 0.98;
     private static final int[] IN_THE_POINTER = {3, 8};
     private static final int[] ITS_OUTLINE = {0, 8};
     private static final int WHITE = 190;
@@ -156,8 +158,10 @@ final class RecordRun implements SmokeRun.Stage {
             long others = shown.subList(firstB, lastB).stream().filter(Shows.NEITHER::equals).count();
             expect(others == 0, others + " frames between the first and the last of set b show something else");
         }
-        String difference = WindowRun.difference(frames.getFirst().image(), plain, 0, JPEG_CHANNEL);
-        expect(difference == null, "the first frame" + difference);
+        double same = sameTiles(frames.getFirst().image(), plain);
+        report.put("sameAsTheScreenshot", same);
+        expect(same >= SAME_SHARE, String.format(
+                "the first frame differs from the normal picture: only %.1f%% of it is the same", same * 100));
         pointer(frames.getLast().image());
     }
 
@@ -168,6 +172,39 @@ final class RecordRun implements SmokeRun.Stage {
         report.put("pointer", String.format("%06x in %06x", inside & 0xFFFFFF, outline & 0xFFFFFF));
         expect(darkest(inside) >= WHITE && brightest(outline) <= BLACK, "the last frame shows no pointer where it is: "
                 + report.get("pointer"));
+    }
+
+    static double sameTiles(BufferedImage image, BufferedImage plain) {
+        if (image.getWidth() != plain.getWidth() || image.getHeight() != plain.getHeight()) {
+            return 0;
+        }
+        int same = 0;
+        int tiles = 0;
+        for (int y = 0; y + TILE <= plain.getHeight(); y += TILE) {
+            for (int x = 0; x + TILE <= plain.getWidth(); x += TILE) {
+                double[] one = mean(image, x, y);
+                double[] other = mean(plain, x, y);
+                tiles++;
+                if (Math.abs(one[0] - other[0]) <= SAME_CHANNEL && Math.abs(one[1] - other[1]) <= SAME_CHANNEL
+                        && Math.abs(one[2] - other[2]) <= SAME_CHANNEL) {
+                    same++;
+                }
+            }
+        }
+        return (double) same / tiles;
+    }
+
+    private static double[] mean(BufferedImage image, int left, int top) {
+        double[] mean = new double[3];
+        for (int y = top; y < top + TILE; y++) {
+            for (int x = left; x < left + TILE; x++) {
+                int rgb = image.getRGB(x, y);
+                for (int channel = 0; channel < mean.length; channel++) {
+                    mean[channel] += (rgb >> 16 - channel * 8 & 255) / (double) (TILE * TILE);
+                }
+            }
+        }
+        return mean;
     }
 
     private Shows shows(BufferedImage image) {

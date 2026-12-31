@@ -159,6 +159,18 @@ final class Screens {
         });
     }
 
+    static byte[] jpeg(BufferedImage image) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            if (!ImageIO.write(image, "jpeg", bytes)) {
+                throw new AssertionError("this picture cannot be a JPEG");
+            }
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+        return bytes.toByteArray();
+    }
+
     static void save(BufferedImage image, Path file) {
         try {
             Files.write(file, png(image));

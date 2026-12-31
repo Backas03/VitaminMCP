@@ -67,6 +67,7 @@ final class FakeClient implements AutoCloseable {
     volatile boolean brightensOnceLeftAlone;
     volatile int framesOfAPictureThatNeverSettles;
     volatile double darkerAfterEverySize;
+    volatile RecordRunTest.FakeFilm film;
     private final Object shownPictures = new Object();
     private int windowPictures;
     private int windowPicturesSinceUse = 1_000;
@@ -93,6 +94,7 @@ final class FakeClient implements AutoCloseable {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             int status = 200;
             Object reply = Map.of();
+            byte[] frames = null;
             if (!ignoresToken
                     && !("Bearer " + TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
                 status = 401;
@@ -111,6 +113,12 @@ final class FakeClient implements AutoCloseable {
                 status = acted.status();
                 reply = Json.parse(acted.body());
                 delayStates();
+            } else if (path.equals("/v1/record") && film != null) {
+                ClientControl.Response recorded = exchange.getRequestMethod().equals("POST") ? film.start() : film.stop();
+                status = recorded.status();
+                reply = Json.parse(recorded.body());
+            } else if (path.equals("/v1/record/frames") && film != null) {
+                frames = film.bytes();
             } else if (path.equals("/harness/state")) {
                 reply = state();
             } else if (path.equals("/harness/input") && refusedInput() instanceof ClientControl.Response refused) {
@@ -120,6 +128,9 @@ final class FakeClient implements AutoCloseable {
                 reply = window(screen.apply(screenshots));
             } else if (path.equals("/harness/input")) {
                 inputs.add(body);
+                if (film != null) {
+                    film.seen(false);
+                }
                 if (body.contains("\"ticks\":" + WindowRun.ACTING_TICKS)) {
                     act();
                 }
@@ -134,11 +145,14 @@ final class FakeClient implements AutoCloseable {
             } else if (path.equals("/v1/screenshot")) {
                 reply = screenshot(sized(screen.apply(++screenshots), Json.object(Json.parse(body))),
                         Json.object(Json.parse(body)));
+                if (film != null) {
+                    film.seen(body.contains("width"));
+                }
             } else {
                 status = 404;
                 reply = error("not_found");
             }
-            byte[] bytes = Json.write(reply).getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = frames != null ? frames : Json.write(reply).getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, bytes.length);
             exchange.getResponseBody().write(bytes);
             exchange.close();
