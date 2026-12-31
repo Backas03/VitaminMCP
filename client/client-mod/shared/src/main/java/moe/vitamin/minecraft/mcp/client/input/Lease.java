@@ -93,8 +93,8 @@ final class Lease {
     Refusal stopped() {
         stopped = stopped && nanos.getAsLong() - stoppedUntil < 0;
         return stopped ? new Refusal(ClientError.CANCELLED, "The person at the game pressed Esc to stop this, and "
-                + "nothing is pressed for " + seconds(stoppedUntil) + " more seconds. Ask that person before you go "
-                + "on, also after that time.") : null;
+                + "nothing is pressed or recorded for " + seconds(stoppedUntil) + " more seconds. Ask that person before "
+                + "you go on, also after that time.") : null;
     }
 
     String holder() {

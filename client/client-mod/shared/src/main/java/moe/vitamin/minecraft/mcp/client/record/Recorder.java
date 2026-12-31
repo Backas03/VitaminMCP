@@ -32,6 +32,7 @@ public final class Recorder {
     private static final Logger LOGGER = LoggerFactory.getLogger("vitaminmcp-client");
     private static final long INTERVAL = TimeUnit.SECONDS.toNanos(1) / Recording.FRAMES_PER_SECOND;
     private static final long KEPT = TimeUnit.MINUTES.toNanos(Recording.KEPT_MINUTES);
+    private static final long LOOKED_UP_AGAIN = TimeUnit.SECONDS.toNanos(1);
     private static final int HUNG_MILLIS = 1_000;
     private static final int START_MILLIS = 5_000;
     private static final int STOP_MILLIS = 10_000;
@@ -222,6 +223,7 @@ public final class Recorder {
         private volatile long first;
         private volatile long last;
         private long due;
+        private Long barredFrom;
         private long spent;
         private int seen;
         private int readers;
@@ -261,7 +263,7 @@ public final class Recorder {
                 return;
             }
             String reason = reasonToEnd(now);
-            if (reason == null && now - due >= 0) {
+            if (reason == null && barredFrom == null && now - due >= 0) {
                 shoot(now);
             }
             lens.collect(film, reason != null);
@@ -295,11 +297,16 @@ public final class Recorder {
         }
 
         private String reasonToEnd(long now) {
+            if (allowed.getAsBoolean()) {
+                barredFrom = null;
+            } else if (barredFrom == null) {
+                barredFrom = now;
+            }
+            if (barredFrom != null && (stopAsked != null || now - barredFrom >= LOOKED_UP_AGAIN)) {
+                return Recording.ENDED_LEFT_SERVER;
+            }
             if (stopAsked != null) {
                 return stopAsked;
-            }
-            if (!allowed.getAsBoolean()) {
-                return Recording.ENDED_LEFT_SERVER;
             }
             if (film.failure() != null) {
                 LOGGER.error("VitaminMCP could not keep a picture of the recording", film.failure());
@@ -341,6 +348,9 @@ public final class Recorder {
         }
 
         private void endWithoutTheGame(String reason) {
+            if (stopAsked == null) {
+                stopAsked = reason;
+            }
             boolean mine;
             try {
                 mine = turn.tryLock(HUNG_MILLIS, TimeUnit.MILLISECONDS);
@@ -360,7 +370,8 @@ public final class Recorder {
         }
 
         private void finish(String reason) {
-            last = film == null ? 0 : Math.min(nanos.getAsLong(), first + TimeUnit.MILLISECONDS.toNanos(maxMillis));
+            long until = barredFrom == null ? nanos.getAsLong() : barredFrom;
+            last = film == null ? 0 : Math.min(until, first + TimeUnit.MILLISECONDS.toNanos(maxMillis));
             ended = reason;
             if (film == null) {
                 over.complete(null);

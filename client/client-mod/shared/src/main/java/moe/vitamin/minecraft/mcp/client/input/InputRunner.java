@@ -76,6 +76,10 @@ public final class InputRunner {
         return held;
     }
 
+    public synchronized Refusal stopped() {
+        return lease.stopped();
+    }
+
     public synchronized boolean held() {
         return lease.holder() != null;
     }

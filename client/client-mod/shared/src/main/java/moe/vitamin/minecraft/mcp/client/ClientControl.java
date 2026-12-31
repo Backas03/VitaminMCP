@@ -570,7 +570,13 @@ public final class ClientControl implements GameControl, CaptureQueue.Camera {
 
     @Override
     public Recording record(RecordRequest request) {
-        Recording started = whileAllowed(() -> recorder.start(request.maxMillis()));
+        Recording started = whileAllowed(() -> {
+            Refusal stopped = input.stopped();
+            if (stopped != null) {
+                throw stopped;
+            }
+            return recorder.start(request.maxMillis());
+        });
         Thread.ofPlatform().daemon().name("VitaminMCP-client-recording").start(this::watchTheList);
         return started;
     }

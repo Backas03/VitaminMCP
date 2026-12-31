@@ -116,13 +116,69 @@ class RecorderTest {
         play(500, 10);
         int before = lens.aimed.size();
         allowed.set(false);
-        play(500, 10);
+        play(1_010, 10);
+        assertFalse(recorder.running());
         allowed.set(true);
         play(500, 10);
         assertEquals(before, lens.aimed.size());
         Recording ended = recorder.stop(null);
         assertEquals(Recording.ENDED_LEFT_SERVER, ended.ended());
         assertEquals(before, ended.frames());
+        assertEquals(510, ended.millis(), 10);
+    }
+
+    @Test
+    void goesOnWhenTheListIsOnlyLookedUpAgain() throws Exception {
+        start(60_000);
+        play(500, 10);
+        int before = lens.aimed.size();
+        allowed.set(false);
+        play(900, 10);
+        assertEquals(before, lens.aimed.size());
+        allowed.set(true);
+        play(500, 10);
+        assertEquals(before + 15, lens.aimed.size(), 2);
+        Recording ended = stop();
+        assertEquals(Recording.ENDED_STOPPED, ended.ended());
+        assertEquals(1_900, ended.millis(), 20);
+    }
+
+    @Test
+    void aStopWhileItIsNotAllowedSaysThatTheServerWasLeft() throws Exception {
+        start(60_000);
+        play(500, 10);
+        allowed.set(false);
+        play(100, 10);
+        Recording ended = stop();
+        assertEquals(Recording.ENDED_LEFT_SERVER, ended.ended());
+        assertEquals(510, ended.millis(), 10);
+    }
+
+    @Test
+    void aStartThatWasRefusedBecauseTheGameHangsDoesNotGoOnLater() throws Exception {
+        recorder = recorder(100, 100);
+        CountDownLatch hangs = new CountDownLatch(1);
+        CountDownLatch goesOn = new CountDownLatch(1);
+        lens.onAim = () -> {
+            hangs.countDown();
+            goesOn.await();
+            return null;
+        };
+        CompletableFuture<Recording> refused = CompletableFuture.supplyAsync(() -> recorder.start(60_000));
+        CompletableFuture<Void> game = CompletableFuture.runAsync(() -> {
+            while (hangs.getCount() > 0) {
+                recorder.beforeFlip();
+            }
+        });
+        assertEquals("timeout", refusal(refused).code());
+        lens.onAim = null;
+        goesOn.countDown();
+        game.get(5, TimeUnit.SECONDS);
+        play(100, 10);
+        assertFalse(recorder.running());
+        assertEquals(Recording.ENDED_FAILED, recorder.stop(null).ended());
+        start(60_000);
+        assertEquals(Recording.ENDED_STOPPED, stop().ended());
     }
 
     @Test

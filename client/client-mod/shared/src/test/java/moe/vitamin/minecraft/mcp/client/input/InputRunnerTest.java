@@ -89,11 +89,15 @@ class InputRunnerTest {
 
         InputRunner.Hold stopped = runner.hold(OTHER, 0, nanos.get() + TimeUnit.SECONDS.toNanos(20));
         AtomicInteger told = new AtomicInteger();
+        assertNull(runner.stopped());
         assertTrue(runner.escape(told::incrementAndGet));
         assertEquals(1, told.get());
+        assertEquals("cancelled", runner.stopped().code());
         assertTrue(stopped.stopped().getMessage().contains("pressed Esc"), stopped.stopped().getMessage());
         stopped.end();
         assertThrows(Refusal.class, () -> runner.hold(HOLDER, 0, nanos.get()));
+        nanos.addAndGet(TimeUnit.SECONDS.toNanos(60));
+        assertNull(runner.stopped());
     }
 
     @Test
