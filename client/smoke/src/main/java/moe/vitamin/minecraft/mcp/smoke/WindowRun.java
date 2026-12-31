@@ -67,7 +67,8 @@ final class WindowRun implements SmokeRun.Stage {
             new Size(null, null, 24, 3, false));
 
     private static final String SET = "a";
-    private static final int[] ORANGE = {217, 119, 87};
+    static final int[] ORANGE = {217, 119, 87};
+    static final int[] RED = {220, 38, 38};
     private static final int TRIES = 10;
     private static final int WATCHERS = 3;
     private static final int FROM_THE_EDGE = 1;
@@ -316,11 +317,19 @@ final class WindowRun implements SmokeRun.Stage {
         return strongest;
     }
 
+    record Glow(double strength, double misfit) {
+    }
+
     static double glow(BufferedImage window, BufferedImage plain, Side side) {
+        return glow(window, plain, side, ORANGE).strength();
+    }
+
+    static Glow glow(BufferedImage window, BufferedImage plain, Side side, int[] colour) {
         boolean upright = side == Side.LEFT || side == Side.RIGHT;
         int length = upright ? plain.getHeight() : plain.getWidth();
         double towards = 0;
         double whole = 0;
+        double changed = 0;
         for (int along = FROM_THE_CORNER; along < length - FROM_THE_CORNER; along++) {
             int x = switch (side) {
                 case LEFT -> FROM_THE_EDGE;
@@ -334,14 +343,16 @@ final class WindowRun implements SmokeRun.Stage {
             };
             int before = plain.getRGB(x, y);
             int now = window.getRGB(x, y);
-            for (int channel = 0; channel < ORANGE.length; channel++) {
+            for (int channel = 0; channel < colour.length; channel++) {
                 int shift = 16 - channel * 8;
-                int distance = ORANGE[channel] - (before >> shift & 255);
-                towards += distance * ((now >> shift & 255) - (before >> shift & 255));
+                int distance = colour[channel] - (before >> shift & 255);
+                int change = (now >> shift & 255) - (before >> shift & 255);
+                towards += distance * change;
+                changed += change * change;
                 whole += distance * distance;
             }
         }
-        return whole == 0 ? 0 : towards / whole;
+        return whole == 0 ? new Glow(0, changed) : new Glow(towards / whole, changed - towards * towards / whole);
     }
 
     private boolean same(String what, BufferedImage image, BufferedImage plain, int margin) {

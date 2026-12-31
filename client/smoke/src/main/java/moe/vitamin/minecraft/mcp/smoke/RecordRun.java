@@ -52,6 +52,8 @@ final class RecordRun implements SmokeRun.Stage {
     private static final int MOST_A_SECOND = 30;
     private static final int MENU_TICKS = 20;
     private static final double LEAST_SHARE = 0.75;
+    private static final double LEAST_KEPT = 0.4;
+    private static final double[] BORDER = {0.3, 0.55};
     private static final int WIDTH = 1280;
     private static final int HEIGHT = 720;
     private static final int GIF_HEIGHT = 480;
@@ -115,6 +117,7 @@ final class RecordRun implements SmokeRun.Stage {
         report.put("started", client.record());
         long before = client.frame();
         report.put("framesPerSecondWhileRecording", framesPerSecond());
+        border(client.window().image(), plain);
         play();
         long drawn = client.frame() - before;
         Map<String, Object> ended = client.stopRecording();
@@ -126,6 +129,19 @@ final class RecordRun implements SmokeRun.Stage {
         }
         times(ended, frames, drawn);
         pictures(frames, plain);
+    }
+
+    private void border(BufferedImage window, BufferedImage plain) {
+        Map<String, Object> strength = new LinkedHashMap<>();
+        report.put("borderWhileRecording", strength);
+        for (WindowRun.Side side : WindowRun.Side.values()) {
+            WindowRun.Glow red = WindowRun.glow(window, plain, side, WindowRun.RED);
+            WindowRun.Glow orange = WindowRun.glow(window, plain, side, WindowRun.ORANGE);
+            strength.put(side.name(), red.strength());
+            expect(red.strength() >= BORDER[0] && red.strength() <= BORDER[1] && red.misfit() < orange.misfit(),
+                    String.format("the border of a recording is not red on the %s: %s, and as orange %s", side, red,
+                            orange));
+        }
     }
 
     private void play() {
@@ -217,6 +233,9 @@ final class RecordRun implements SmokeRun.Stage {
         int taken = frames.size() + whole(ended, "skipped");
         report.put("framesDrawnMeanwhile", drawn);
         report.put("shareOfTheFramesToTake", taken / expected);
+        report.put("shareOfTheFramesKept", frames.size() / expected);
+        expect(frames.size() >= LEAST_KEPT * expected, "only " + frames.size() + " of " + Math.round(expected)
+                + " frames were kept");
         expect(taken >= LEAST_SHARE * expected, "the game took " + taken + " frames in " + millis + " ms and drew "
                 + drawn);
         expect(frames.size() <= (MOST_A_SECOND + 1) * millis / 1_000.0 + 2, frames.size() + " frames in " + millis

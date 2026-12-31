@@ -80,6 +80,7 @@ final class RefusalsRun {
                 new DirectCamera(spec, first, client.control()).change("a");
                 require(new Judge(spec).mismatches(decode(client.control().screenshot()), "a").isEmpty(),
                         "the first server does not show set a before the transfer");
+                client.control().record();
                 try (Asking asking = new Asking(client)) {
                     asking.awaitPictures(1);
                     first.run(List.of("transfer 127.0.0.1 " + secondPort + " @a"));
@@ -97,8 +98,8 @@ final class RefusalsRun {
                     asking.awaitAnswers(3);
                     checks.note("transferAnswers", asking.finish());
                 }
-                refused(client.control().probe("POST", "/v1/screenshot",
-                        ClientControl.screenshotRequest(), null, Map.of()), 403, "server_not_allowed");
+                checks.note("transferRecording", recordedOnlyTheFirstServer(client));
+                refusedOutsideAServer(client);
             }
         });
     }
@@ -274,6 +275,20 @@ final class RefusalsRun {
     private void refusedOutsideAServer(RunningClient client) {
         refused(client.control().probe("POST", "/v1/screenshot",
                 ClientControl.screenshotRequest(), null, Map.of()), 403, "server_not_allowed");
+        refused(client.control().probe("POST", "/v1/record", "", null, Map.of()), 403, "server_not_allowed");
+    }
+
+    private Map<String, Object> recordedOnlyTheFirstServer(RunningClient client) {
+        Map<String, Object> ended = client.control().stopRecording();
+        require("left_server".equals(ended.get("ended")), "the recording did not end with the first server: " + ended);
+        List<RecordRun.Frame> frames = RecordRun.Frame.all(client.control().recorded((String) ended.get("id")));
+        Judge judge = new Judge(spec);
+        long second = frames.parallelStream()
+                .filter(frame -> judge.worldMismatches(frame.image(), "b").isEmpty()).count();
+        require(second == 0, second + " of " + frames.size() + " recorded frames show the second server");
+        require(!frames.isEmpty() && judge.worldMismatches(frames.getFirst().image(), "a").isEmpty(),
+                "the recording does not begin on the first server");
+        return Map.of("frames", frames.size(), "millis", ended.get("millis"));
     }
 
     void nothingListening(String address, Supplier<Mcp> servers) {
@@ -360,6 +375,7 @@ final class RefusalsRun {
                         ClientControl.screenshotRequest(), null, Map.of());
                 refused(shot, 403, "server_not_allowed");
                 require(!shot.body().contains(port), "the refusal names the address: " + shot.body());
+                refusedOutsideAServer(client);
             }
         });
     }

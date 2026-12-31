@@ -78,6 +78,20 @@ class RecordRunTest {
     }
 
     @Test
+    void failsWhenThePersonCannotSeeThatItRecords() throws IOException {
+        fails("the border of a recording is not red on the LEFT", film -> film.hidden = true);
+    }
+
+    @Test
+    void failsWhenMostPicturesWereLost() throws IOException {
+        fails("frames were kept", film -> {
+            film.step = 100;
+            film.skipped = 60;
+            film.drawnBetween = 50;
+        });
+    }
+
+    @Test
     void failsWhenTheTimesAreWrong() throws IOException {
         fails("the first frame is at 7 ms", film -> film.first = 7);
         fails("ms after the one before", film -> film.step = 0);
@@ -137,6 +151,9 @@ class RecordRunTest {
         private String format = "mp4";
         private String videoEnded = "stopped";
         private boolean videoHasNoPointer;
+        private boolean hidden;
+        private int skipped;
+        private int drawnBetween;
         private boolean videoStartsLate;
         private boolean videoStopsEarly;
         private boolean stopFails;
@@ -150,8 +167,12 @@ class RecordRunTest {
             this.menu = menu;
         }
 
+        synchronized boolean showsItRecords() {
+            return running && !hidden;
+        }
+
         synchronized int drawnSinceAsked() {
-            int since = drawn;
+            int since = drawn + drawnBetween;
             drawn = 0;
             return since;
         }
@@ -161,6 +182,7 @@ class RecordRunTest {
                 return new ClientControl.Response(409, Json.write(Map.of("error", refusal, "message", refusal)));
             }
             frames.clear();
+            drawn = 0;
             running = true;
             startedWith = set.get();
             at = first;
@@ -178,9 +200,20 @@ class RecordRunTest {
         }
 
         synchronized ClientControl.Response stop() {
-            shoot(6);
+            if (running) {
+                shoot(6);
+            }
             running = false;
             return answer(ended);
+        }
+
+        synchronized void leavesTheServer() {
+            stopsAs("left_server");
+            running = false;
+        }
+
+        synchronized void stopsAs(String reason) {
+            ended = reason;
         }
 
         synchronized Mcp.Reply inspected(String what, Path file) {
@@ -252,7 +285,7 @@ class RecordRunTest {
             Map<String, Object> answer = Fixtures.read(reason == null ? "recording-running" : "recording-ended");
             answer.put("ended", reason);
             answer.put("frames", frames.size());
-            answer.put("skipped", 0);
+            answer.put("skipped", skipped);
             answer.put("millis", at - step + tail);
             return new ClientControl.Response(200, Json.write(answer));
         }

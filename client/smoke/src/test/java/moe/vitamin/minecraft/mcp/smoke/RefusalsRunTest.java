@@ -33,6 +33,9 @@ class RefusalsRunTest {
     private final FakeTransport target = new FakeTransport();
     private boolean transferWorks = true;
     private boolean picturesAfterTransfer;
+    private boolean recordsTheSecondServer;
+    private boolean recordingGoesOn;
+    private boolean recordsWhenNotAllowed;
     private boolean picturesOnTheServerList;
     private boolean picturesInSingleplayer;
     private boolean picturesWithNoServer;
@@ -64,6 +67,10 @@ class RefusalsRunTest {
             client.ignoresToken = ignoresToken;
             client.ignoresOrigin = ignoresOrigin;
             client.harnessOpen = true;
+            client.recordsWhenNotAllowed = recordsWhenNotAllowed;
+            client.film = new RecordRunTest.FakeFilm(
+                    () -> recordsTheSecondServer && !client.allowed && !target.shown.equals("none")
+                            ? target.shown : transport.shown, () -> false);
             client.leaksWhenNotAllowed = leaks;
             client.allowed = launch.allowed() == null || launch.allowed().equals("127.0.0.1:25565")
                     || ignoresAllowList;
@@ -90,6 +97,11 @@ class RefusalsRunTest {
                     client.allowed = false;
                     client.servesWhenNotAllowed = picturesAfterTransfer;
                     transferred[0] = picturesAfterTransfer;
+                    if (recordsTheSecondServer) {
+                        client.film.stopsAs("left_server");
+                    } else if (!recordingGoesOn) {
+                        client.film.leavesTheServer();
+                    }
                 }
             };
             return client.running();
@@ -234,6 +246,29 @@ class RefusalsRunTest {
                 checks.results().toString());
         assertTrue(String.valueOf(checks.results().get("transferToAServerOutsideTheListGivesNoImage"))
                 .contains("a picture"), checks.results().toString());
+    }
+
+    @Test
+    void failsWhenTheSecondServerIsRecordedAfterATransfer() {
+        recordsTheSecondServer = true;
+        assertTransferFails("recorded frames show the second server");
+        recordsTheSecondServer = false;
+        recordingGoesOn = true;
+        assertTransferFails("the recording did not end with the first server");
+    }
+
+    @Test
+    void failsWhenARecordingStartsOnAServerThatIsNotAllowed() {
+        recordsWhenNotAllowed = true;
+        assertOnlyFailure(Part.TRANSFER, "transferToAServerOutsideTheListGivesNoImage");
+        assertOnlyFailure(Part.ELSEWHERE, "serverOutsideTheAllowListGivesNoImage");
+    }
+
+    private void assertTransferFails(String because) {
+        Checks checks = refusals(Part.TRANSFER);
+        assertEquals(List.of("transferToAServerOutsideTheListGivesNoImage"), checks.failed(),
+                checks.results().toString());
+        assertTrue(String.valueOf(checks.results()).contains(because), checks.results().toString());
     }
 
     @Test

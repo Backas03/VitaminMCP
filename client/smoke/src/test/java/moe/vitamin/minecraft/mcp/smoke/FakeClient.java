@@ -68,6 +68,7 @@ final class FakeClient implements AutoCloseable {
     volatile int framesOfAPictureThatNeverSettles;
     volatile double darkerAfterEverySize;
     volatile RecordRunTest.FakeFilm film;
+    volatile boolean recordsWhenNotAllowed;
     private final Object shownPictures = new Object();
     private int windowPictures;
     private int windowPicturesSinceUse = 1_000;
@@ -104,7 +105,14 @@ final class FakeClient implements AutoCloseable {
                 reply = error("origin_not_allowed");
             } else if (path.equals("/v1/hello")) {
                 reply = hello();
+            } else if (path.equals("/v1/record") && film != null && exchange.getRequestMethod().equals("DELETE")) {
+                ClientControl.Response recorded = film.stop();
+                status = recorded.status();
+                reply = Json.parse(recorded.body());
+            } else if (path.equals("/v1/record/frames") && film != null) {
+                frames = film.bytes();
             } else if (!allowed && !(path.equals("/v1/screenshot") && servesWhenNotAllowed)
+                    && !(path.equals("/v1/record") && recordsWhenNotAllowed)
                     && !(harnessOpen && path.startsWith("/harness/"))) {
                 status = 403;
                 reply = Fixtures.read("error-server-not-allowed");
@@ -114,11 +122,9 @@ final class FakeClient implements AutoCloseable {
                 reply = Json.parse(acted.body());
                 delayStates();
             } else if (path.equals("/v1/record") && film != null) {
-                ClientControl.Response recorded = exchange.getRequestMethod().equals("POST") ? film.start() : film.stop();
+                ClientControl.Response recorded = film.start();
                 status = recorded.status();
                 reply = Json.parse(recorded.body());
-            } else if (path.equals("/v1/record/frames") && film != null) {
-                frames = film.bytes();
             } else if (path.equals("/harness/state")) {
                 reply = state();
             } else if (path.equals("/harness/input") && refusedInput() instanceof ClientControl.Response refused) {
@@ -254,7 +260,7 @@ final class FakeClient implements AutoCloseable {
             }
             windowPicturesSinceUse = 0;
         }
-        return borderIsInScreenshotsInControl && !inputs.isEmpty() ? bordered(result, 0.42) : shaded(result);
+        return borderIsInScreenshotsInControl && !inputs.isEmpty() ? bordered(result, 0.42, WindowRun.ORANGE) : shaded(result);
     }
 
     private void act() {
@@ -285,7 +291,7 @@ final class FakeClient implements AutoCloseable {
         int[] size;
         synchronized (shownPictures) {
             size = hidesTheOtherSize ? WINDOW : drawn;
-            glow = controlled ? glowInControl : windowPicturesSinceUse++ < borderStaysFor ? glowAfterALook : 0;
+            glow = film != null && film.showsItRecords() ? glowAfterALook : controlled ? glowInControl : windowPicturesSinceUse++ < borderStaysFor ? glowAfterALook : 0;
             leftAlone |= glow == 0 && acted;
             windowPictures++;
             shownPictures.notifyAll();
@@ -295,7 +301,9 @@ final class FakeClient implements AutoCloseable {
             shown.createGraphics().drawImage(image, 0, 0, size[0], size[1], null);
         }
         shown = shaded(shown);
-        BufferedImage bordered = glow == 0 ? shown : bordered(shown, glow);
+        boolean recorded = film != null && film.showsItRecords();
+        BufferedImage bordered = glow == 0 ? shown
+                : bordered(shown, glow, recorded ? WindowRun.RED : WindowRun.ORANGE);
         byte[] rgb = new byte[bordered.getWidth() * bordered.getHeight() * 3];
         int at = 0;
         for (int y = bordered.getHeight() - 1; y >= 0; y--) {
@@ -332,7 +340,7 @@ final class FakeClient implements AutoCloseable {
         return result;
     }
 
-    private BufferedImage bordered(BufferedImage image, double glow) {
+    private BufferedImage bordered(BufferedImage image, double glow, int[] colour) {
         BufferedImage result = Screens.copy(image);
         int reach = 43;
         for (int y = 0; y < image.getHeight(); y++) {
@@ -343,16 +351,16 @@ final class FakeClient implements AutoCloseable {
                 double share = inside >= reach ? 0 : glow * Math.pow(1 - (double) inside / reach, 2);
                 if (share > 0) {
                     int before = image.getRGB(x, y);
-                    result.setRGB(x, y, 0xFF000000 | mixed(before >> 16, 217, share) << 16
-                            | mixed(before >> 8, 119, share) << 8 | mixed(before, 87, share));
+                    result.setRGB(x, y, 0xFF000000 | mixed(before >> 16, colour[0], share) << 16
+                            | mixed(before >> 8, colour[1], share) << 8 | mixed(before, colour[2], share));
                 }
             }
         }
         return result;
     }
 
-    private static int mixed(int before, int orange, double share) {
-        return (int) Math.round((before & 255) * (1 - share) + orange * share);
+    private static int mixed(int before, int colour, double share) {
+        return (int) Math.round((before & 255) * (1 - share) + colour * share);
     }
 
     private int usedGuiScale(BufferedImage image, Map<String, Object> request) {
