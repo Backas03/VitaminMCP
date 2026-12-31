@@ -302,6 +302,9 @@ public final class Recorder {
             } else if (barredFrom == null) {
                 barredFrom = now;
             }
+            if (Recording.ENDED_PERSON.equals(stopAsked)) {
+                return stopAsked;
+            }
             if (barredFrom != null && (stopAsked != null || now - barredFrom >= LOOKED_UP_AGAIN)) {
                 return Recording.ENDED_LEFT_SERVER;
             }

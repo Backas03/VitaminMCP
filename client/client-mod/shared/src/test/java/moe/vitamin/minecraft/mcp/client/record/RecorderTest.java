@@ -155,6 +155,19 @@ class RecorderTest {
     }
 
     @Test
+    void theEscOfThePersonCountsMoreThanTheServerThatWasLeft() throws Exception {
+        start(60_000);
+        play(500, 10);
+        allowed.set(false);
+        play(100, 10);
+        recorder.personStopped();
+        play(10, 10);
+        Recording ended = recorder.stop(null);
+        assertEquals(Recording.ENDED_PERSON, ended.ended());
+        assertEquals(510, ended.millis(), 10);
+    }
+
+    @Test
     void aStartThatWasRefusedBecauseTheGameHangsDoesNotGoOnLater() throws Exception {
         recorder = recorder(100, 100);
         CountDownLatch hangs = new CountDownLatch(1);
